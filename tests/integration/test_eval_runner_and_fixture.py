@@ -353,12 +353,14 @@ async def test_broken_retriever_triggers_oracle_access_leak_and_fails_gate(
 
 @pytest.mark.live
 @pytest.mark.asyncio
-async def test_live_eval_run_with_real_providers(tmp_path: Path) -> None:
-    """Live E2E eval run over 2 items when real Ollama + Judge daemons are reachable."""
+async def test_live_eval_run_with_real_providers(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """Live E2E eval run over self-seeded data when real Ollama + Judge daemons are reachable."""
     import urllib.request
 
     from kb.config import get_settings
-    from kb.db.session import get_session_factory
     from kb.evaluation.metrics.judge import NativeJudgeEvaluator
     from kb.evaluation.runner import apply_config_overrides
     from kb.llm.factory import build_embedder, build_judge, build_llm, build_reranker
@@ -372,35 +374,76 @@ async def test_live_eval_run_with_real_providers(tmp_path: Path) -> None:
     except Exception:
         pytest.skip("Ollama daemon not reachable")
 
-    ret_cfg, rerank_cfg, ctx_cfg, min_score = apply_config_overrides(settings, {})
-    sf = get_session_factory()
-    hybrid = HybridRetriever(sf, build_embedder(settings), config=ret_cfg)
-    retriever = Retriever(hybrid, RerankStage(build_reranker(settings), config=rerank_cfg))
+    org_id = uuid4()
+    sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    embedder = build_embedder(settings)
+    pipeline = IngestionPipeline(embedder=embedder, session_factory=sf)
+
+    corpus_dir = tmp_path / "live_corpus"
+    corpus_dir.mkdir()
+    doc = corpus_dir / "live_policy.html"
+    doc.write_text(
+        "<html><body><h1>Live Policy</h1>"
+        "<p>Standard employee health coverage covers 85% of dental expenses.</p></body></html>",
+        encoding="utf-8",
+    )
+    await pipeline.ingest_file(
+        doc,
+        IngestRequest(
+            org_id=org_id,
+            hub_name="default",
+            scope=DocumentScope.HUB,
+            acl_tags=[],
+            source_root=corpus_dir,
+        ),
+    )
+
+    golden_path = tmp_path / "live_golden.jsonl"
+    write_golden(
+        golden_path,
+        [
+            GoldenItem(
+                id="q-0001",
+                question="What percentage of dental expenses is covered?",
+                reference_answer="Standard employee health coverage covers 85% of dental expenses.",
+                type=GoldenType.factual,
+                source_uris=["live_policy.html"],
+                evidence_spans=["Standard employee health coverage covers 85% of dental expenses."],
+                provenance=Provenance.handwritten,
+                reviewed=True,
+            )
+        ],
+    )
+
+    live_settings = settings.model_copy(update={"DEFAULT_ORG_ID": org_id})
+    ret_cfg, rerank_cfg, ctx_cfg, min_score = apply_config_overrides(live_settings, {})
+    hybrid = HybridRetriever(sf, embedder, config=ret_cfg)
+    retriever = Retriever(hybrid, RerankStage(build_reranker(live_settings), config=rerank_cfg))
     assembler = ContextAssembler(config=ctx_cfg, session_factory=sf)
-    llm = build_llm(settings)
-    judge_llm = build_judge(settings)
+    llm = build_llm(live_settings)
+    judge_llm = build_judge(live_settings)
     svc = RagService(retriever, assembler, Generator(LLMClient(llm)), refusal_min_score=min_score)
 
     report, _ = await run_evaluation(
-        golden_path=Path("eval/golden/golden.jsonl"),
+        golden_path=golden_path,
         out_dir=tmp_path / "live_reports",
         session_factory=sf,
         rag_service=svc,
-        settings=settings,
+        settings=live_settings,
         retrieval_cfg=ret_cfg,
         rerank_cfg=rerank_cfg,
         context_cfg=ctx_cfg,
         refusal_min_score=min_score,
         models={
-            "llm": settings.LLM_MODEL,
-            "embedder": settings.EMBEDDING_MODEL,
-            "reranker": settings.RERANKER_PROVIDER,
-            "judge": settings.JUDGE_MODEL,
+            "llm": live_settings.LLM_MODEL,
+            "embedder": live_settings.EMBEDDING_MODEL,
+            "reranker": live_settings.RERANKER_MODEL or live_settings.RERANKER_PROVIDER,
+            "judge": live_settings.JUDGE_MODEL,
         },
         judge=NativeJudgeEvaluator(LLMClient(judge_llm)),
-        include_unreviewed=True,
-        limit=2,
+        include_unreviewed=False,
+        limit=1,
         concurrency=1,
-        run_preflight=False,
+        run_preflight=True,
     )
-    assert report.item_count == 2
+    assert report.item_count == 1

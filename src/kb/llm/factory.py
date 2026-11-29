@@ -2,6 +2,7 @@
 
 from kb.config import Settings, get_settings
 from kb.domain.protocols import EmbedderProtocol, LLMProtocol, RerankerProtocol
+from kb.llm.bm25_reranker import BM25Reranker
 from kb.llm.fakes import FakeEmbedder, FakeLLM, FakeReranker
 from kb.llm.ollama import OllamaLLM
 
@@ -50,18 +51,35 @@ def build_reranker(settings: Settings | None = None) -> RerankerProtocol:
     """Select and instantiate a RerankerProtocol implementation from configuration.
 
     'fake' is always available for deterministic local testing.
+    'sentence-transformers' uses a local CrossEncoder model.
     """
     if settings is None:
         settings = get_settings()
 
     provider = settings.RERANKER_PROVIDER.strip().lower()
     if not provider:
-        raise ConfigError("RERANKER_PROVIDER is unset. Set RERANKER_PROVIDER='fake' for testing.")
+        raise ConfigError(
+            "RERANKER_PROVIDER is unset. Set RERANKER_PROVIDER='fake' for testing "
+            "or 'sentence-transformers' for local cross-encoder reranking."
+        )
 
     if provider == "fake":
         return FakeReranker()
 
-    raise ConfigError(f"Unsupported RERANKER_PROVIDER '{provider}'. Supported providers: 'fake'.")
+    if provider == "bm25":
+        return BM25Reranker(model_name=settings.RERANKER_MODEL or "okapi-bm25")
+
+    if provider == "sentence-transformers":
+        from kb.llm.sentence_transformers import SentenceTransformersReranker
+
+        return SentenceTransformersReranker(
+            model_name=settings.RERANKER_MODEL or "cross-encoder/ms-marco-MiniLM-L-6-v2",
+        )
+
+    raise ConfigError(
+        f"Unsupported RERANKER_PROVIDER '{provider}'. "
+        "Supported providers: 'fake', 'bm25', 'sentence-transformers'."
+    )
 
 
 def build_llm(settings: Settings | None = None) -> LLMProtocol:

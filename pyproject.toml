@@ -18,6 +18,7 @@ dependencies = [
     "pytesseract",
     "python-docx",
     "redis",
+    "sentence-transformers>=6.3.0",
     "sqlalchemy[asyncio]",
     "typer",
     "uvicorn",

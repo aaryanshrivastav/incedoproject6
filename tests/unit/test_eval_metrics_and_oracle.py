@@ -18,9 +18,10 @@ from kb.evaluation.metrics.retrieval import (
     precision_at_k,
     recall_at_k,
 )
+from kb.llm.bm25_reranker import BM25Reranker
 from kb.llm.client import LLMClient
-from kb.llm.factory import ConfigError, build_judge
-from kb.llm.fakes import FakeLLM
+from kb.llm.factory import ConfigError, build_judge, build_reranker
+from kb.llm.fakes import FakeLLM, FakeReranker
 
 
 def test_retrieval_metrics_hand_computed_fixtures() -> None:
@@ -285,3 +286,39 @@ def test_build_judge_factory() -> None:
 
     fake = build_judge(Settings(**base_kwargs, JUDGE_PROVIDER="fake", JUDGE_MODEL="my-judge"))
     assert fake.model_name == "my-judge"  # type: ignore[attr-defined]
+
+
+def test_build_reranker_factory() -> None:
+    """build_reranker raises ConfigError when unset and builds fake when configured."""
+    base_kwargs = {
+        "DATABASE_URL": "postgresql+psycopg://u:p@localhost:5432/db",
+        "REDIS_URL": "redis://localhost:6379/0",
+        "JWT_SECRET": "secret-1234567890",
+        "EMBEDDING_DIM": 768,
+    }
+    with pytest.raises(ConfigError):
+        build_reranker(Settings(**base_kwargs, RERANKER_PROVIDER=""))
+
+    fake_rr = build_reranker(Settings(**base_kwargs, RERANKER_PROVIDER="fake"))
+    assert isinstance(fake_rr, FakeReranker)
+
+    bm25_rr = build_reranker(Settings(**base_kwargs, RERANKER_PROVIDER="bm25"))
+    assert isinstance(bm25_rr, BM25Reranker)
+
+
+@pytest.mark.asyncio
+async def test_bm25_reranker_ranks_relevant_passage_first() -> None:
+    """BM25Reranker scores and ranks relevant passages above unrelated ones."""
+    rr = BM25Reranker()
+    scored = await rr.rerank(
+        "What is the dental coverage percentage?",
+        [
+            "The office cafeteria opens at 8am.",
+            "Standard employee health coverage covers 85% of dental expenses.",
+            "Kubernetes pods require memory limits.",
+        ],
+    )
+    assert len(scored) == 3
+    assert scored[0].index == 1
+    assert scored[0].score > scored[1].score
+    assert 0.0 <= scored[0].score <= 1.0

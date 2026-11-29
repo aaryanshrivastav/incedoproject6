@@ -185,9 +185,9 @@ git push origin main
 Tracked in [docs/PHASES.md](docs/PHASES.md):
 
 - [x] **Phase 0: Setup** (`audit passed`) — Skeleton, tooling (`uv`), Postgres/pgvector & Redis, protocols, fakes, CI.
-- [ ] **Phase 1: Ingestion & Repository** (`not started`) — Migrations, parsers (PDF, DOCX, HTML, CSV/XLSX), chunking, embeddings pipeline.
-- [ ] **Phase 2: RAG Core with Citations** (`not started`) — Filtered hybrid search (RRF), reranking, context assembly, cited generation.
-- [ ] **Phase 3: Evaluation** (`not started`) — Golden set tooling, retrieval and generation metrics, CI gate.
+- [x] **Phase 1: Ingestion & Repository** (`audit passed`) — Migrations, parsers (PDF, DOCX, HTML, CSV/XLSX), chunking, embeddings pipeline.
+- [x] **Phase 2: RAG Core with Citations** (`audit passed`) — Filtered hybrid search (RRF), reranking, context assembly, cited generation.
+- [x] **Phase 3: Evaluation** (`audit passed`) — Golden set tooling, retrieval and generation metrics, CI gate.
 - [ ] **Phase 4: API & UI** (`not started`) — FastAPI endpoints (REST + SSE streaming), JWT auth, Streamlit UI.
 - [ ] **Phase 5: Guardrails** (`not started`) — Input/output guards, Presidio PII, adversarial red-team suite.
 - [ ] **Phase 6: Observability** (`not started`) — Langfuse tracing, Prometheus metrics, prompt registry.

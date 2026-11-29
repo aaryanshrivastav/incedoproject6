@@ -9,7 +9,7 @@ Status: `proposed` until the owner confirms. Agents must treat `proposed` items 
 | D-003 | Hybrid search via RRF fusion of vector and `tsvector` ranks | Phase 2 | accepted | Reciprocal Rank Fusion ($k=60$) fused vector and full-text ranks into deterministic candidate pools ($0 cost) |
 | D-004 | Hub-ready schema from migration 1 (I8) | Phase 1 | accepted | In-engine SQL schema with multi-hub and ACL support |
 | D-005 | Citation format `[[chunk:<id>]]` with server-side validation | Phase 2 | accepted | Parsing and context validation contract |
-| D-006 | LLM provider and model | Phase 2 | accepted | **100% Local / $0 budget**: Local LLM via Ollama (`llama3.2:3b` primary, `qwen2.5:3b` secondary). Models stored on drive D: (`OLLAMA_MODELS=D:\ollama\models`) leveraging 262 GB free space. Tuned for 12-core CPU/16GB RAM. |
+| D-006 | LLM provider and model | Phase 2 | accepted | **100% Local / $0 budget**: Local LLM via Ollama (`llama3.2:3b` primary, `qwen2.5:3b` secondary/judge). Models consolidated on drive E: (`OLLAMA_MODELS=E:\ollama\models`). Tuned for 12-core CPU/16GB RAM. |
 | D-007 | Embedding model and dimension | Phase 1 | accepted | **$0 budget local package**: `BAAI/bge-base-en-v1.5` (`sentence-transformers`), `EMBEDDING_DIM = 768` |
 | D-008 | Reranker (cross-encoder, local or hosted) | Phase 2 | accepted | **100% Local / $0 budget**: Local cross-encoder (`ms-marco-MiniLM-L-6-v2`) or token overlap |
 | D-009 | Hosted vs fully local models | Phase 1-2 | accepted | **100% Fully Local / $0 budget**: OCR via `wsl tesseract` (v5.3.4), local embeddings and generation |
@@ -49,3 +49,4 @@ Status: `proposed` until the owner confirms. Agents must treat `proposed` items 
 - 2026-11-24: Phase 2.2 implementation. Accepted D-021 (overlap kept untrimmed) and D-022 (top_score definition and rejection of RRF for relevance thresholds).
 - 2026-11-24: Phase 2.3 implementation. Accepted D-023 (output JSON contract and retry policy) and D-024 (refusal reasons and short-circuit pre-checks). Real Ollama adapter implemented in `src/kb/llm/ollama.py`.
 - 2026-11-25: Phase 2 closeout. Accepted D-003 (Hybrid search via RRF fusion). Audit passed with zero blocker or major findings (95/95 tests passing, live Ollama inference verified).
+- 2026-11-30: Phase 3 closeout. Accepted D-025 through D-030 (golden URI/span resolution, composition & review model, native `JudgeMetric`, independent `access_oracle.py`, config-driven CI gate, non-mutating calibration). Consolidated Ollama models (`llama3.2:3b`, `qwen2.5:3b`) to `E:\ollama\models` and verified live judge execution (`qwen2.5:3b`). Audit passed with zero blocker or major findings.

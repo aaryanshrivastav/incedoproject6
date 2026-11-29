@@ -1,8 +1,8 @@
-"""Local embedding adapter using sentence-transformers (vendor-isolated)."""
+"""Local embedding and reranking adapters using sentence-transformers (vendor-isolated)."""
 
 import asyncio
 
-from kb.domain.protocols import EmbedderProtocol
+from kb.domain.protocols import EmbedderProtocol, RerankerProtocol, ScoredCandidate
 
 
 class SentenceTransformersEmbedder(EmbedderProtocol):
@@ -47,3 +47,46 @@ class SentenceTransformersEmbedder(EmbedderProtocol):
             return [[float(x) for x in vec] for vec in embeddings]
 
         return await asyncio.to_thread(_encode)
+
+
+class SentenceTransformersReranker(RerankerProtocol):
+    """Local cross-encoder reranker using sentence-transformers CrossEncoder."""
+
+    def __init__(
+        self,
+        model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2",
+    ) -> None:
+        """Initialize cross-encoder model."""
+        # Lazy import of vendor SDK strictly within src/kb/llm/ (Invariant I6)
+        try:
+            from sentence_transformers import CrossEncoder
+        except ImportError as e:
+            raise ImportError(
+                "sentence-transformers package is required for local reranking. "
+                "Install it via `uv add sentence-transformers`."
+            ) from e
+
+        self._model_name = model_name
+        self._model = CrossEncoder(model_name)
+
+    @property
+    def model_name(self) -> str:
+        """Return the cross-encoder model name."""
+        return self._model_name
+
+    async def rerank(self, query: str, candidates: list[str]) -> list[ScoredCandidate]:
+        """Score and sort candidates by cross-encoder relevance descending."""
+        if not candidates:
+            return []
+
+        def _predict() -> list[ScoredCandidate]:
+            pairs = [(query, cand) for cand in candidates]
+            scores = self._model.predict(pairs, show_progress_bar=False)
+            scored = [
+                ScoredCandidate(index=idx, text=candidates[idx], score=float(score))
+                for idx, score in enumerate(scores)
+            ]
+            scored.sort(key=lambda c: (-c.score, c.index))
+            return scored
+
+        return await asyncio.to_thread(_predict)
