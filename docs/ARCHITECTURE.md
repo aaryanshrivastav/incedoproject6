@@ -95,13 +95,19 @@ Retrieval is structured in `src/kb/retrieval/`:
 ## API surface (target by Phase 4)
 
 ```
-POST   /v1/hubs
-POST   /v1/hubs/{hub_id}/documents          scope: hub | global
-PATCH  /v1/documents/{id}                   change scope or hub membership
-POST   /v1/hubs/{hub_id}/query              JSON or SSE; optional conversation_id
-GET    /v1/hubs/{hub_id}/conversations
-POST   /v1/feedback
 GET    /health
+GET    /health/ready
+GET    /v1/me
+GET    /v1/hubs
+POST   /v1/hubs                              (admin)
+GET    /v1/hubs/{hub_id}/documents
+POST   /v1/hubs/{hub_id}/documents           (editor+, multipart)
+PATCH  /v1/documents/{id}                    (editor+; admin for scope=global)
+POST   /v1/hubs/{hub_id}/query               (JSON or SSE)
+GET    /v1/hubs/{hub_id}/conversations
+GET    /v1/conversations/{id}
+POST   /v1/feedback
+POST   /v1/dev/token                         (local/test only)
 ```
 
 ## Multi-hub position

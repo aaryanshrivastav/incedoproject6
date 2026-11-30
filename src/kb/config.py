@@ -3,7 +3,7 @@
 from functools import lru_cache
 from uuid import UUID
 
-from pydantic import Field, ValidationInfo, field_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -86,8 +86,32 @@ class Settings(BaseSettings):
         description="Minimum character count per page before triggering OCR fallback",
     )
 
-    # Auth settings (optional in this phase)
+    # Auth & API security settings (Phase 4.1)
     JWT_ALGORITHM: str = Field(default="HS256", description="JWT signing algorithm")
+    JWT_ISSUER: str = Field(default="kb-api", description="Expected JWT issuer (iss)")
+    JWT_AUDIENCE: str = Field(default="kb-client", description="Expected JWT audience (aud)")
+    JWT_LEEWAY_SECONDS: int = Field(default=30, ge=0, description="JWT exp/iat clock skew leeway")
+    CORS_ALLOW_ORIGINS: str = Field(
+        default="http://localhost:5173",
+        description="Comma-separated allowed CORS origins",
+    )
+    MAX_REQUEST_BYTES: int = Field(
+        default=1_000_000, ge=1, description="Maximum request body bytes for standard routes"
+    )
+    TRUSTED_PROXY_COUNT: int = Field(
+        default=0, ge=0, description="Number of trusted reverse proxies for X-Forwarded-For"
+    )
+    RATE_LIMIT_WINDOW_SECONDS: int = Field(
+        default=60, ge=1, description="Fixed-window rate limit duration in seconds"
+    )
+    RATE_LIMIT_DEFAULT: int = Field(default=120, ge=1, description="Default per-user limit")
+    RATE_LIMIT_QUERY: int = Field(default=20, ge=1, description="Query per-user limit")
+    RATE_LIMIT_UPLOAD: int = Field(default=10, ge=1, description="Upload per-user limit")
+    RATE_LIMIT_IP: int = Field(default=240, ge=1, description="Pre-auth per-IP limit")
+    RATE_LIMIT_ON_ERROR: str = Field(
+        default="deny",
+        description="Rate limiter behavior when Redis is unavailable: 'deny' or 'allow'",
+    )
 
     # Retrieval settings
     RETRIEVAL_VECTOR_K: int = Field(default=50, description="Default vector candidate count")
@@ -125,6 +149,32 @@ class Settings(BaseSettings):
         if v <= 0:
             raise ValueError("EMBEDDING_DIM is required and must be greater than 0")
         return v
+
+    @field_validator("RATE_LIMIT_ON_ERROR")
+    @classmethod
+    def validate_rate_limit_on_error(cls, v: str) -> str:
+        """Ensure RATE_LIMIT_ON_ERROR is either 'deny' or 'allow'."""
+        norm = v.strip().lower()
+        if norm not in ("deny", "allow"):
+            raise ValueError("RATE_LIMIT_ON_ERROR must be 'deny' or 'allow'")
+        return norm
+
+    @model_validator(mode="after")
+    def validate_production_security(self) -> "Settings":
+        """Enforce non-default JWT_SECRET and explicit CORS origins outside local/test."""
+        env = self.APP_ENV.strip().lower()
+        if env not in ("local", "test"):
+            if self.JWT_SECRET == "change-me-locally" or len(self.JWT_SECRET) < 32:
+                raise ValueError(
+                    "JWT_SECRET must be at least 32 characters and must not be the default "
+                    "when APP_ENV is not 'local' or 'test'"
+                )
+            origins = [o.strip() for o in self.CORS_ALLOW_ORIGINS.split(",") if o.strip()]
+            if "*" in origins:
+                raise ValueError(
+                    "CORS_ALLOW_ORIGINS must not contain '*' when APP_ENV is not 'local' or 'test'"
+                )
+        return self
 
 
 @lru_cache(maxsize=1)

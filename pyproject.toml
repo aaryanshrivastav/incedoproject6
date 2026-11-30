@@ -15,6 +15,7 @@ dependencies = [
     "psycopg[binary]",
     "pydantic",
     "pydantic-settings",
+    "pyjwt>=2.15.1",
     "pytesseract",
     "python-docx",
     "redis",
@@ -29,6 +30,7 @@ kb = "kb.cli:app"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "mypy",
     "pillow",
     "pytest",

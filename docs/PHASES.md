@@ -8,7 +8,7 @@ This file is the source of truth for audits. Each exit criterion (E#.#) must be 
 | 1 | Ingestion and repository | 3 | audit passed |
 | 2 | RAG core with citations | 3 | audit passed |
 | 3 | Evaluation | 2 | audit passed |
-| 4 | API and UI | 3 | not started |
+| 4 | API and UI | 4 | not started |
 | 5 | Guardrails | 3 | not started |
 | 6 | Observability and prompt optimisation | 2 | not started |
 | 7 | Hardening and delivery | 2 | not started |
@@ -75,6 +75,8 @@ Prompts: 4.1 endpoints and streaming. 4.2 auth, rate limits, errors. 4.3 UI.
 - E4.7 Follow-up questions use the rewrite step with conversation history; a test covers an elliptical follow-up.
 - E4.8 UI renders clickable citations that show the source snippet, and thumbs up/down feedback is stored.
 - E4.9 Integration tests cover every endpoint including unauthorized and cross-hub attempts.
+- E4.10 CORS allowlist, security headers, and request IDs are in place.
+- E4.11 Frontend lint, type check, tests, and build run in CI.
 
 ## Phase 5: Guardrails
 

@@ -57,6 +57,13 @@ baseline_app = typer.Typer(
 )
 eval_app.add_typer(baseline_app, name="baseline")
 
+auth_app = typer.Typer(
+    name="auth",
+    help="Authentication and dev token utilities",
+    no_args_is_help=True,
+)
+app.add_typer(auth_app, name="auth")
+
 
 @app.callback()
 def main() -> None:
@@ -1132,6 +1139,70 @@ def eval_calibrate(
         typer.secho(
             "\nNo threshold satisfied the false_refusal_rate constraint.", fg=typer.colors.RED
         )
+
+
+@auth_app.command(name="issue-token")
+def auth_issue_token(
+    user: str = typer.Option(..., "--user", help="Subject user_id (sub claim)"),
+    org: UUID | None = typer.Option(
+        None, "--org", help="Organization UUID (defaults to DEFAULT_ORG_ID)"
+    ),
+    tag: list[str] = typer.Option([], "--tag", help="ACL tag (repeatable)"),
+    hub: list[str] = typer.Option([], "--hub", help="Hub name or UUID (repeatable)"),
+    role: list[str] = typer.Option(["reader"], "--role", help="Role (repeatable)"),
+    ttl: int = typer.Option(3600, "--ttl", help="Token lifetime in seconds"),
+) -> None:
+    """Issue a signed dev HS256 JWT without logging it."""
+    from sqlalchemy import select
+
+    from kb.api.auth import VALID_ROLES, issue_hs256_token
+    from kb.db.models import HubModel
+
+    settings = get_settings()
+    effective_org = org or settings.DEFAULT_ORG_ID
+
+    invalid = [r for r in role if r not in VALID_ROLES]
+    if not role or invalid:
+        typer.secho(f"Invalid role(s): {invalid}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1)
+
+    async def _resolve_hubs() -> list[UUID]:
+        resolved: list[UUID] = []
+        if not hub:
+            return resolved
+        async with session_scope() as session:
+            for hub_ref in hub:
+                try:
+                    hub_uuid = UUID(hub_ref)
+                    stmt = select(HubModel.id).where(
+                        HubModel.id == hub_uuid, HubModel.org_id == effective_org
+                    )
+                except ValueError:
+                    stmt = select(HubModel.id).where(
+                        HubModel.name == hub_ref, HubModel.org_id == effective_org
+                    )
+                found = (await session.execute(stmt)).scalar_one_or_none()
+                if found is None:
+                    typer.secho(
+                        f"Hub '{hub_ref}' not found in org '{effective_org}'.",
+                        fg=typer.colors.RED,
+                        err=True,
+                    )
+                    raise typer.Exit(code=1)
+                resolved.append(UUID(str(found)))
+        return resolved
+
+    hub_uuids = asyncio.run(_resolve_hubs())
+    token = issue_hs256_token(
+        settings=settings,
+        user_id=user,
+        org_id=effective_org,
+        tags=tag,
+        hubs=hub_uuids,
+        roles=role,
+        ttl_seconds=ttl,
+    )
+    typer.echo(token)
 
 
 if __name__ == "__main__":

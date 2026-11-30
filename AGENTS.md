@@ -25,7 +25,7 @@ A RAG-based knowledge assistant. It ingests structured and unstructured document
 | PII / guardrails | Presidio, injection heuristics plus classifier hook |
 | Evaluation | RAGAS or DeepEval behind our own wrapper |
 | Observability | Langfuse (traces), Prometheus-style metrics |
-| UI | Streamlit |
+| UI | React + Vite + TypeScript + Tailwind, designed in Google Stitch (web/) |
 
 ## Repo layout
 
@@ -47,6 +47,7 @@ prompts/               # versioned prompt files, never inline strings
 tests/{unit,integration,e2e,adversarial}/
 eval/{golden,baselines,reports}/
 ui/
+web/
 docs/{ARCHITECTURE.md,PHASES.md,DECISIONS.md,audits/}
 ```
 
@@ -80,6 +81,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy src
 uv run alembic upgrade head
 uv run kb --help                  # project CLI (ingest, ask, eval)
+npm --prefix web run lint|typecheck|test|build
 ```
 
 ## Slash workflows
