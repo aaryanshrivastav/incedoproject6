@@ -45,10 +45,10 @@ hub_documents(hub_id, document_id)                       -- many-to-many
 chunks(id, document_id, ordinal, parent_chunk_id NULL, text, page NULL, section NULL,
        token_count, content_hash, metadata JSONB, is_active BOOL,
        embedding VECTOR(EMBEDDING_DIM), tsv TSVECTOR)
-conversations(id, hub_id, user_id, created_at)
+conversations(id, hub_id, user_id, title NULL, created_at, updated_at)
 messages(id, conversation_id, role, content, citations JSONB,
-         prompt_version, trace_id, created_at)
-feedback(id, message_id, rating, comment, created_at)
+         prompt_version, trace_id, meta JSONB, created_at)
+feedback(id, message_id, user_id, rating, comment, created_at)
 ```
 
 Indexes:
@@ -59,6 +59,8 @@ Indexes:
 - Partial unique on `documents(org_id, source_uri)` WHERE `status = 'active'`
 - Btree on `documents(org_id, status, scope)` and GIN on `documents.acl_tags`
 - Btree on `hub_documents(document_id)` and Unique on `hubs(org_id, name)`
+- Btree on `conversations(hub_id, user_id, updated_at DESC)` and `messages(conversation_id, created_at)`
+- Unique on `feedback(message_id, user_id)`
 
 ## Retrieval access invariant (I1)
 
@@ -119,3 +121,7 @@ POST   /v1/dev/token                         (local/test only)
 ## Multi-hub position
 
 One physical index. Hubs are a logical layer (membership + scope + ACL). The schema supports many hubs from day one; the MVP uses one default hub. Multi-tenant isolation with hard guarantees would require per-tenant namespaces and is out of scope.
+
+### Known Limitations
+
+- **Unredacted conversation & feedback storage (until Phase 5):** User questions, assistant responses, and feedback comments are persisted unredacted in `messages` and `feedback` until Phase 5 input/output PII redaction is enabled.

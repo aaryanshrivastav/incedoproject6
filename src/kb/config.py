@@ -123,6 +123,23 @@ class Settings(BaseSettings):
         description="Rate limiter behavior when Redis is unavailable: 'deny' or 'allow'",
     )
 
+    # Query, streaming & conversation settings (Phase 4.3)
+    REWRITE_HISTORY_TURNS: int = Field(
+        default=4, ge=0, description="Number of prior conversation turns used for query rewriting"
+    )
+    MAX_MESSAGES_PER_CONVERSATION: int = Field(
+        default=200, ge=2, description="Maximum messages allowed in a single conversation"
+    )
+    QUERY_TIMEOUT_SECONDS: int = Field(
+        default=60, ge=1, description="Timeout in seconds for query/SSE generation"
+    )
+    SSE_KEEPALIVE_SECONDS: int = Field(
+        default=15, ge=1, description="Interval in seconds between SSE keep-alive comments"
+    )
+    MAX_CONCURRENT_STREAMS_PER_USER: int = Field(
+        default=3, ge=1, description="Maximum concurrent SSE query streams per user"
+    )
+
     # Retrieval settings
     RETRIEVAL_VECTOR_K: int = Field(default=50, description="Default vector candidate count")
     RETRIEVAL_FTS_K: int = Field(default=50, description="Default full-text candidate count")

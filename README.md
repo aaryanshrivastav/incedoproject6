@@ -152,6 +152,56 @@ uv run kb eval calibrate --report eval/reports/<timestamp>-<hash>
 
 ---
 
+## API
+
+Start the FastAPI server locally (with Redis running via `docker compose up -d`):
+
+```powershell
+uv run uvicorn kb.api.app:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+### 1. Issue a dev token (`APP_ENV=local|test` only)
+
+```bash
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/v1/dev/token \
+  -H "Content-Type: application/json" \
+  -d '{"user_id":"demo-user","roles":["admin"],"tags":["eng"]}' | jq -r .access_token)
+```
+
+### 2. Create a hub and upload a document
+
+```bash
+HUB_ID=$(curl -s -X POST http://127.0.0.1:8000/v1/hubs \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"engineering"}' | jq -r .id)
+
+curl -s -X POST "http://127.0.0.1:8000/v1/hubs/$HUB_ID/documents" \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@docs/ARCHITECTURE.md" \
+  -F "scope=hub"
+```
+
+### 3. Query (JSON)
+
+```bash
+curl -s -X POST "http://127.0.0.1:8000/v1/hubs/$HUB_ID/query" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What is the retrieval access invariant?","stream":false}' | jq .
+```
+
+### 4. Query (SSE streaming)
+
+```bash
+curl -N -X POST "http://127.0.0.1:8000/v1/hubs/$HUB_ID/query" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What is the retrieval access invariant?","stream":true}'
+```
+
+---
+
 ## Git Workflow & Conventions
 
 Follow the rules in `.agents/rules/05-git-and-workflow.md`:

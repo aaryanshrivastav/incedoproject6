@@ -1,6 +1,7 @@
 """High-level RAG service coordinating retrieval, context assembly, and answer generation."""
 
 import logging
+from collections.abc import AsyncIterator
 
 from pydantic import BaseModel, Field
 
@@ -113,3 +114,77 @@ class RagService:
         """Execute end-to-end RAG answer flow under access control constraints."""
         result, _ = await self.ask_detailed(question, access)
         return result
+
+    async def ask_stream(
+        self,
+        question: str,
+        access: AccessContext,
+    ) -> AsyncIterator[tuple[str, object]]:
+        """Stream RAG execution: ('meta', trace), ('token', delta)*, ('final', (res, trace))."""
+        candidates = await self.retriever.retrieve(question, access)
+        bundle = await self.assembler.assemble(candidates, access)
+        trace = RagTrace(
+            candidates=candidates,
+            bundle=bundle,
+            top_score=bundle.top_score,
+        )
+        yield ("meta", trace)
+
+        model_name = getattr(self.generator.client._llm, "model_name", "unknown")
+
+        if not bundle.items:
+            logger.info("Pre-check refusal: no eligible context found for query.")
+            yield (
+                "final",
+                (
+                    AnswerResult(
+                        answer=(
+                            "I cannot answer this question because no relevant documents "
+                            "were found in your accessible knowledge base."
+                        ),
+                        citations=[],
+                        refusal=True,
+                        refusal_reason=RefusalReason.no_context,
+                        invalid_citations=[],
+                        prompt_version=self.generator.prompt_version,
+                        model=model_name,
+                        context_chunk_ids=[],
+                    ),
+                    trace,
+                ),
+            )
+            return
+
+        if self.refusal_min_score > 0.0:
+            if bundle.top_score is None or bundle.top_score < self.refusal_min_score:
+                logger.info(
+                    "Pre-check refusal: top score %.4f is below threshold %.4f.",
+                    bundle.top_score or 0.0,
+                    self.refusal_min_score,
+                )
+                yield (
+                    "final",
+                    (
+                        AnswerResult(
+                            answer=(
+                                "I cannot answer this question because the retrieved evidence "
+                                "is below the required relevance confidence threshold."
+                            ),
+                            citations=[],
+                            refusal=True,
+                            refusal_reason=RefusalReason.low_relevance,
+                            invalid_citations=[],
+                            prompt_version=self.generator.prompt_version,
+                            model=model_name,
+                            context_chunk_ids=[item.chunk_id for item in bundle.items],
+                        ),
+                        trace,
+                    ),
+                )
+                return
+
+        async for kind, payload in self.generator.generate_stream(question, bundle):
+            if kind == "token":
+                yield ("token", payload)
+            elif kind == "result":
+                yield ("final", (payload, trace))

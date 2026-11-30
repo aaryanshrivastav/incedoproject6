@@ -1,7 +1,9 @@
 """Generator invoking LLMClient with prompt versioning and citation enforcement."""
 
 import logging
+from collections.abc import AsyncIterator
 from typing import Any
+from uuid import UUID
 
 from kb.domain.answers import AnswerResult, RefusalReason, Usage
 from kb.domain.retrieval import ContextBundle
@@ -13,6 +15,7 @@ from kb.generation.citations import (
 )
 from kb.generation.context_prompt import render_context
 from kb.generation.prompts import load_prompt
+from kb.generation.stream import AnswerStreamExtractor
 from kb.llm.client import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -110,6 +113,115 @@ class Generator:
                 )
 
         assert parsed is not None
+        return await self._finalize_parsed_output(
+            parsed,
+            user_prompt=user_prompt,
+            bundle=bundle,
+            valid_chunk_ids=valid_chunk_ids,
+            model_name=model_name,
+            total_prompt_tokens=total_prompt_tokens,
+            total_completion_tokens=total_completion_tokens,
+        )
+
+    async def generate_stream(
+        self,
+        question: str,
+        bundle: ContextBundle,
+    ) -> AsyncIterator[tuple[str, str | AnswerResult]]:
+        """Stream answer text deltas via LLMClient.stream, then yield validated AnswerResult."""
+        valid_chunk_ids = {item.chunk_id for item in bundle.items}
+        context_block = render_context(bundle)
+        user_prompt = f"{context_block}\n\nUser Question:\n{question}"
+        model_name = getattr(self.client._llm, "model_name", "unknown")
+
+        extractor = AnswerStreamExtractor()
+        raw_parts: list[str] = []
+
+        async for chunk in self.client.stream(
+            user_prompt,
+            system_prompt=self.system_prompt,
+            temperature=0.0,
+        ):
+            raw_parts.append(chunk)
+            delta = extractor.feed(chunk)
+            if delta:
+                yield ("token", delta)
+
+        tail = extractor.finish()
+        if tail:
+            yield ("token", tail)
+
+        raw_content = "".join(raw_parts)
+        total_prompt_tokens = 0
+        total_completion_tokens = 0
+
+        parsed: dict[str, Any] | None = None
+        try:
+            parsed = parse_model_output(raw_content)
+        except ModelOutputParseError:
+            logger.warning("Streamed model JSON parsing failed. Retrying once.")
+            retry_prompt = (
+                f"{user_prompt}\n\n"
+                "IMPORTANT: Your previous response was not valid JSON. "
+                "You must output ONLY a valid JSON object matching the required schema."
+            )
+            retry_res = await self.client.generate(
+                retry_prompt,
+                system_prompt=self.system_prompt,
+                temperature=0.0,
+            )
+            total_prompt_tokens += retry_res.response.usage.prompt_tokens
+            total_completion_tokens += retry_res.response.usage.completion_tokens
+            model_name = retry_res.response.model
+
+            try:
+                parsed = parse_model_output(retry_res.response.content)
+            except ModelOutputParseError:
+                logger.error("Model JSON parsing failed on stream retry. Refusing.")
+                yield (
+                    "result",
+                    AnswerResult(
+                        answer="Failed to generate a valid structured response.",
+                        citations=[],
+                        refusal=True,
+                        refusal_reason=RefusalReason.invalid_model_output,
+                        invalid_citations=[],
+                        prompt_version=self.prompt_version,
+                        model=model_name,
+                        usage=Usage(
+                            prompt_tokens=total_prompt_tokens,
+                            completion_tokens=total_completion_tokens,
+                            total_tokens=total_prompt_tokens + total_completion_tokens,
+                        ),
+                        context_chunk_ids=list(valid_chunk_ids),
+                    ),
+                )
+                return
+
+        assert parsed is not None
+        result = await self._finalize_parsed_output(
+            parsed,
+            user_prompt=user_prompt,
+            bundle=bundle,
+            valid_chunk_ids=valid_chunk_ids,
+            model_name=model_name,
+            total_prompt_tokens=total_prompt_tokens,
+            total_completion_tokens=total_completion_tokens,
+        )
+        yield ("result", result)
+
+    async def _finalize_parsed_output(
+        self,
+        parsed: dict[str, Any],
+        *,
+        user_prompt: str,
+        bundle: ContextBundle,
+        valid_chunk_ids: set[UUID],
+        model_name: str,
+        total_prompt_tokens: int,
+        total_completion_tokens: int,
+    ) -> AnswerResult:
+        """Apply refusal, citation extraction/stripping, uncited retry, and resolution."""
 
         # 3. Check for model-declared refusal
         if parsed.get("refusal") is True:

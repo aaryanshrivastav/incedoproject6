@@ -1,12 +1,22 @@
 """Asynchronous repositories for database entity management."""
 
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, tuple_, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kb.db.models import ChunkModel, DocumentModel, HubDocumentModel, HubModel
+from kb.db.models import (
+    ChunkModel,
+    ConversationModel,
+    DocumentModel,
+    FeedbackModel,
+    HubDocumentModel,
+    HubModel,
+    MessageModel,
+)
 from kb.domain.models import NewChunk
 
 
@@ -255,3 +265,175 @@ class ChunkRepository:
             raw_embedding = row[1]
             results[content_hash] = [float(x) for x in raw_embedding]
         return results
+
+
+class ConversationRepository:
+    """Repository managing user- and hub-scoped conversations and messages."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        """Initialize repository with an active asynchronous session."""
+        self.session = session
+
+    async def create(
+        self,
+        hub_id: UUID,
+        user_id: str,
+        title: str | None = None,
+    ) -> ConversationModel:
+        """Create and flush a new conversation."""
+        now = datetime.now(UTC)
+        conv = ConversationModel(
+            hub_id=hub_id,
+            user_id=user_id,
+            title=title,
+            updated_at=now,
+        )
+        self.session.add(conv)
+        await self.session.flush()
+        return conv
+
+    async def get_for_user(
+        self,
+        conversation_id: UUID,
+        user_id: str,
+        hub_id: UUID | None = None,
+    ) -> ConversationModel | None:
+        """Fetch a conversation owned by user_id (and optionally scoped to hub_id)."""
+        stmt = select(ConversationModel).where(
+            ConversationModel.id == conversation_id,
+            ConversationModel.user_id == user_id,
+        )
+        if hub_id is not None:
+            stmt = stmt.where(ConversationModel.hub_id == hub_id)
+        res = await self.session.execute(stmt)
+        return res.scalar_one_or_none()
+
+    async def list_for_user(
+        self,
+        hub_id: UUID,
+        user_id: str,
+        *,
+        limit: int = 25,
+        cursor: tuple[datetime, UUID] | None = None,
+    ) -> tuple[list[tuple[ConversationModel, int]], bool]:
+        """List conversations for (hub_id, user_id) newest first with message counts."""
+        stmt = (
+            select(ConversationModel, func.count(MessageModel.id))
+            .outerjoin(MessageModel, MessageModel.conversation_id == ConversationModel.id)
+            .where(
+                ConversationModel.hub_id == hub_id,
+                ConversationModel.user_id == user_id,
+            )
+            .group_by(ConversationModel.id)
+        )
+        if cursor is not None:
+            c_updated, c_id = cursor
+            stmt = stmt.where(
+                tuple_(ConversationModel.updated_at, ConversationModel.id) < tuple_(c_updated, c_id)
+            )
+        stmt = stmt.order_by(
+            ConversationModel.updated_at.desc(),
+            ConversationModel.id.desc(),
+        ).limit(limit + 1)
+        rows = list((await self.session.execute(stmt)).all())
+        has_more = len(rows) > limit
+        items = [(row[0], int(row[1])) for row in rows[:limit]]
+        return items, has_more
+
+    async def message_count(self, conversation_id: UUID) -> int:
+        """Count total messages in a conversation."""
+        stmt = select(func.count(MessageModel.id)).where(
+            MessageModel.conversation_id == conversation_id
+        )
+        res = await self.session.execute(stmt)
+        return int(res.scalar_one())
+
+    async def recent_messages(self, conversation_id: UUID, n: int) -> list[MessageModel]:
+        """Return the last n messages in chronological order (oldest to newest)."""
+        if n <= 0:
+            return []
+        stmt = (
+            select(MessageModel)
+            .where(MessageModel.conversation_id == conversation_id)
+            .order_by(MessageModel.created_at.desc(), MessageModel.id.desc())
+            .limit(n)
+        )
+        rows = list((await self.session.execute(stmt)).scalars().all())
+        rows.reverse()
+        return rows
+
+    async def all_messages(self, conversation_id: UUID) -> list[MessageModel]:
+        """Return all messages in a conversation in chronological order."""
+        stmt = (
+            select(MessageModel)
+            .where(MessageModel.conversation_id == conversation_id)
+            .order_by(MessageModel.created_at.asc(), MessageModel.id.asc())
+        )
+        return list((await self.session.execute(stmt)).scalars().all())
+
+    async def add_message(
+        self,
+        conversation_id: UUID,
+        role: str,
+        content: str,
+        *,
+        citations: dict[str, Any] | list[Any] | None = None,
+        prompt_version: str | None = None,
+        trace_id: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> MessageModel:
+        """Insert a message and bump the parent conversation updated_at timestamp."""
+        msg = MessageModel(
+            conversation_id=conversation_id,
+            role=role,
+            content=content,
+            citations=citations,
+            prompt_version=prompt_version,
+            trace_id=trace_id,
+            meta=meta or {},
+        )
+        self.session.add(msg)
+        await self.session.execute(
+            update(ConversationModel)
+            .where(ConversationModel.id == conversation_id)
+            .values(updated_at=datetime.now(UTC))
+        )
+        await self.session.flush()
+        return msg
+
+
+class FeedbackRepository:
+    """Repository managing per-user message feedback upserts."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        """Initialize repository with an active asynchronous session."""
+        self.session = session
+
+    async def upsert(
+        self,
+        message_id: UUID,
+        user_id: str,
+        rating: int,
+        comment: str | None = None,
+    ) -> FeedbackModel:
+        """Insert or update user feedback for an assistant message."""
+        stmt = (
+            pg_insert(FeedbackModel)
+            .values(
+                message_id=message_id,
+                user_id=user_id,
+                rating=rating,
+                comment=comment,
+            )
+            .on_conflict_do_update(
+                constraint="uq_feedback_message_user",
+                set_={
+                    "rating": rating,
+                    "comment": comment,
+                },
+            )
+            .returning(FeedbackModel)
+        )
+        res = await self.session.execute(stmt)
+        await self.session.flush()
+        return res.scalar_one()

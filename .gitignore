@@ -36,6 +36,7 @@ sample_docs/
 eval/reports/*
 !eval/reports/.gitkeep
 *.log
+stitch/
 
 # Editor and OS files
 .vscode/

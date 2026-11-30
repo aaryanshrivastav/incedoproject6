@@ -194,7 +194,9 @@ class ConversationModel(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=sa_text("gen_random_uuid()"))
     hub_id: Mapped[UUID] = mapped_column(ForeignKey("hubs.id", ondelete="CASCADE"), nullable=False)
     user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(server_default=sa_text("now()"), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(server_default=sa_text("now()"), nullable=False)
 
     hub: Mapped[HubModel] = relationship("HubModel", back_populates="conversations")
     messages: Mapped[list["MessageModel"]] = relationship(
@@ -222,6 +224,11 @@ class MessageModel(Base):
     citations: Mapped[dict[str, Any] | list[Any] | None] = mapped_column(JSONB, nullable=True)
     prompt_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    meta: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        server_default=sa_text("'{}'::jsonb"),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(server_default=sa_text("now()"), nullable=False)
 
     conversation: Mapped[ConversationModel] = relationship(
@@ -239,13 +246,17 @@ class FeedbackModel(Base):
     """User feedback rating and optional commentary for a generated response."""
 
     __tablename__ = "feedback"
-    __table_args__ = (CheckConstraint("rating IN (-1, 1)", name="ck_feedback_rating"),)
+    __table_args__ = (
+        CheckConstraint("rating IN (-1, 1)", name="ck_feedback_rating"),
+        UniqueConstraint("message_id", "user_id", name="uq_feedback_message_user"),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=sa_text("gen_random_uuid()"))
     message_id: Mapped[UUID] = mapped_column(
         ForeignKey("messages.id", ondelete="CASCADE"),
         nullable=False,
     )
+    user_id: Mapped[str] = mapped_column(String(255), nullable=False)
     rating: Mapped[int] = mapped_column(Integer, nullable=False)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(server_default=sa_text("now()"), nullable=False)
