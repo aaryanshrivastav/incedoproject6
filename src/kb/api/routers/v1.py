@@ -1,12 +1,16 @@
 """Authenticated /v1 foundation endpoints: /v1/me and /v1/hubs."""
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kb.api.auth import AuthContext, get_auth_context
 from kb.api.deps import get_db_session
+from kb.api.errors import ApiError, ErrorCode
 from kb.api.ratelimit import rate_limit
 from kb.db.models import HubModel
 
@@ -33,6 +37,23 @@ class HubItemResponse(BaseModel):
 
     id: str
     name: str
+    created_at: datetime | None = None
+
+
+class HubCreateRequest(BaseModel):
+    """Request body for creating a hub."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def strip_and_validate_name(cls, v: str) -> str:
+        trimmed = v.strip()
+        if not trimmed or len(trimmed) > 100:
+            raise ValueError("Hub name must be 1 to 100 characters after trimming")
+        return trimmed
 
 
 @router.get("/me", response_model=MeResponse)
@@ -61,4 +82,38 @@ async def list_hubs(
     stmt = stmt.order_by(HubModel.name.asc())
 
     hubs = (await session.execute(stmt)).scalars().all()
-    return [HubItemResponse(id=str(h.id), name=h.name) for h in hubs]
+    return [HubItemResponse(id=str(h.id), name=h.name, created_at=h.created_at) for h in hubs]
+
+
+@router.post(
+    "/hubs",
+    response_model=HubItemResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_hub(
+    body: HubCreateRequest,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    session: AsyncSession = Depends(get_db_session),  # noqa: B008
+) -> HubItemResponse:
+    """Create a new hub in the caller's organization (admin only)."""
+    if not auth.has_role("admin"):
+        raise ApiError(
+            code=ErrorCode.forbidden,
+            status_code=403,
+            message="Admin role is required to create hubs.",
+        )
+
+    hub = HubModel(org_id=auth.org_id, name=body.name)
+    session.add(hub)
+    try:
+        await session.commit()
+        await session.refresh(hub)
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ApiError(
+            code=ErrorCode.conflict,
+            status_code=409,
+            message="A hub with this name already exists.",
+        ) from exc
+
+    return HubItemResponse(id=str(hub.id), name=hub.name, created_at=hub.created_at)

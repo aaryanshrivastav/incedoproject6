@@ -40,6 +40,7 @@ class IngestRequest(BaseModel):
     scope: DocumentScope = DocumentScope.HUB
     acl_tags: list[str] = Field(default_factory=list)
     source_root: Path | None = None
+    source_uri_override: str | None = None
 
 
 class IngestResult(BaseModel):
@@ -118,7 +119,11 @@ class IngestionPipeline:
 
     async def ingest_file(self, path: Path, request: IngestRequest) -> IngestResult:
         """Ingest a single document file idempotently into the knowledge repository."""
-        source_uri = self.resolve_source_uri(path, request.source_root)
+        source_uri = (
+            request.source_uri_override
+            if request.source_uri_override
+            else self.resolve_source_uri(path, request.source_root)
+        )
 
         # 1. Parsing and Normalization
         try:

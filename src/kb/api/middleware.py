@@ -67,24 +67,31 @@ class RequestContextAndSecurityMiddleware(BaseHTTPMiddleware):
         return response
 
 
-class BodySizeLimitMiddleware:
-    """ASGI middleware enforcing MAX_REQUEST_BYTES for Content-Length and chunked bodies."""
+_UPLOAD_ROUTE_RE = re.compile(r"^/v1/hubs/[^/]+/documents$")
 
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+
+class BodySizeLimitMiddleware:
+    """ASGI middleware enforcing MAX_REQUEST_BYTES (or MAX_UPLOAD_BYTES on upload routes)."""
+
+    def __init__(self, app: ASGIApp, max_bytes: int, max_upload_bytes: int = 26_214_400) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.max_upload_bytes = max_upload_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
-        # Allow per-app or future upload-route overrides via scope state/path
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
         inbound_id = headers.get(b"x-request-id", b"").decode("latin-1").strip()
         req_id = inbound_id if _REQUEST_ID_RE.match(inbound_id) else str(uuid4())
 
-        max_limit = self.max_bytes
+        # Document upload route uses MAX_UPLOAD_BYTES instead of MAX_REQUEST_BYTES
+        path = str(scope.get("path", ""))
+        method = str(scope.get("method", "GET")).upper()
+        is_upload = method == "POST" and bool(_UPLOAD_ROUTE_RE.match(path))
+        max_limit = (self.max_upload_bytes + 65_536) if is_upload else self.max_bytes
         content_len_raw = headers.get(b"content-length")
         if content_len_raw is not None:
             try:
@@ -159,5 +166,9 @@ def register_middleware(app: FastAPI, settings: Settings) -> None:
             "X-RateLimit-Reset",
         ],
     )
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.MAX_REQUEST_BYTES)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=settings.MAX_REQUEST_BYTES,
+        max_upload_bytes=settings.MAX_UPLOAD_BYTES,
+    )
     app.add_middleware(RequestContextAndSecurityMiddleware)

@@ -98,6 +98,16 @@ class Settings(BaseSettings):
     MAX_REQUEST_BYTES: int = Field(
         default=1_000_000, ge=1, description="Maximum request body bytes for standard routes"
     )
+    MAX_UPLOAD_BYTES: int = Field(
+        default=26_214_400, ge=1, description="Maximum upload payload bytes (25 MiB)"
+    )
+    INGEST_TIMEOUT_SECONDS: int = Field(
+        default=120, ge=1, description="Timeout in seconds for synchronous upload ingestion"
+    )
+    ALLOWED_UPLOAD_EXTENSIONS: str = Field(
+        default="pdf,docx,html,htm,csv,xlsx",
+        description="Comma-separated allowed upload file extensions",
+    )
     TRUSTED_PROXY_COUNT: int = Field(
         default=0, ge=0, description="Number of trusted reverse proxies for X-Forwarded-For"
     )

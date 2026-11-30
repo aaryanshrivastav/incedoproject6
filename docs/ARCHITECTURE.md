@@ -110,6 +110,12 @@ POST   /v1/feedback
 POST   /v1/dev/token                         (local/test only)
 ```
 
+## API: documents
+
+- **Listing (`GET /v1/hubs/{hub_id}/documents`)**: Uses `eligible_document_conditions(access)` from `src/kb/retrieval/filters.py` (sharing the exact same SQL predicate as `eligible_chunk_conditions(access)`). Supports `status`, `limit` (1–100), and keyset `cursor`. Exposes `source_name` (basename only), `restricted`, and `acl_tags` (for `editor`/`admin` only).
+- **Upload (`POST /v1/hubs/{hub_id}/documents`)**: Multipart upload (`editor+`, `upload` rate-limit bucket). Enforces `scope=global` (`admin` only) and `acl_tags` subset-of-caller-tags (unless `admin`). Sanitizes filenames, rejects disallowed extensions (`415`), streams to a per-request temp dir capped at `MAX_UPLOAD_BYTES` (`413`), stores canonical `upload://{hub_id}/{filename}`, and runs `IngestionPipeline` under `INGEST_TIMEOUT_SECONDS` (`504`).
+- **Metadata Update (`PATCH /v1/documents/{id}`)**: Updates `scope` and/or `acl_tags` in place without re-embedding or incrementing version (`editor+`; `admin` for `scope=global`). Returns `404` if the document is ineligible or not in any hub accessible to the caller.
+
 ## Multi-hub position
 
 One physical index. Hubs are a logical layer (membership + scope + ACL). The schema supports many hubs from day one; the MVP uses one default hub. Multi-tenant isolation with hard guarantees would require per-tenant namespaces and is out of scope.
