@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"primary-container":"#4338ca","secondary-fixed":"#e2dfff","on-primary-fixed":"#100069","on-surface":"#1a1b23","primary-fixed-dim":"#c3c0ff","tertiary-fixed-dim":"#ffb597","surface-bright":"#fbf8ff","on-secondary":"#ffffff","tertiary":"#692400","on-background":"#1a1b23","on-tertiary-fixed-variant":"#7d2d00","on-surface-variant":"#464554","on-primary-fixed-variant":"#372abf","on-error-container":"#93000a","surface":"#fbf8ff","outline":"#777586","surface-dim":"#dad9e4","surface-container-highest":"#e3e1ec","surface-container":"#efecf8","on-primary-container":"#c1beff","on-secondary-container":"#fffbff","primary-fixed":"#e3dfff","surface-container-high":"#e9e7f2","background":"#fbf8ff","inverse-on-surface":"#f1effa","secondary-fixed-dim":"#c3c0ff","surface-container-low":"#f4f2fd","error":"#ba1a1a","tertiary-container":"#8f3400","on-tertiary":"#ffffff","on-tertiary-container":"#ffb393","on-error":"#ffffff","surface-tint":"#5148d7","on-primary":"#ffffff","secondary-container":"#645efb","secondary":"#4b41e1","on-tertiary-fixed":"#360f00","surface-container-lowest":"#ffffff","on-secondary-fixed":"#0f0069","primary":"#2a14b4","inverse-surface":"#2f3038","inverse-primary":"#c3c0ff","error-container":"#ffdad6","outline-variant":"#c7c4d7","on-secondary-fixed-variant":"#3323cc","surface-variant":"#e3e1ec","tertiary-fixed":"#ffdbcd"},borderRadius:{"DEFAULT":"0.25rem","lg":"0.5rem","xl":"0.75rem","full":"9999px"},spacing:{"space-md":"0.75rem","margin":"1rem","space-lg":"1rem","gutter":"1rem","space-sm":"0.5rem","space-xl":"1.5rem","space-xs":"0.25rem"},fontFamily:{"headline-lg":["Inter"],"headline-md":["Inter"],"label-sm":["JetBrains Mono"],"code-snippet":["JetBrains Mono"],"body-md":["Inter"],"body-sm":["Inter"],"headline-lg-mobile":["Inter"],"body-lg":["Inter"],"label-md":["JetBrains Mono"],"headline-sm":["Inter"]},fontSize:{"headline-lg":["24px",{"lineHeight":"32px","letterSpacing":"-0.02em","fontWeight":"600"}],"headline-md":["18px",{"lineHeight":"24px","letterSpacing":"-0.015em","fontWeight":"600"}],"label-sm":["11px",{"lineHeight":"14px","letterSpacing":"0em","fontWeight":"500"}],"code-snippet":["12px",{"lineHeight":"18px","letterSpacing":"0em","fontWeight":"400"}],"body-md":["13px",{"lineHeight":"20px","letterSpacing":"0em","fontWeight":"400"}],"body-sm":["12px",{"lineHeight":"16px","letterSpacing":"0em","fontWeight":"400"}],"headline-lg-mobile":["20px",{"lineHeight":"28px","letterSpacing":"-0.02em","fontWeight":"600"}],"body-lg":["15px",{"lineHeight":"24px","letterSpacing":"-0.005em","fontWeight":"400"}],"label-md":["12px",{"lineHeight":"16px","letterSpacing":"-0.01em","fontWeight":"500"}],"headline-sm":["15px",{"lineHeight":"20px","letterSpacing":"-0.01em","fontWeight":"600"}]}}}}</script></head><body class="bg-surface font-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 h-full w-64 bg-surface-container-low z-40 flex flex-col justify-between py-space-lg px-space-md shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="flex flex-col gap-space-lg"><div class="flex items-center gap-space-sm px-space-sm h-8"><span class="material-symbols-outlined text-primary text-[20px]">hub</span><span class="font-headline-sm text-headline-sm text-on-surface tracking-tight uppercase">KnowledgeHubris</span></div><div class="flex items-center justify-between px-space-sm text-on-surface-variant font-label-sm text-label-sm uppercase tracking-wider"><span>Workspaces</span><span class="material-symbols-outlined text-[16px] cursor-pointer hover:text-on-surface">add</span></div><nav class="flex flex-col gap-space-xs" data-active-classes="bg-primary-container text-on-primary font-headline-sm rounded-lg"><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="synthesis-console" href="#"><span class="material-symbols-outlined text-[18px]">chat_bubble</span><span>Synthesis Console</span></a><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="corpus-repository" href="#"><span class="material-symbols-outlined text-[18px]">library_books</span><span>Corpus Repository</span></a><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="entity-matrix" href="#"><span class="material-symbols-outlined text-[18px]">schema</span><span>Entity Matrix</span></a><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="citation-inspector" href="#"><span class="material-symbols-outlined text-[18px]">fact_check</span><span>Citation Inspector</span></a><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="query-ledger" href="#"><span class="material-symbols-outlined text-[18px]">history</span><span>Query Ledger</span></a></nav></div><div class="flex flex-col gap-space-xs px-space-sm pt-space-md"><div class="flex items-center justify-between text-on-surface-variant font-label-sm text-label-sm py-space-xs"><span>ENGINE STATE</span><span class="font-label-sm text-label-sm text-primary">L7-SYNC</span></div><div class="h-1.5 w-full bg-surface-container-highest rounded-full overflow-hidden"><div class="h-full bg-primary-container w-3/4"></div></div></div></aside><div class="pl-64"><header class="fixed top-0 left-64 right-0 h-14 bg-surface/90 backdrop-blur-xl z-30 flex items-center justify-between px-space-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="flex items-center gap-space-md"><span class="font-label-md text-label-md text-on-surface-variant">ACTIVE CORPUS:</span><div class="flex items-center gap-space-xs bg-surface-container px-space-sm py-space-xs rounded"><span class="font-label-sm text-label-sm text-on-surface">SEC-10K-2024-COMPLEX</span><span class="material-symbols-outlined text-[14px] text-on-surface-variant">unfold_more</span></div></div><div class="flex items-center gap-space-lg"><div class="flex items-center gap-space-xs bg-surface-container-low px-space-md py-space-xs rounded text-on-surface-variant font-body-sm text-body-sm"><span class="material-symbols-outlined text-[16px]">search</span><span class="font-label-sm text-label-sm text-outline">INDEX QUERY (CMD+K)</span></div><div class="flex items-center gap-space-sm"><button class="w-8 h-8 rounded flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"><span class="material-symbols-outlined text-[18px]">tune</span></button><button class="w-8 h-8 rounded flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"><span class="material-symbols-outlined text-[18px]">notifications</span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><main class="w-full pt-14 px-space-xl bg-surface min-h-screen"><div class="flex flex-col w-full">
+<!-- Knowledge Tab Inner Sub-Bar -->
+<div class="flex items-center justify-between py-space-sm mb-space-md border-b border-surface-container-highest">
+<div class="flex items-center gap-space-lg">
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-[18px] text-primary">groups</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">People Ops</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant bg-surface-container-high px-space-xs py-0.5 rounded">Hub #04 · 128 docs</span>
+</div>
+<!-- Navigation Tabs within Hub -->
+<nav class="flex items-center gap-space-md text-body-sm font-body-sm">
+<a class="text-on-surface-variant hover:text-on-surface pb-1.5 transition-colors" href="#">Chat</a>
+<a class="text-primary font-medium border-b-2 border-primary-container pb-1.5 flex items-center gap-1" href="#">
+<span>Knowledge</span>
+<span class="font-label-sm text-label-sm bg-primary-fixed text-primary px-1.5 py-0.2 rounded-full">128</span>
+</a>
+<a class="text-on-surface-variant hover:text-on-surface pb-1.5 transition-colors" href="#">Audit Logs</a>
+</nav>
+</div>
+<div class="flex items-center gap-space-md text-label-sm font-label-sm text-on-surface-variant">
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+<span>Synced 14m ago · 128 verified docs</span>
+</div>
+<span class="text-outline-variant">•</span>
+<div class="flex items-center gap-1 text-outline">
+<span class="material-symbols-outlined text-[14px]">format_image_left</span>
+<span>Vector OCR L7 Validated</span>
+</div>
+</div>
+</div>
+<!-- Primary Workspace Content (Grid Canvas + Drawer) -->
+<div class="relative flex gap-space-lg items-start w-full">
+<!-- Main Center/Left Column -->
+<div class="flex-1 flex flex-col gap-space-lg min-w-0">
+<!-- Section 1: Title and Controls Header -->
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-xl shadow-sm">
+<div class="flex flex-col">
+<div class="flex items-center gap-space-xs">
+<h1 class="font-headline-md text-headline-md text-on-surface">Knowledge Repository</h1>
+<span class="material-symbols-outlined text-[16px] text-outline cursor-help" title="Corpus verified for retrieval-augmented generation">verified</span>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
+            128 indexed documents in People Ops corpus · Vectorized &amp; OCR-verified
+          </p>
+</div>
+<div class="flex items-center gap-space-sm flex-wrap">
+<!-- Document Search Bar -->
+<div class="relative flex items-center min-w-[240px]">
+<span class="material-symbols-outlined absolute left-2.5 text-outline text-[16px]">search</span>
+<input class="w-full bg-surface-container-low pl-8 pr-3 py-1.5 text-body-sm font-body-sm text-on-surface rounded-lg focus:outline-none focus:bg-surface-container-lowest transition-all" placeholder="Filter 128 docs by title, chunk..." type="text"/>
+</div>
+<!-- Filter Dropdown Trigger -->
+<button class="flex items-center gap-1.5 px-space-md py-1.5 bg-surface-container-low hover:bg-surface-container-high rounded-lg text-body-sm font-body-sm text-on-surface transition-colors">
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant">filter_list</span>
+<span>Type &amp; Tag</span>
+<span class="material-symbols-outlined text-[14px] text-on-surface-variant">expand_more</span>
+</button>
+<!-- Primary Upload Trigger (Opens High-Fi Dialog) -->
+<button class="flex items-center gap-1.5 px-space-md py-1.5 bg-primary-container hover:bg-primary text-on-primary rounded-lg text-body-sm font-body-sm font-medium shadow-sm transition-all" id="open-upload-modal">
+<span class="material-symbols-outlined text-[16px]">upload_file</span>
+<span>Upload Document</span>
+</button>
+</div>
+</div>
+<!-- Section 2: Ingestion Dropzone & Realtime Upload Queue -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-space-md">
+<!-- Compact Dropzone (5 cols) -->
+<div class="lg:col-span-5 flex flex-col justify-center items-center text-center p-space-lg bg-surface-container-lowest rounded-xl shadow-sm hover:bg-surface-container-low/60 transition-all cursor-pointer group">
+<div class="w-10 h-10 rounded-full bg-surface-container flex items-center justify-center mb-space-sm group-hover:scale-105 transition-transform">
+<span class="material-symbols-outlined text-[22px] text-primary">cloud_upload</span>
+</div>
+<span class="font-body-sm text-body-sm font-semibold text-on-surface">Drag files here or click to browse</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant mt-1">PDF, XLSX, DOCX, Markdown, HTML up to 50MB</span>
+<div class="flex items-center gap-space-xs mt-space-md">
+<span class="px-2 py-0.5 rounded bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm">Chunk: 512t</span>
+<span class="px-2 py-0.5 rounded bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm">OCR: Auto</span>
+<span class="px-2 py-0.5 rounded bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm">Embed: v3-large</span>
+</div>
+</div>
+<!-- Ingestion / Processing Queue (7 cols) -->
+<div class="lg:col-span-7 bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col justify-between">
+<div class="flex items-center justify-between mb-space-xs">
+<span class="font-label-sm text-label-sm font-medium text-on-surface-variant uppercase tracking-wider">Recent Ingestion Queue</span>
+<span class="font-label-sm text-label-sm text-primary cursor-pointer hover:underline">Clear Completed</span>
+</div>
+<div class="flex flex-col gap-1.5">
+<!-- File 1: Created -->
+<div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low hover:bg-surface-container-high/60 transition-colors">
+<div class="flex items-center gap-space-sm min-w-0">
+<span class="material-symbols-outlined text-[16px] text-red-600 flex-shrink-0">picture_as_pdf</span>
+<span class="font-body-sm text-body-sm text-on-surface truncate">Benefits_Overview_2025.pdf</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant flex-shrink-0">1.4 MB</span>
+</div>
+<div class="flex items-center gap-1.5 flex-shrink-0">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[12px]">check</span>
+<span>Created</span>
+</span>
+<span class="font-label-sm text-label-sm text-outline">48 chunks</span>
+</div>
+</div>
+<!-- File 2: Updated -->
+<div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low hover:bg-surface-container-high/60 transition-colors">
+<div class="flex items-center gap-space-sm min-w-0">
+<span class="material-symbols-outlined text-[16px] text-blue-600 flex-shrink-0">description</span>
+<span class="font-body-sm text-body-sm text-on-surface truncate">Q3_Travel_Policy_v2.docx</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant flex-shrink-0">820 KB</span>
+</div>
+<div class="flex items-center gap-1.5 flex-shrink-0">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-fixed text-primary font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[12px] animate-spin">sync</span>
+<span>Updated</span>
+</span>
+<span class="font-label-sm text-label-sm text-outline">v2.1</span>
+</div>
+</div>
+<!-- File 3: Unchanged -->
+<div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low hover:bg-surface-container-high/60 transition-colors">
+<div class="flex items-center gap-space-sm min-w-0">
+<span class="material-symbols-outlined text-[16px] text-emerald-700 flex-shrink-0">table_chart</span>
+<span class="font-body-sm text-body-sm text-on-surface truncate">Holiday_Calendar_US.csv</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant flex-shrink-0">140 KB</span>
+</div>
+<div class="flex items-center gap-1.5 flex-shrink-0">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-outline"></span>
+<span>Unchanged</span>
+</span>
+<span class="font-label-sm text-label-sm text-outline">Identical Hash</span>
+</div>
+</div>
+<!-- File 4: Failed -->
+<div class="flex items-center justify-between p-2 rounded-lg bg-error-container/30 hover:bg-error-container/50 transition-colors">
+<div class="flex items-center gap-space-sm min-w-0">
+<span class="material-symbols-outlined text-[16px] text-error flex-shrink-0">lock</span>
+<span class="font-body-sm text-body-sm text-on-surface truncate">Executive_Comp_Confidential.pdf</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant flex-shrink-0">3.8 MB</span>
+</div>
+<div class="flex items-center gap-1.5 flex-shrink-0">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-error text-on-error font-label-sm text-label-sm" title="Password protected PDF">
+<span class="material-symbols-outlined text-[12px]">warning</span>
+<span>Failed</span>
+</span>
+<span class="font-label-sm text-label-sm text-error truncate max-w-[150px]">Encrypted PDF · Protected</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Section 3: Document Table (shadcn/ui style, dense, high contrast) -->
+<div class="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden flex flex-col">
+<!-- Table Control Strip -->
+<div class="flex items-center justify-between px-space-md py-space-sm bg-surface-container-low">
+<div class="flex items-center gap-space-md text-label-sm font-label-sm">
+<span class="text-on-surface font-semibold">Active Corpus (8 Displayed of 128)</span>
+<span class="text-outline-variant">|</span>
+<span class="text-on-surface-variant">Sort: <strong class="text-on-surface font-medium">Last Modified</strong></span>
+</div>
+<div class="flex items-center gap-2">
+<button class="p-1 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" title="Export CSV">
+<span class="material-symbols-outlined text-[16px]">file_download</span>
+</button>
+<button class="p-1 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" title="Density Switch">
+<span class="material-symbols-outlined text-[16px]">density_medium</span>
+</button>
+</div>
+</div>
+<!-- Scrollable Table Canvas -->
+<div class="overflow-x-auto w-full">
+<table class="w-full text-left border-collapse">
+<thead>
+<tr class="bg-surface-container-low/70 text-on-surface-variant font-label-sm text-label-sm">
+<th class="py-2.5 px-space-md font-medium">Document Name</th>
+<th class="py-2.5 px-space-sm font-medium">Format</th>
+<th class="py-2.5 px-space-sm font-medium">Visibility</th>
+<th class="py-2.5 px-space-sm font-medium">Access Tier</th>
+<th class="py-2.5 px-space-sm font-medium">Version</th>
+<th class="py-2.5 px-space-sm font-medium">Last Indexed</th>
+<th class="py-2.5 px-space-md text-right font-medium">Actions</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-surface-container text-body-sm font-body-sm text-on-surface">
+<!-- Row 1: Active Drawer target -->
+<tr class="bg-primary-fixed/20 hover:bg-primary-fixed/30 transition-colors group">
+<td class="py-2.5 px-space-md">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[18px] text-red-600">picture_as_pdf</span>
+<div class="flex flex-col min-w-0">
+<span class="font-medium text-on-surface truncate group-hover:text-primary transition-colors cursor-pointer">HR Leave Policy.pdf</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">28 pages · 142 chunks</span>
+</div>
+</div>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant">PDF</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container text-on-surface-variant">
+<span class="material-symbols-outlined text-[13px]">folder</span>
+<span>This hub</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-medium">
+<span class="material-symbols-outlined text-[12px]">lock</span>
+<span>Restricted</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm font-label-md text-label-md text-outline">v3.4</td>
+<td class="py-2.5 px-space-sm font-label-sm text-label-sm text-on-surface-variant">2h ago by E. Mercer</td>
+<td class="py-2.5 px-space-md text-right">
+<div class="flex items-center justify-end gap-1">
+<button class="edit-access-btn p-1 rounded text-primary hover:bg-primary-fixed font-label-sm text-label-sm flex items-center gap-1 px-1.5 transition-colors">
+<span class="material-symbols-outlined text-[14px]">tune</span>
+<span>Edit access</span>
+</button>
+<button class="p-1 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+<span class="material-symbols-outlined text-[16px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 2 -->
+<tr class="hover:bg-surface-container-low transition-colors group">
+<td class="py-2.5 px-space-md">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[18px] text-emerald-600">table_chart</span>
+<div class="flex flex-col min-w-0">
+<span class="font-medium text-on-surface truncate group-hover:text-primary transition-colors cursor-pointer">Q3 Budget &amp; Headcount Model.xlsx</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">14 sheets · 88 chunks</span>
+</div>
+</div>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant">XLSX</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container text-on-surface-variant">
+<span class="material-symbols-outlined text-[13px]">folder</span>
+<span>This hub</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-medium">
+<span class="material-symbols-outlined text-[12px]">lock</span>
+<span>Restricted</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm font-label-md text-label-md text-outline">v2.1</td>
+<td class="py-2.5 px-space-sm font-label-sm text-label-sm text-on-surface-variant">Yesterday</td>
+<td class="py-2.5 px-space-md text-right">
+<div class="flex items-center justify-end gap-1">
+<button class="edit-access-btn p-1 rounded text-on-surface-variant hover:text-primary hover:bg-surface-container-high font-label-sm text-label-sm flex items-center gap-1 px-1.5 transition-colors">
+<span class="material-symbols-outlined text-[14px]">tune</span>
+<span>Edit access</span>
+</button>
+<button class="p-1 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+<span class="material-symbols-outlined text-[16px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 3 -->
+<tr class="hover:bg-surface-container-low transition-colors group">
+<td class="py-2.5 px-space-md">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[18px] text-blue-600">article</span>
+<div class="flex flex-col min-w-0">
+<span class="font-medium text-on-surface truncate group-hover:text-primary transition-colors cursor-pointer">Incident Runbook - PagerDuty Escalation.docx</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">9 pages · 34 chunks</span>
+</div>
+</div>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant">DOCX</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-secondary-fixed/50 text-on-secondary-fixed font-medium">
+<span class="material-symbols-outlined text-[13px]">public</span>
+<span>All hubs</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-medium">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+<span>Open</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm font-label-md text-label-md text-outline">v4.0</td>
+<td class="py-2.5 px-space-sm font-label-sm text-label-sm text-on-surface-variant">Aug 12, 2024</td>
+<td class="py-2.5 px-space-md text-right">
+<div class="flex items-center justify-end gap-1">
+<button class="edit-access-btn p-1 rounded text-on-surface-variant hover:text-primary hover:bg-surface-container-high font-label-sm text-label-sm flex items-center gap-1 px-1.5 transition-colors">
+<span class="material-symbols-outlined text-[14px]">tune</span>
+<span>Edit access</span>
+</button>
+<button class="p-1 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+<span class="material-symbols-outlined text-[16px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 4 -->
+<tr class="hover:bg-surface-container-low transition-colors group">
+<td class="py-2.5 px-space-md">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[18px] text-orange-600">code</span>
+<div class="flex flex-col min-w-0">
+<span class="font-medium text-on-surface truncate group-hover:text-primary transition-colors cursor-pointer">Expense Reimbursement Rules.html</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Intranet scrape · 16 chunks</span>
+</div>
+</div>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant">HTML</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container text-on-surface-variant">
+<span class="material-symbols-outlined text-[13px]">folder</span>
+<span>This hub</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-medium">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+<span>Open</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm font-label-md text-label-md text-outline">v1.8</td>
+<td class="py-2.5 px-space-sm font-label-sm text-label-sm text-on-surface-variant">Aug 10, 2024</td>
+<td class="py-2.5 px-space-md text-right">
+<div class="flex items-center justify-end gap-1">
+<button class="edit-access-btn p-1 rounded text-on-surface-variant hover:text-primary hover:bg-surface-container-high font-label-sm text-label-sm flex items-center gap-1 px-1.5 transition-colors">
+<span class="material-symbols-outlined text-[14px]">tune</span>
+<span>Edit access</span>
+</button>
+<button class="p-1 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+<span class="material-symbols-outlined text-[16px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 5 -->
+<tr class="hover:bg-surface-container-low transition-colors group">
+<td class="py-2.5 px-space-md">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[18px] text-red-600">picture_as_pdf</span>
+<div class="flex flex-col min-w-0">
+<span class="font-medium text-on-surface truncate group-hover:text-primary transition-colors cursor-pointer">Remote Work &amp; Home Office Stipend.pdf</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">6 pages · 22 chunks</span>
+</div>
+</div>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant">PDF</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container text-on-surface-variant">
+<span class="material-symbols-outlined text-[13px]">folder</span>
+<span>This hub</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-medium">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+<span>Open</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm font-label-md text-label-md text-outline">v2.0</td>
+<td class="py-2.5 px-space-sm font-label-sm text-label-sm text-on-surface-variant">Aug 08, 2024</td>
+<td class="py-2.5 px-space-md text-right">
+<div class="flex items-center justify-end gap-1">
+<button class="edit-access-btn p-1 rounded text-on-surface-variant hover:text-primary hover:bg-surface-container-high font-label-sm text-label-sm flex items-center gap-1 px-1.5 transition-colors">
+<span class="material-symbols-outlined text-[14px]">tune</span>
+<span>Edit access</span>
+</button>
+<button class="p-1 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+<span class="material-symbols-outlined text-[16px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 6 -->
+<tr class="hover:bg-surface-container-low transition-colors group">
+<td class="py-2.5 px-space-md">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[18px] text-red-600">picture_as_pdf</span>
+<div class="flex flex-col min-w-0">
+<span class="font-medium text-on-surface truncate group-hover:text-primary transition-colors cursor-pointer">SOC2 Security &amp; Data Classification Policy.pdf</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">54 pages · 230 chunks</span>
+</div>
+</div>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant">PDF</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-secondary-fixed/50 text-on-secondary-fixed font-medium">
+<span class="material-symbols-outlined text-[13px]">public</span>
+<span>All hubs</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-medium">
+<span class="material-symbols-outlined text-[12px]">lock</span>
+<span>Restricted</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm font-label-md text-label-md text-outline">v5.2</td>
+<td class="py-2.5 px-space-sm font-label-sm text-label-sm text-on-surface-variant">Jul 28, 2024</td>
+<td class="py-2.5 px-space-md text-right">
+<div class="flex items-center justify-end gap-1">
+<button class="edit-access-btn p-1 rounded text-on-surface-variant hover:text-primary hover:bg-surface-container-high font-label-sm text-label-sm flex items-center gap-1 px-1.5 transition-colors">
+<span class="material-symbols-outlined text-[14px]">tune</span>
+<span>Edit access</span>
+</button>
+<button class="p-1 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+<span class="material-symbols-outlined text-[16px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 7 -->
+<tr class="hover:bg-surface-container-low transition-colors group">
+<td class="py-2.5 px-space-md">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[18px] text-blue-600">article</span>
+<div class="flex flex-col min-w-0">
+<span class="font-medium text-on-surface truncate group-hover:text-primary transition-colors cursor-pointer">Engineering L4-L6 Promotion Rubric.docx</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">11 pages · 42 chunks</span>
+</div>
+</div>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant">DOCX</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container text-on-surface-variant">
+<span class="material-symbols-outlined text-[13px]">folder</span>
+<span>This hub</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-medium">
+<span class="material-symbols-outlined text-[12px]">lock</span>
+<span>Restricted</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm font-label-md text-label-md text-outline">v1.2</td>
+<td class="py-2.5 px-space-sm font-label-sm text-label-sm text-on-surface-variant">Jul 19, 2024</td>
+<td class="py-2.5 px-space-md text-right">
+<div class="flex items-center justify-end gap-1">
+<button class="edit-access-btn p-1 rounded text-on-surface-variant hover:text-primary hover:bg-surface-container-high font-label-sm text-label-sm flex items-center gap-1 px-1.5 transition-colors">
+<span class="material-symbols-outlined text-[14px]">tune</span>
+<span>Edit access</span>
+</button>
+<button class="p-1 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+<span class="material-symbols-outlined text-[16px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 8 -->
+<tr class="hover:bg-surface-container-low transition-colors group">
+<td class="py-2.5 px-space-md">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[18px] text-red-600">picture_as_pdf</span>
+<div class="flex flex-col min-w-0">
+<span class="font-medium text-on-surface truncate group-hover:text-primary transition-colors cursor-pointer">Health Savings Account (HSA) Match Criteria.pdf</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">4 pages · 12 chunks</span>
+</div>
+</div>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant">PDF</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container text-on-surface-variant">
+<span class="material-symbols-outlined text-[13px]">folder</span>
+<span>This hub</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-medium">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+<span>Open</span>
+</span>
+</td>
+<td class="py-2.5 px-space-sm font-label-md text-label-md text-outline">v1.0</td>
+<td class="py-2.5 px-space-sm font-label-sm text-label-sm text-on-surface-variant">Jun 30, 2024</td>
+<td class="py-2.5 px-space-md text-right">
+<div class="flex items-center justify-end gap-1">
+<button class="edit-access-btn p-1 rounded text-on-surface-variant hover:text-primary hover:bg-surface-container-high font-label-sm text-label-sm flex items-center gap-1 px-1.5 transition-colors">
+<span class="material-symbols-outlined text-[14px]">tune</span>
+<span>Edit access</span>
+</button>
+<button class="p-1 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+<span class="material-symbols-outlined text-[16px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!-- Table Footer / Pagination -->
+<div class="flex items-center justify-between px-space-md py-space-sm bg-surface-container-low text-label-sm font-label-sm text-on-surface-variant">
+<span>Displaying 1–8 of 128 verified documents</span>
+<div class="flex items-center gap-1">
+<button class="px-2 py-1 rounded bg-surface-container text-outline hover:text-on-surface disabled:opacity-50" disabled="">Previous</button>
+<span class="px-2 py-1 bg-surface-container-highest rounded text-on-surface font-semibold">1</span>
+<button class="px-2 py-1 rounded hover:bg-surface-container text-on-surface">2</button>
+<button class="px-2 py-1 rounded hover:bg-surface-container text-on-surface">3</button>
+<span class="px-1 text-outline">...</span>
+<button class="px-2 py-1 rounded hover:bg-surface-container text-on-surface">16</button>
+<button class="px-2 py-1 rounded bg-surface-container hover:bg-surface-container-high text-on-surface">Next</button>
+</div>
+</div>
+</div>
+</div>
+<!-- Section 5: Right-side Drawer: 'Edit Access' (HR Leave Policy.pdf target) -->
+<aside class="w-[370px] flex-shrink-0 bg-surface-container-lowest rounded-xl shadow-md p-space-md flex flex-col gap-space-md" id="edit-access-drawer">
+<!-- Drawer Header -->
+<div class="flex items-center justify-between pb-space-xs border-b border-surface-container">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[18px] text-primary">admin_panel_settings</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">Edit Document Access</h2>
+</div>
+<button class="w-6 h-6 flex items-center justify-center rounded-md hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface" id="close-drawer-btn">
+<span class="material-symbols-outlined text-[16px]">close</span>
+</button>
+</div>
+<!-- Target Document Banner -->
+<div class="bg-surface-container-low p-space-sm rounded-lg flex items-start gap-space-sm">
+<span class="material-symbols-outlined text-[20px] text-red-600 mt-0.5">picture_as_pdf</span>
+<div class="flex flex-col min-w-0 flex-1">
+<div class="flex items-center justify-between">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface truncate">HR Leave Policy.pdf</span>
+<span class="font-label-sm text-label-sm text-outline">v3.4</span>
+</div>
+<div class="flex items-center gap-1.5 mt-1">
+<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-label-sm text-label-sm font-medium">
+<span class="material-symbols-outlined text-[11px]">lock</span>
+<span>Restricted Tier</span>
+</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">28 pages</span>
+</div>
+</div>
+</div>
+<!-- Visibility Scope -->
+<div class="flex flex-col gap-1.5">
+<label class="font-label-sm text-label-sm font-medium text-on-surface-variant uppercase tracking-wider">Visibility Scope</label>
+<div class="grid grid-cols-2 gap-1.5 p-1 bg-surface-container rounded-lg">
+<button class="px-2 py-1.5 rounded-md bg-surface-container-lowest font-body-sm text-body-sm font-medium text-on-surface shadow-xs flex items-center justify-center gap-1">
+<span class="material-symbols-outlined text-[14px]">folder</span>
+<span>This hub</span>
+</button>
+<button class="px-2 py-1.5 rounded-md font-body-sm text-body-sm text-outline flex items-center justify-center gap-1 cursor-not-allowed opacity-60" title="Only Workspace Admins can grant global visibility">
+<span class="material-symbols-outlined text-[14px]">public</span>
+<span>All hubs (Locked)</span>
+</button>
+</div>
+<p class="font-label-sm text-label-sm text-outline mt-0.5">Global sharing requires Workspace Admin delegation.</p>
+</div>
+<!-- Inheritance Switch -->
+<div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low">
+<div class="flex flex-col">
+<span class="font-body-sm text-body-sm font-medium text-on-surface">Inherit Hub Defaults</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Override default People Ops permissions</span>
+</div>
+<button aria-checked="false" class="w-9 h-5 bg-surface-container-highest rounded-full p-0.5 relative transition-colors cursor-pointer" role="switch">
+<div class="w-4 h-4 bg-outline rounded-full transition-transform"></div>
+</button>
+</div>
+<!-- Access Permissions Matrix -->
+<div class="flex flex-col gap-1.5">
+<div class="flex items-center justify-between">
+<label class="font-label-sm text-label-sm font-medium text-on-surface-variant uppercase tracking-wider">Role Permissions Matrix</label>
+<span class="font-label-sm text-label-sm text-primary font-medium">4 Rules</span>
+</div>
+<div class="flex flex-col gap-1.5">
+<!-- Role 1 -->
+<div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low text-body-sm font-body-sm">
+<div class="flex flex-col">
+<span class="text-on-surface font-medium">Workspace Admins</span>
+<span class="font-label-sm text-label-sm text-outline">Full Control</span>
+</div>
+<span class="font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container-high text-on-surface-variant">View, Edit, Del</span>
+</div>
+<!-- Role 2 -->
+<div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low text-body-sm font-body-sm">
+<div class="flex flex-col">
+<span class="text-on-surface font-medium">People Ops Editors</span>
+<span class="font-label-sm text-label-sm text-outline">Co-Owners</span>
+</div>
+<span class="font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container-high text-on-surface-variant">Edit &amp; Re-index</span>
+</div>
+<!-- Role 3 (Current user) -->
+<div class="flex items-center justify-between p-2 rounded-lg bg-primary-fixed/40 text-body-sm font-body-sm">
+<div class="flex flex-col">
+<div class="flex items-center gap-1">
+<span class="text-on-surface font-semibold">Elena Mercer</span>
+<span class="font-label-sm text-label-sm px-1 py-0.2 rounded bg-primary text-on-primary">You</span>
+</div>
+<span class="font-label-sm text-label-sm text-primary">Assigned: Reader</span>
+</div>
+<span class="font-label-sm text-label-sm px-2 py-0.5 rounded bg-primary-container text-on-primary">Query &amp; Cite</span>
+</div>
+<!-- Role 4 -->
+<div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low text-body-sm font-body-sm">
+<div class="flex flex-col">
+<span class="text-on-surface font-medium">General Staff</span>
+<span class="font-label-sm text-label-sm text-outline">Enterprise-wide</span>
+</div>
+<span class="font-label-sm text-label-sm px-2 py-0.5 rounded bg-error-container text-on-error-container font-medium">Passage Masked</span>
+</div>
+</div>
+</div>
+<!-- Access Tags Manager -->
+<div class="flex flex-col gap-1.5">
+<div class="flex items-center justify-between">
+<label class="font-label-sm text-label-sm font-medium text-on-surface-variant uppercase tracking-wider">Document Classification Tags</label>
+<button class="font-label-sm text-label-sm text-primary hover:underline flex items-center gap-0.5">
+<span class="material-symbols-outlined text-[13px]">add</span>
+<span>Add Tag</span>
+</button>
+</div>
+<div class="flex flex-wrap gap-1.5">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container-high text-on-surface">
+<span>#hr-policy</span>
+<button class="hover:text-error text-outline text-[12px]">×</button>
+</span>
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container-high text-on-surface">
+<span>#leave-entitlement</span>
+<button class="hover:text-error text-outline text-[12px]">×</button>
+</span>
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded bg-amber-100 text-amber-900">
+<span>#confidential-l2</span>
+<button class="hover:text-error text-amber-900 text-[12px]">×</button>
+</span>
+</div>
+</div>
+<!-- Indexing & Vector Spec Snippet -->
+<div class="bg-surface-container-low p-2 rounded-lg text-code-snippet font-code-snippet text-outline leading-tight">
+<div class="text-on-surface-variant font-medium mb-1 flex items-center gap-1">
+<span class="material-symbols-outlined text-[13px]">memory</span>
+<span>Index Manifest</span>
+</div>
+<div>Model: text-embedding-3-large</div>
+<div>Dims: 1024 · Chunk: 512 tokens</div>
+<div>Overlap: 64 tokens · Cosine Sim</div>
+</div>
+<!-- Drawer Footer Actions -->
+<div class="pt-space-xs border-t border-surface-container flex items-center justify-end gap-space-sm mt-auto">
+<button class="px-space-md py-1.5 rounded-lg text-body-sm font-body-sm text-on-surface hover:bg-surface-container-high transition-colors">
+          Revert
+        </button>
+<button class="px-space-md py-1.5 rounded-lg bg-primary-container hover:bg-primary text-on-primary font-body-sm text-body-sm font-medium shadow-sm transition-all">
+          Save Access Rules
+        </button>
+</div>
+</aside>
+</div>
+<!-- Section 4: Upload Dialog / High-Fi Modal Overlay (Positioned for Review) -->
+<div class="fixed inset-0 bg-inverse-surface/30 backdrop-blur-[2px] z-50 flex items-center justify-center p-space-md hidden" id="upload-modal-backdrop">
+<div class="bg-surface-container-lowest w-full max-w-lg rounded-xl shadow-xl border border-surface-container-high flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+<!-- Modal Header -->
+<div class="flex items-center justify-between p-space-md border-b border-surface-container">
+<div class="flex items-center gap-2">
+<div class="w-8 h-8 rounded-lg bg-primary-fixed flex items-center justify-center text-primary">
+<span class="material-symbols-outlined text-[18px]">upload_file</span>
+</div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-on-surface">Upload to People Ops</h3>
+<p class="font-label-sm text-label-sm text-on-surface-variant">Hub #04 · Staged for RAG pipeline ingestion</p>
+</div>
+</div>
+<button class="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface" id="close-upload-modal">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+<!-- Modal Body -->
+<div class="p-space-lg flex flex-col gap-space-lg">
+<!-- Selected File Preview Card -->
+<div class="p-space-sm rounded-lg bg-surface-container-low flex items-center justify-between">
+<div class="flex items-center gap-space-sm min-w-0">
+<span class="material-symbols-outlined text-[24px] text-emerald-600">table_chart</span>
+<div class="flex flex-col min-w-0">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface truncate">Q4_Compensation_Benchmarks.xlsx</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">2.1 MB · 3 worksheets detected</span>
+</div>
+</div>
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm text-primary font-medium bg-primary-fixed/50 px-2 py-0.5 rounded">
+<span class="material-symbols-outlined text-[12px]">verified</span>
+<span>Parsed</span>
+</span>
+</div>
+<!-- Section 1: Visibility Radio -->
+<div class="flex flex-col gap-2">
+<span class="font-label-sm text-label-sm font-semibold text-on-surface uppercase tracking-wider">Visibility Scope</span>
+<!-- Radio 1: Active -->
+<label class="flex items-start gap-3 p-2.5 rounded-lg bg-surface-container-low cursor-pointer hover:bg-surface-container transition-colors">
+<input checked="" class="mt-0.5 text-primary focus:ring-0 cursor-pointer" name="upload-visibility" type="radio"/>
+<div class="flex flex-col">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface">Only this hub</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Available exclusively within People Ops corpus queries and RAG synthesis.</span>
+</div>
+</label>
+<!-- Radio 2: Disabled with badge -->
+<label class="flex items-start gap-3 p-2.5 rounded-lg bg-surface-container/50 cursor-not-allowed opacity-75">
+<input class="mt-0.5 text-outline cursor-not-allowed" disabled="" name="upload-visibility" type="radio"/>
+<div class="flex flex-col flex-1">
+<div class="flex items-center justify-between">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface-variant">All hubs (Enterprise-wide)</span>
+<span class="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-surface-container-highest text-on-surface-variant font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[11px]">lock</span>
+<span>Admins only · Elena is Reader</span>
+</span>
+</div>
+<span class="font-body-sm text-body-sm text-outline">Allows all enterprise users to cross-query this benchmark dataset.</span>
+</div>
+</label>
+</div>
+<!-- Section 2: Access tags multi-select -->
+<div class="flex flex-col gap-2">
+<label class="font-label-sm text-label-sm font-semibold text-on-surface uppercase tracking-wider">Assign Access Tags</label>
+<!-- Chip Input Canvas -->
+<div class="p-2 rounded-lg bg-surface-container-low flex flex-wrap items-center gap-1.5 focus-within:bg-surface-container-lowest focus-within:ring-1 focus-within:ring-primary">
+<!-- Selected Pill 1 -->
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary-container text-on-primary font-label-sm text-label-sm">
+<span>people-ops-core</span>
+<button class="hover:text-error text-[12px]">✕</button>
+</span>
+<!-- Selected Pill 2 -->
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary-container text-on-primary font-label-sm text-label-sm">
+<span>benefits-2024</span>
+<button class="hover:text-error text-[12px]">✕</button>
+</span>
+<!-- Placeholder typing cursor -->
+<input class="bg-transparent text-body-sm font-body-sm text-on-surface focus:outline-none flex-1 min-w-[100px]" placeholder="Add tag..." type="text"/>
+</div>
+<!-- Suggested / Available tag suggestions -->
+<div class="flex items-center gap-1.5 flex-wrap pt-1">
+<span class="font-label-sm text-label-sm text-outline">Suggested:</span>
+<button class="font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container hover:bg-surface-container-high text-on-surface transition-colors">+ hr-general</button>
+<button class="font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container hover:bg-surface-container-high text-on-surface transition-colors">+ leave-policies</button>
+<span class="font-label-sm text-label-sm px-2 py-0.5 rounded bg-surface-container-highest text-outline cursor-not-allowed" title="Restricted tag - requires Admin role">+ exec-payroll (Locked)</span>
+</div>
+</div>
+</div>
+<!-- Modal Footer -->
+<div class="p-space-md bg-surface-container-low flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-outline flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">auto_awesome</span>
+<span>Automatic cosine chunking active</span>
+</span>
+<div class="flex items-center gap-space-sm">
+<button class="px-space-md py-1.5 rounded-lg text-body-sm font-body-sm text-on-surface hover:bg-surface-container-high transition-colors" id="cancel-upload-btn">
+            Cancel
+          </button>
+<button class="flex items-center gap-1 px-space-md py-1.5 rounded-lg bg-primary-container hover:bg-primary text-on-primary font-body-sm text-body-sm font-medium shadow-sm transition-all">
+<span class="material-symbols-outlined text-[16px]">play_arrow</span>
+<span>Begin Ingestion &amp; Indexing</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+<script>
+  // Simple micro-interactions for modal and drawer toggling
+  const uploadModal = document.getElementById('upload-modal-backdrop');
+  const openModalBtn = document.getElementById('open-upload-modal');
+  const closeModalBtn = document.getElementById('close-upload-modal');
+  const cancelModalBtn = document.getElementById('cancel-upload-btn');
+
+  const editDrawer = document.getElementById('edit-access-drawer');
+  const closeDrawerBtn = document.getElementById('close-drawer-btn');
+  const editAccessButtons = document.querySelectorAll('.edit-access-btn');
+
+  if (openModalBtn && uploadModal) {
+    openModalBtn.addEventListener('click', () => {
+      uploadModal.classList.remove('hidden');
+    });
+  }
+
+  const hideModal = () => {
+    if (uploadModal) uploadModal.classList.add('hidden');
+  };
+
+  if (closeModalBtn) closeModalBtn.addEventListener('click', hideModal);
+  if (cancelModalBtn) cancelModalBtn.addEventListener('click', hideModal);
+
+  if (uploadModal) {
+    uploadModal.addEventListener('click', (e) => {
+      if (e.target === uploadModal) hideModal();
+    });
+  }
+
+  if (closeDrawerBtn && editDrawer) {
+    closeDrawerBtn.addEventListener('click', () => {
+      editDrawer.classList.toggle('hidden');
+    });
+  }
+
+  editAccessButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (editDrawer) {
+        editDrawer.classList.remove('hidden');
+        editDrawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+  });
+</script></main></div></body></html>

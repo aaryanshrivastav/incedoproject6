@@ -1,0 +1,136 @@
+name: Web CI & E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  web-checks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        working-directory: .
+        run: uv sync --frozen --no-dev
+
+      - name: Check OpenAPI & TypeScript schema drift
+        working-directory: .
+        run: |
+          uv run --no-sync python scripts/export_openapi.py
+          npm --prefix web ci
+          npm --prefix web run gen:api
+          git diff --exit-code web/openapi.json web/src/api/schema.d.ts
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Token check
+        run: npm run check:tokens
+
+      - name: Conversion check
+        run: npm run check:conversion
+
+      - name: Unit & component tests
+        run: npm run test
+
+      - name: Build production bundle
+        run: npm run build
+
+  e2e:
+    needs: web-checks
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: kb
+          POSTGRES_PASSWORD: kb
+          POSTGRES_DB: kb
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U kb"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgresql+psycopg://kb:kb@localhost:5433/kb
+      REDIS_URL: redis://localhost:6379/0
+      JWT_SECRET: ci-test-secret-key-minimum-32-chars
+      EMBEDDING_DIM: "768"
+      EMBEDDING_PROVIDER: fake
+      LLM_PROVIDER: fake
+      FAKE_LLM_MODE: cite_first
+      RERANKER_PROVIDER: fake
+      REFUSAL_MIN_SCORE: "0.1"
+      CORS_ALLOW_ORIGINS: http://127.0.0.1:4173
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          uv sync --frozen
+          npm --prefix web ci
+          npm --prefix web exec playwright install chromium
+
+      - name: Run migrations and seed E2E corpus
+        run: |
+          uv run --no-sync alembic upgrade head
+          uv run --no-sync python scripts/seed_e2e.py > web/e2e/.tokens.json
+
+      - name: Build web app
+        run: npm --prefix web run build
+
+      - name: Start API & web preview and run Playwright E2E
+        run: |
+          uv run --no-sync uvicorn kb.api.app:create_app --factory --host 127.0.0.1 --port 8000 &
+          API_PID=$!
+          npm --prefix web run preview -- --host 127.0.0.1 --port 4173 &
+          WEB_PID=$!
+          trap "kill $API_PID $WEB_PID || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/health >/dev/null && curl -sf http://127.0.0.1:4173/ >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          npm --prefix web run e2e -- e2e/app.spec.ts

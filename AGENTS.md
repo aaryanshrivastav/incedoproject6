@@ -25,7 +25,7 @@ A RAG-based knowledge assistant. It ingests structured and unstructured document
 | PII / guardrails | Presidio, injection heuristics plus classifier hook |
 | Evaluation | RAGAS or DeepEval behind our own wrapper |
 | Observability | Langfuse (traces), Prometheus-style metrics |
-| UI | React + Vite + TypeScript + Tailwind, designed in Google Stitch (web/) |
+| UI | React + Vite + TypeScript + Tailwind (web/) |
 
 ## Repo layout
 
@@ -48,7 +48,7 @@ tests/{unit,integration,e2e,adversarial}/
 eval/{golden,baselines,reports}/
 ui/
 web/
-docs/{ARCHITECTURE.md,PHASES.md,DECISIONS.md,audits/}
+docs/{ARCHITECTURE.md,PHASES.md,DECISIONS.md,DESIGN.md,audits/}  # DESIGN.md is reference only
 ```
 
 ## Invariants (non-negotiable; audits check these by ID)

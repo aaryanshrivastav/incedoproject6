@@ -36,7 +36,6 @@ sample_docs/
 eval/reports/*
 !eval/reports/.gitkeep
 *.log
-stitch/
 
 # Editor and OS files
 .vscode/
@@ -46,3 +45,10 @@ stitch/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Web frontend (Phase 4.4)
+web/node_modules/
+web/dist/
+web/e2e/screenshots/
+web/playwright-report/
+web/test-results/

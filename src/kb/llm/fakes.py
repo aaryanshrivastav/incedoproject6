@@ -64,11 +64,13 @@ class FakeLLM(LLMProtocol):
         default_response: str = "Fake generated response",
         responses: dict[str, str] | list[str] | Callable[[str], str] | None = None,
         model_name: str = "fake-model",
+        mode: str = "",
     ) -> None:
         """Initialize stub LLM with predefined responses, scripted sequence, or callable."""
         self.default_response = default_response
         self.responses = responses
         self.model_name = model_name
+        self.mode = mode.strip().lower()
         self.history: list[dict[str, Any]] = []
         self._call_index: int = 0
 
@@ -84,6 +86,27 @@ class FakeLLM(LLMProtocol):
             return self.default_response
         if isinstance(self.responses, dict):
             return self.responses.get(prompt, self.default_response)
+
+        if self.mode == "cite_first" and "<chunk id=" in prompt:
+            chunk_match = re.search(
+                r'<chunk id="([a-zA-Z0-9_\-]+)"[^>]*>\s*(.*?)\s*</chunk>',
+                prompt,
+                re.DOTALL,
+            )
+            if chunk_match:
+                cid = chunk_match.group(1)
+                body = re.sub(r"\s+", " ", chunk_match.group(2)).strip()
+                first_sentence = re.split(r"(?<=[.!?])\s+", body)[0].rstrip(".!?")
+                if not first_sentence:
+                    first_sentence = "Verified from reference context"
+                return json.dumps(
+                    {
+                        "answer": f"{first_sentence} [[chunk:{cid}]].",
+                        "citations": [cid],
+                        "refusal": False,
+                        "refusal_reason": None,
+                    }
+                )
 
         # Smart default for RAG cited generation when responses are not predefined
         if self.default_response == "Fake generated response" and "<chunk id=" in prompt:

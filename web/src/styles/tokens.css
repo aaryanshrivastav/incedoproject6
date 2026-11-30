@@ -1,0 +1,59 @@
+:root {
+  /* Warm archival neutral palette (docs/DESIGN.md) */
+  --bg-canvas: #FBFBF9;
+  --surface-1: #F5F5F0;
+  --surface-2: #EBEBE5;
+  --surface-dark: #18181B;
+  --surface-dark-elevated: #27272A;
+
+  /* Structural borders */
+  --border-subtle: #DCDCD4;
+  --border-strong: #C7C4D7;
+  --border-dark: #3F3F46;
+
+  /* Typography colors (WCAG AA/AAA on #FBFBF9) */
+  --text-primary: #18181B;
+  --text-secondary: #52525B;
+  --text-muted: #71717A;
+  --text-inverse: #FBFBF9;
+
+  /* Purposeful indigo accent */
+  --accent-primary: #4338CA;
+  --accent-hover: #3730A3;
+  --accent-focus: #4F46E5;
+  --accent-soft: rgba(67, 56, 202, 0.08);
+  --accent-soft-border: rgba(67, 56, 202, 0.25);
+  --accent-foreground: #FFFFFF;
+
+  /* Semantic status colors (WCAG AA compliant) */
+  --status-error: #BA1A1A;
+  --status-error-bg: #FFF1F0;
+  --status-error-border: #F5C2C0;
+
+  --status-warning: #92400E;
+  --status-warning-bg: #FEF7E6;
+  --status-warning-border: #E9D095;
+
+  --status-success: #166534;
+  --status-success-bg: #EEF8F1;
+  --status-success-border: #B7DEC3;
+
+  --status-info: #3730A3;
+  --status-info-bg: #EEF0FC;
+  --status-info-border: #C7CCF5;
+
+  /* Radii */
+  --radius-sm: 0.25rem;
+  --radius-default: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-full: 9999px;
+
+  /* Elevation */
+  --shadow-keyline: 0 1px 2px rgba(24, 24, 27, 0.05);
+
+  /* Layout dimensions */
+  --width-sidebar-nav: 220px;
+  --width-sidebar-conv: 260px;
+  --width-inspector: 380px;
+}

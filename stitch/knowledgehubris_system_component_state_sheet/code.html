@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"primary-container":"#4338ca","secondary-fixed":"#e2dfff","on-primary-fixed":"#100069","on-surface":"#1a1b23","primary-fixed-dim":"#c3c0ff","tertiary-fixed-dim":"#ffb597","surface-bright":"#fbf8ff","on-secondary":"#ffffff","tertiary":"#692400","on-background":"#1a1b23","on-tertiary-fixed-variant":"#7d2d00","on-surface-variant":"#464554","on-primary-fixed-variant":"#372abf","on-error-container":"#93000a","surface":"#fbf8ff","outline":"#777586","surface-dim":"#dad9e4","surface-container-highest":"#e3e1ec","surface-container":"#efecf8","on-primary-container":"#c1beff","on-secondary-container":"#fffbff","primary-fixed":"#e3dfff","surface-container-high":"#e9e7f2","background":"#fbf8ff","inverse-on-surface":"#f1effa","secondary-fixed-dim":"#c3c0ff","surface-container-low":"#f4f2fd","error":"#ba1a1a","tertiary-container":"#8f3400","on-tertiary":"#ffffff","on-tertiary-container":"#ffb393","on-error":"#ffffff","surface-tint":"#5148d7","on-primary":"#ffffff","secondary-container":"#645efb","secondary":"#4b41e1","on-tertiary-fixed":"#360f00","surface-container-lowest":"#ffffff","on-secondary-fixed":"#0f0069","primary":"#2a14b4","inverse-surface":"#2f3038","inverse-primary":"#c3c0ff","error-container":"#ffdad6","outline-variant":"#c7c4d7","on-secondary-fixed-variant":"#3323cc","surface-variant":"#e3e1ec","tertiary-fixed":"#ffdbcd"},borderRadius:{"DEFAULT":"0.25rem","lg":"0.5rem","xl":"0.75rem","full":"9999px"},spacing:{"space-md":"0.75rem","margin":"1rem","space-lg":"1rem","gutter":"1rem","space-sm":"0.5rem","space-xl":"1.5rem","space-xs":"0.25rem"},fontFamily:{"headline-lg":["Inter"],"headline-md":["Inter"],"label-sm":["JetBrains Mono"],"code-snippet":["JetBrains Mono"],"body-md":["Inter"],"body-sm":["Inter"],"headline-lg-mobile":["Inter"],"body-lg":["Inter"],"label-md":["JetBrains Mono"],"headline-sm":["Inter"]},fontSize:{"headline-lg":["24px",{"lineHeight":"32px","letterSpacing":"-0.02em","fontWeight":"600"}],"headline-md":["18px",{"lineHeight":"24px","letterSpacing":"-0.015em","fontWeight":"600"}],"label-sm":["11px",{"lineHeight":"14px","letterSpacing":"0em","fontWeight":"500"}],"code-snippet":["12px",{"lineHeight":"18px","letterSpacing":"0em","fontWeight":"400"}],"body-md":["13px",{"lineHeight":"20px","letterSpacing":"0em","fontWeight":"400"}],"body-sm":["12px",{"lineHeight":"16px","letterSpacing":"0em","fontWeight":"400"}],"headline-lg-mobile":["20px",{"lineHeight":"28px","letterSpacing":"-0.02em","fontWeight":"600"}],"body-lg":["15px",{"lineHeight":"24px","letterSpacing":"-0.005em","fontWeight":"400"}],"label-md":["12px",{"lineHeight":"16px","letterSpacing":"-0.01em","fontWeight":"500"}],"headline-sm":["15px",{"lineHeight":"20px","letterSpacing":"-0.01em","fontWeight":"600"}]}}}}</script></head><body class="bg-surface font-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 h-full w-64 bg-surface-container-low z-40 flex flex-col justify-between py-space-lg px-space-md shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="flex flex-col gap-space-lg"><div class="flex items-center gap-space-sm px-space-sm h-8"><span class="material-symbols-outlined text-primary text-[20px]">hub</span><span class="font-headline-sm text-headline-sm text-on-surface tracking-tight uppercase">KnowledgeHubris</span></div><div class="flex items-center justify-between px-space-sm text-on-surface-variant font-label-sm text-label-sm uppercase tracking-wider"><span>Workspaces</span><span class="material-symbols-outlined text-[16px] cursor-pointer hover:text-on-surface">add</span></div><nav class="flex flex-col gap-space-xs" data-active-classes="bg-primary-container text-on-primary font-headline-sm rounded-lg"><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="synthesis-console" href="#"><span class="material-symbols-outlined text-[18px]">chat_bubble</span><span>Synthesis Console</span></a><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="corpus-repository" href="#"><span class="material-symbols-outlined text-[18px]">library_books</span><span>Corpus Repository</span></a><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="entity-matrix" href="#"><span class="material-symbols-outlined text-[18px]">schema</span><span>Entity Matrix</span></a><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="citation-inspector" href="#"><span class="material-symbols-outlined text-[18px]">fact_check</span><span>Citation Inspector</span></a><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="query-ledger" href="#"><span class="material-symbols-outlined text-[18px]">history</span><span>Query Ledger</span></a></nav></div><div class="flex flex-col gap-space-xs px-space-sm pt-space-md"><div class="flex items-center justify-between text-on-surface-variant font-label-sm text-label-sm py-space-xs"><span>ENGINE STATE</span><span class="font-label-sm text-label-sm text-primary">L7-SYNC</span></div><div class="h-1.5 w-full bg-surface-container-highest rounded-full overflow-hidden"><div class="h-full bg-primary-container w-3/4"></div></div></div></aside><div class="pl-64"><header class="fixed top-0 left-64 right-0 h-14 bg-surface/90 backdrop-blur-xl z-30 flex items-center justify-between px-space-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="flex items-center gap-space-md"><span class="font-label-md text-label-md text-on-surface-variant">ACTIVE CORPUS:</span><div class="flex items-center gap-space-xs bg-surface-container px-space-sm py-space-xs rounded"><span class="font-label-sm text-label-sm text-on-surface">SEC-10K-2024-COMPLEX</span><span class="material-symbols-outlined text-[14px] text-on-surface-variant">unfold_more</span></div></div><div class="flex items-center gap-space-lg"><div class="flex items-center gap-space-xs bg-surface-container-low px-space-md py-space-xs rounded text-on-surface-variant font-body-sm text-body-sm"><span class="material-symbols-outlined text-[16px]">search</span><span class="font-label-sm text-label-sm text-outline">INDEX QUERY (CMD+K)</span></div><div class="flex items-center gap-space-sm"><button class="w-8 h-8 rounded flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"><span class="material-symbols-outlined text-[18px]">tune</span></button><button class="w-8 h-8 rounded flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"><span class="material-symbols-outlined text-[18px]">notifications</span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><main class="w-full pt-14 px-space-xl bg-surface min-h-screen"><div class="flex flex-col w-full">
+<!-- DESIGN SYSTEM SPECIMEN HEADER -->
+<div class="flex flex-col gap-space-xs pb-space-lg">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-surface-container text-primary font-label-sm text-label-sm uppercase tracking-wider">SPEC-SHEET · V2.4</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">CANVAS: 1440PX ADAPTIVE GRID</span>
+<span class="font-label-sm text-label-sm text-outline">·</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">THEME: RESEARCH LIGHT</span>
+</div>
+<div class="flex items-center gap-space-md">
+<div class="flex items-center gap-space-xs">
+<span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+<span class="font-label-sm text-label-sm text-on-surface">SYNTHESIS ENGINE ONLINE</span>
+</div>
+<div class="px-space-sm py-0.5 rounded bg-surface-container font-label-sm text-label-sm text-on-surface-variant">L7-ISOLATED</div>
+</div>
+</div>
+<div class="flex items-baseline justify-between pt-space-xs">
+<div>
+<h1 class="font-headline-lg text-headline-lg text-on-surface tracking-tight">Component State Matrix &amp; Edge Cases</h1>
+<p class="font-body-md text-body-md text-on-surface-variant mt-1">Exacting behavioral states for multi-document synthesis, network degradation, and RBAC governance.</p>
+</div>
+<div class="flex items-center gap-space-sm">
+<span class="font-label-sm text-label-sm text-on-surface-variant bg-surface-container-high px-space-sm py-space-xs rounded">ACCENT: #4338CA</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant bg-surface-container-high px-space-sm py-space-xs rounded">RADIUS: 8PX</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant bg-surface-container-high px-space-sm py-space-xs rounded">RHYTHM: 4PX</span>
+</div>
+</div>
+</div>
+<!-- COMPONENT GRID (9 DETAILED FRAMES) -->
+<div class="grid grid-cols-12 gap-space-lg pb-space-xl">
+<!-- ========================================== -->
+<!-- FRAME 1: ASSISTANT STREAMING (Col 1-7)      -->
+<!-- ========================================== -->
+<section class="col-span-12 lg:col-span-7 flex flex-col bg-surface-container-lowest rounded-lg p-space-md shadow-sm">
+<div class="flex items-center justify-between pb-space-sm">
+<div class="flex items-center gap-space-sm">
+<span class="font-label-sm text-label-sm text-primary uppercase font-semibold">01 / CHAT STATES</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">·</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">Assistant Streaming Response</span>
+</div>
+<span class="px-space-xs py-0.5 rounded bg-surface-container text-primary font-label-sm text-label-sm">LIVE GENERATION</span>
+</div>
+<!-- Active Streaming Workspace Component -->
+<div class="flex flex-col rounded-lg bg-surface-container-low p-space-md gap-space-md">
+<!-- Status Bar -->
+<div class="flex items-center justify-between bg-surface-container px-space-sm py-space-xs rounded">
+<div class="flex items-center gap-space-sm">
+<span class="relative flex h-2 w-2">
+<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
+<span class="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
+</span>
+<span class="font-label-sm text-label-sm text-on-surface font-medium">Generating synthesis from 3 sources...</span>
+</div>
+<div class="flex items-center gap-space-md font-label-sm text-label-sm text-on-surface-variant">
+<span>42 tokens</span>
+<span>·</span>
+<span>18 t/s</span>
+<span>·</span>
+<span class="text-primary font-semibold">0.42s TTFT</span>
+</div>
+</div>
+<!-- Query Pill -->
+<div class="flex items-center gap-space-sm">
+<div class="w-6 h-6 rounded bg-surface-container-high flex items-center justify-center text-on-surface-variant">
+<span class="material-symbols-outlined text-[14px]">person</span>
+</div>
+<span class="font-body-md text-body-md text-on-surface font-medium">"What is the process for submitting an expense over $5,000?"</span>
+</div>
+<!-- Streaming Content Card -->
+<div class="bg-surface-container-lowest rounded p-space-md flex flex-col gap-space-sm shadow-sm">
+<div class="flex items-center justify-between pb-space-xs">
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-[16px] text-primary">auto_awesome</span>
+<span class="font-label-sm text-label-sm text-primary uppercase font-semibold">KnowledgeHubris Synthesizer</span>
+</div>
+<div class="flex items-center gap-space-xs">
+<span class="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">DOC-FIN-4402</span>
+<span class="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">DOC-OPS-119</span>
+</div>
+</div>
+<div class="font-body-md text-body-md text-on-surface leading-relaxed">
+            For purchases exceeding <span class="font-medium">$5,000.00 USD</span>, the transaction is classified as an Tier-3 Enterprise Commitment. First, you must generate a Pre-Approval Purchase Order (PO) via Workday Procurement before incurring the debt 
+            <span class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-surface-container text-primary font-label-sm text-label-sm cursor-pointer hover:bg-surface-container-high transition-colors">
+<span class="material-symbols-outlined text-[12px]">link</span>DOC-FIN-4402 · §4.2
+            </span>.
+            Upon procurement review, approval from both your direct VP and the Corporate Controller is mandatory within 5 business days
+            <span class="inline-block w-1.5 h-4 ml-0.5 -mb-0.5 bg-primary animate-pulse"></span>
+</div>
+<!-- Active Citations In-Progress -->
+<div class="flex items-center gap-space-xs pt-space-xs">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Referenced:</span>
+<span class="px-space-xs py-0.5 rounded bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm">Procurement_Policy_2024.pdf</span>
+<span class="px-space-xs py-0.5 rounded bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm">Executive_Delegation_Limits.xlsx</span>
+</div>
+</div>
+<!-- Streaming Footer Controls -->
+<div class="flex items-center justify-between pt-space-xs">
+<div class="flex items-center gap-space-xs font-label-sm text-label-sm text-on-surface-variant">
+<span class="material-symbols-outlined text-[14px]">lock</span>
+<span>Grounding index: L4-Enterprise-Vault</span>
+</div>
+<button class="flex items-center gap-space-xs bg-surface-container-high hover:bg-surface-container text-on-surface px-space-sm py-1.5 rounded transition-colors font-body-sm text-body-sm shadow-sm cursor-pointer" onclick="this.innerHTML='&lt;span class=\'material-symbols-outlined text-[14px]\'&gt;check&lt;/span&gt; Interrupted';">
+<span class="material-symbols-outlined text-[14px] text-error">stop_circle</span>
+<span class="font-medium">Stop generating</span>
+<kbd class="px-1 py-0.2 bg-surface-container-lowest rounded text-[10px] text-on-surface-variant">Esc</kbd>
+</button>
+</div>
+</div>
+</section>
+<!-- ========================================== -->
+<!-- FRAME 2: REFUSAL STATE (Col 8-12)           -->
+<!-- ========================================== -->
+<section class="col-span-12 lg:col-span-5 flex flex-col bg-surface-container-lowest rounded-lg p-space-md shadow-sm">
+<div class="flex items-center justify-between pb-space-sm">
+<div class="flex items-center gap-space-sm">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase font-semibold">02 / CHAT STATES</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">·</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">Neutral Refusal</span>
+</div>
+<span class="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">UNGROUNDED QUERY</span>
+</div>
+<!-- Refusal Card -->
+<div class="flex flex-col rounded-lg bg-surface-container-low p-space-md gap-space-md">
+<div class="flex items-start gap-space-sm">
+<div class="w-8 h-8 rounded bg-surface-container-high flex items-center justify-center text-primary shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[18px]">find_in_page</span>
+</div>
+<div class="flex flex-col gap-space-xs">
+<span class="font-headline-sm text-headline-sm text-on-surface">I couldn't find this in the documents you have access to.</span>
+<p class="font-body-md text-body-md text-on-surface-variant">
+              Searched <span class="font-label-md text-label-md text-on-surface">128 documents</span> in <span class="font-medium text-on-surface">People Ops</span> across 4 restricted indexes without finding evidence for executive compensation tranches.
+            </p>
+</div>
+</div>
+<!-- Suggestion Chips / Action Pathways -->
+<div class="flex flex-col gap-space-xs pt-space-xs">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase">Available Mitigations:</span>
+<button class="flex items-center justify-between p-space-sm rounded bg-surface-container-lowest hover:bg-surface-container transition-colors text-left group cursor-pointer shadow-sm">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[16px] text-primary">key</span>
+<span class="font-body-md text-body-md text-on-surface group-hover:text-primary">Request access to Finance &amp; Executive Comp index</span>
+</div>
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant group-hover:translate-x-0.5 transition-transform">arrow_forward</span>
+</button>
+<button class="flex items-center justify-between p-space-sm rounded bg-surface-container-lowest hover:bg-surface-container transition-colors text-left group cursor-pointer shadow-sm">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant">search_insights</span>
+<span class="font-body-md text-body-md text-on-surface group-hover:text-primary">Rephrase query using general tier terminology</span>
+</div>
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant">refresh</span>
+</button>
+</div>
+<div class="flex items-center justify-between pt-space-xs">
+<a class="font-body-sm text-body-sm text-primary hover:underline flex items-center gap-1" href="#">
+<span class="material-symbols-outlined text-[14px]">menu_book</span>
+<span>View 128 searchable documents in this hub</span>
+</a>
+<span class="font-label-sm text-label-sm text-outline">CONFIDENCE: 0.11</span>
+</div>
+</div>
+</section>
+<!-- ========================================== -->
+<!-- FRAME 3: ERROR BANNER (Col 1-6)             -->
+<!-- ========================================== -->
+<section class="col-span-12 lg:col-span-6 flex flex-col bg-surface-container-lowest rounded-lg p-space-md shadow-sm">
+<div class="flex items-center justify-between pb-space-sm">
+<div class="flex items-center gap-space-sm">
+<span class="font-label-sm text-label-sm text-error uppercase font-semibold">03 / SYSTEM &amp; NETWORK</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">·</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">Synthesis Timeout Banner</span>
+</div>
+<span class="px-space-xs py-0.5 rounded bg-error-container text-on-error-container font-label-sm text-label-sm">SERVICE_DEGRADED</span>
+</div>
+<!-- Crisp Semantic Error Block -->
+<div class="flex flex-col gap-space-sm p-space-md rounded-lg bg-surface-container-low">
+<div class="flex items-start gap-space-sm">
+<div class="w-6 h-6 rounded bg-error text-on-error flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[16px]">priority_high</span>
+</div>
+<div class="flex flex-col gap-1 w-full">
+<div class="flex items-center justify-between">
+<span class="font-headline-sm text-headline-sm text-on-surface">Vector Chunk Timeout</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">HTTP 504 (GATEWAY_TIMEOUT)</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant leading-normal">
+              Synthesis service encountered a timeout while aggregating vector chunks from <span class="font-label-sm text-label-sm text-on-surface bg-surface-container px-1 py-0.5 rounded">SEC-10K-2024-COMPLEX</span>. 4 of 16 shard workers did not respond within 8000ms.
+            </p>
+</div>
+</div>
+<!-- Diagnostic Monospace Badge with copy handler -->
+<div class="flex items-center justify-between bg-surface-container-lowest px-space-sm py-space-xs rounded">
+<div class="flex items-center gap-space-xs">
+<span class="font-label-sm text-label-sm text-on-surface-variant">REQ_ID:</span>
+<code class="font-code-snippet text-code-snippet text-on-surface font-medium selection:bg-secondary-fixed">req_01HV8Z79XN2Q4B9C</code>
+</div>
+<button class="flex items-center gap-1 font-label-sm text-label-sm text-primary hover:text-on-surface transition-colors cursor-pointer px-1 py-0.5 rounded hover:bg-surface-container" title="Copy to clipboard">
+<span class="material-symbols-outlined text-[14px]">content_copy</span>
+<span>Copy ID</span>
+</button>
+</div>
+<!-- Banner Action Row -->
+<div class="flex items-center justify-between pt-space-xs">
+<div class="flex items-center gap-space-sm">
+<button class="bg-primary hover:bg-primary-container text-on-primary font-body-sm text-body-sm font-medium px-space-md py-1.5 rounded transition-colors shadow-sm flex items-center gap-space-xs cursor-pointer">
+<span class="material-symbols-outlined text-[16px]">replay</span>
+<span>Retry Request</span>
+</button>
+<button class="bg-surface-container-high hover:bg-surface-container text-on-surface font-body-sm text-body-sm px-space-md py-1.5 rounded transition-colors cursor-pointer">
+              Bypass Incomplete Shards
+            </button>
+</div>
+<a class="font-body-sm text-body-sm text-on-surface-variant hover:text-on-surface hover:underline flex items-center gap-1" href="#">
+<span class="material-symbols-outlined text-[14px]">flag</span>
+<span>Report issue</span>
+</a>
+</div>
+</div>
+</section>
+<!-- ========================================== -->
+<!-- FRAME 4: RATE LIMITED (Col 7-12)            -->
+<!-- ========================================== -->
+<section class="col-span-12 lg:col-span-6 flex flex-col bg-surface-container-lowest rounded-lg p-space-md shadow-sm">
+<div class="flex items-center justify-between pb-space-sm">
+<div class="flex items-center gap-space-sm">
+<span class="font-label-sm text-label-sm text-tertiary uppercase font-semibold">04 / SYSTEM &amp; NETWORK</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">·</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">Rate Limit Throttling Card</span>
+</div>
+<span class="px-space-xs py-0.5 rounded bg-tertiary-fixed text-on-tertiary-fixed font-label-sm text-label-sm">THROTTLED (429)</span>
+</div>
+<!-- Throttling Slate -->
+<div class="flex flex-col gap-space-md p-space-md rounded-lg bg-surface-container-low">
+<div class="flex items-start justify-between">
+<div class="flex items-start gap-space-sm">
+<div class="w-8 h-8 rounded bg-surface-container-high flex items-center justify-center text-tertiary shrink-0">
+<span class="material-symbols-outlined text-[18px]">hourglass_top</span>
+</div>
+<div class="flex flex-col">
+<h2 class="font-headline-sm text-headline-sm text-on-surface">Rate limit reached</h2>
+<p class="font-body-md text-body-md text-on-surface-variant">Too many requests in a 60-second window. Ingestion queues require cooling.</p>
+</div>
+</div>
+<div class="flex items-center gap-1 bg-surface-container-high px-space-xs py-0.5 rounded font-label-sm text-label-sm text-tertiary font-semibold">
+<span>COOLDOWN ACTIVE</span>
+</div>
+</div>
+<!-- Countdown Progress Bar Visual -->
+<div class="flex flex-col gap-space-xs bg-surface-container-lowest p-space-sm rounded">
+<div class="flex items-center justify-between font-label-sm text-label-sm">
+<span class="text-on-surface-variant">AUTO-RESUME IN:</span>
+<span class="font-label-md text-label-md text-primary font-bold">12s remaining</span>
+</div>
+<div class="h-2 w-full bg-surface-container rounded-full overflow-hidden">
+<div class="h-full bg-primary rounded-full transition-all duration-1000" style="width: 28%;"></div>
+</div>
+<div class="flex items-center justify-between text-[10px] text-outline font-label-sm">
+<span>0s (Reset)</span>
+<span>Window: 60s</span>
+</div>
+</div>
+<!-- Quota & Action Details -->
+<div class="flex items-center justify-between pt-space-xs">
+<div class="flex flex-col">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Quota Profile:</span>
+<span class="font-label-sm text-label-sm text-on-surface font-medium">Tier: Standard Researcher · 30 req/min</span>
+</div>
+<div class="flex items-center gap-space-sm">
+<button class="bg-surface-container-highest text-on-surface-variant cursor-not-allowed font-body-sm text-body-sm font-medium px-space-md py-1.5 rounded flex items-center gap-space-xs" disabled="">
+<span class="material-symbols-outlined text-[14px]">lock_clock</span>
+<span>[ Try again in 12s ]</span>
+</button>
+<button class="text-primary hover:text-on-surface font-body-sm text-body-sm hover:underline cursor-pointer">
+              Upgrade Tier
+            </button>
+</div>
+</div>
+</div>
+</section>
+<!-- ========================================== -->
+<!-- FRAME 5: EMPTY CHAT STATE (Full Width)      -->
+<!-- ========================================== -->
+<section class="col-span-12 flex flex-col bg-surface-container-lowest rounded-lg p-space-md shadow-sm">
+<div class="flex items-center justify-between pb-space-sm">
+<div class="flex items-center gap-space-sm">
+<span class="font-label-sm text-label-sm text-primary uppercase font-semibold">05 / CHAT STATES</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">·</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">Empty Research Session Canvas</span>
+</div>
+<span class="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">NEW SESSION</span>
+</div>
+<!-- Welcome Slate Canvas -->
+<div class="flex flex-col items-center justify-center p-space-xl bg-surface-container-low rounded-lg text-center max-w-4xl mx-auto w-full my-space-xs">
+<div class="flex items-center gap-space-xs px-space-sm py-1 rounded-full bg-surface-container-highest text-on-surface-variant font-label-sm text-label-sm mb-space-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span>ACTIVE INDEX: PEOPLE OPS HUB · 128 VERIFIED DOCUMENTS</span>
+</div>
+<h2 class="font-headline-lg text-headline-lg text-on-surface tracking-tight max-w-lg">
+          Synthesize company policies &amp; runbooks
+        </h2>
+<p class="font-body-md text-body-md text-on-surface-variant max-w-md mt-space-xs mb-space-lg">
+          Answers are grounded strictly in your verified corpus with line-item citations and raw chunk verification.
+        </p>
+<!-- 3 Suggestion Cards -->
+<div class="grid grid-cols-1 md:grid-cols-3 gap-space-md w-full text-left">
+<!-- Card 1 -->
+<button class="flex flex-col justify-between p-space-md rounded-lg bg-surface-container-lowest hover:bg-surface-container transition-all group cursor-pointer shadow-sm">
+<div class="flex flex-col gap-space-xs">
+<span class="font-label-sm text-label-sm text-primary font-semibold">BENEFITS &amp; LEAVE</span>
+<p class="font-body-md text-body-md text-on-surface group-hover:text-primary transition-colors font-medium">
+                "How many weeks of parental leave do full-time employees receive?"
+              </p>
+</div>
+<div class="flex items-center justify-between pt-space-md text-on-surface-variant font-label-sm text-label-sm">
+<span>DOC-HR-2024</span>
+<span class="material-symbols-outlined text-[16px] group-hover:translate-x-1 transition-transform">north_east</span>
+</div>
+</button>
+<!-- Card 2 -->
+<button class="flex flex-col justify-between p-space-md rounded-lg bg-surface-container-lowest hover:bg-surface-container transition-all group cursor-pointer shadow-sm">
+<div class="flex flex-col gap-space-xs">
+<span class="font-label-sm text-label-sm text-primary font-semibold">REMOTE WORK</span>
+<p class="font-body-md text-body-md text-on-surface group-hover:text-primary transition-colors font-medium">
+                "What is the reimbursement limit for home office ergonomic equipment?"
+              </p>
+</div>
+<div class="flex items-center justify-between pt-space-md text-on-surface-variant font-label-sm text-label-sm">
+<span>EQUIP-EXP-V3</span>
+<span class="material-symbols-outlined text-[16px] group-hover:translate-x-1 transition-transform">north_east</span>
+</div>
+</button>
+<!-- Card 3 -->
+<button class="flex flex-col justify-between p-space-md rounded-lg bg-surface-container-lowest hover:bg-surface-container transition-all group cursor-pointer shadow-sm">
+<div class="flex flex-col gap-space-xs">
+<span class="font-label-sm text-label-sm text-primary font-semibold">INCIDENT OPERATIONS</span>
+<p class="font-body-md text-body-md text-on-surface group-hover:text-primary transition-colors font-medium">
+                "Show the PagerDuty escalation tier 1 response SLA for infra incidents"
+              </p>
+</div>
+<div class="flex items-center justify-between pt-space-md text-on-surface-variant font-label-sm text-label-sm">
+<span>OPS-SRE-009</span>
+<span class="material-symbols-outlined text-[16px] group-hover:translate-x-1 transition-transform">north_east</span>
+</div>
+</button>
+</div>
+<!-- Query input teaser bar -->
+<div class="w-full mt-space-lg flex items-center justify-between bg-surface-container-lowest px-space-md py-space-sm rounded-lg shadow-sm">
+<div class="flex items-center gap-space-sm text-on-surface-variant font-body-md text-body-md">
+<span class="material-symbols-outlined text-primary text-[18px]">search</span>
+<span>Ask anything regarding corporate policies, runbooks, or compliance...</span>
+</div>
+<div class="flex items-center gap-space-xs">
+<kbd class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[10px]">CMD</kbd>
+<kbd class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[10px]">K</kbd>
+</div>
+</div>
+</div>
+</section>
+<!-- ========================================== -->
+<!-- FRAME 6: EMPTY HUB VARIANTS (Col 1-12)      -->
+<!-- ========================================== -->
+<section class="col-span-12 flex flex-col bg-surface-container-lowest rounded-lg p-space-md shadow-sm">
+<div class="flex items-center justify-between pb-space-sm">
+<div class="flex items-center gap-space-sm">
+<span class="font-label-sm text-label-sm text-primary uppercase font-semibold">06 / INGESTION STATES</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">·</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">Empty Hub RBAC Variants (Editor vs Reader)</span>
+</div>
+<span class="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">RBAC COMPARISON</span>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
+<!-- Variant A: Editor Role -->
+<div class="flex flex-col justify-between p-space-lg rounded-lg bg-surface-container-low">
+<div class="flex flex-col gap-space-sm">
+<div class="flex items-center justify-between">
+<span class="px-space-xs py-0.5 rounded bg-primary-container text-on-primary font-label-sm text-label-sm uppercase">Role: Hub Editor</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">INDEX: HR-EMPTY-01</span>
+</div>
+<div class="flex items-center gap-space-sm pt-space-xs">
+<div class="w-10 h-10 rounded bg-surface-container-high flex items-center justify-center text-primary">
+<span class="material-symbols-outlined text-[22px]">upload_file</span>
+</div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-on-surface">No documents indexed yet</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Ready for embeddings ingestion and chunking.</p>
+</div>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">
+              Upload PDFs, Markdown runbooks, or spreadsheet models to activate neural search and grounded citations in this hub.
+            </p>
+<!-- Dropzone CTA Area -->
+<div class="flex flex-col items-center justify-center p-space-md rounded bg-surface-container-lowest transition-colors cursor-pointer text-center group">
+<span class="material-symbols-outlined text-primary text-[28px] group-hover:-translate-y-0.5 transition-transform">cloud_upload</span>
+<span class="font-body-sm text-body-sm text-on-surface font-medium mt-1">Drop files here or click to browse</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Supports PDF, DOCX, MD, CSV (Max 128MB)</span>
+</div>
+</div>
+<div class="flex items-center justify-between pt-space-md">
+<button class="bg-primary hover:bg-primary-container text-on-primary font-body-sm text-body-sm font-medium px-space-md py-1.5 rounded transition-colors shadow-sm flex items-center gap-space-xs cursor-pointer">
+<span class="material-symbols-outlined text-[16px]">add</span>
+<span>Upload Documents</span>
+</button>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Auto-parser: Enabled</span>
+</div>
+</div>
+<!-- Variant B: Reader / Read-Only Role -->
+<div class="flex flex-col justify-between p-space-lg rounded-lg bg-surface-container-low">
+<div class="flex flex-col gap-space-sm">
+<div class="flex items-center justify-between">
+<span class="px-space-xs py-0.5 rounded bg-surface-container-highest text-on-surface-variant font-label-sm text-label-sm uppercase">Role: Reader (Read-only)</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">INDEX: LEGAL-SHADOW-04</span>
+</div>
+<div class="flex items-center gap-space-sm pt-space-xs">
+<div class="w-10 h-10 rounded bg-surface-container-high flex items-center justify-center text-outline">
+<span class="material-symbols-outlined text-[22px]">folder_off</span>
+</div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-on-surface">No documents available</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Restricted or empty resource collection.</p>
+</div>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">
+              This hub currently has no indexed files visible to your permission tier. Contact a workspace administrator or hub editor to publish resources.
+            </p>
+<div class="p-space-md rounded bg-surface-container-lowest flex items-center gap-space-sm">
+<div class="w-7 h-7 rounded-full bg-secondary-fixed flex items-center justify-center text-on-secondary-fixed font-semibold text-xs shrink-0">
+                EC
+              </div>
+<div class="flex flex-col">
+<span class="font-body-sm text-body-sm text-on-surface font-medium">Hub Administrator: Elena Chen</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">elena@enterprise.io · People Operations Director</span>
+</div>
+</div>
+</div>
+<div class="flex items-center justify-between pt-space-md">
+<button class="bg-surface-container-high hover:bg-surface-container text-on-surface font-body-sm text-body-sm px-space-md py-1.5 rounded transition-colors flex items-center gap-space-xs cursor-pointer">
+<span class="material-symbols-outlined text-[16px]">mail</span>
+<span>Contact Hub Admin</span>
+</button>
+<button class="text-primary hover:underline font-body-sm text-body-sm cursor-pointer">
+              Request Ingestion
+            </button>
+</div>
+</div>
+</div>
+</section>
+<!-- ========================================== -->
+<!-- FRAME 7: LOADING SKELETONS (Col 1-7)        -->
+<!-- ========================================== -->
+<section class="col-span-12 lg:col-span-7 flex flex-col bg-surface-container-lowest rounded-lg p-space-md shadow-sm">
+<div class="flex items-center justify-between pb-space-sm">
+<div class="flex items-center gap-space-sm">
+<span class="font-label-sm text-label-sm text-primary uppercase font-semibold">07 / SYSTEM SKELETONS</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">·</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">Shimmer Loading States</span>
+</div>
+<span class="px-space-xs py-0.5 rounded bg-surface-container text-primary font-label-sm text-label-sm">CSS SHIMMER</span>
+</div>
+<div class="flex flex-col gap-space-md p-space-md rounded-lg bg-surface-container-low">
+<!-- Pattern A: Conversation List Skeleton -->
+<div class="flex flex-col gap-space-sm">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase font-semibold">Pattern A · Conversation List</span>
+<span class="font-label-sm text-label-sm text-outline">LOAD_TIME &lt; 200MS</span>
+</div>
+<div class="flex flex-col gap-space-xs bg-surface-container-lowest p-space-sm rounded">
+<!-- Group Header -->
+<div class="h-3 w-16 bg-surface-container-highest rounded animate-pulse mb-1"></div>
+<!-- Item 1 -->
+<div class="flex items-center justify-between py-1.5 px-space-xs">
+<div class="flex items-center gap-space-sm w-3/4">
+<div class="w-5 h-5 rounded bg-surface-container-highest animate-pulse shrink-0"></div>
+<div class="h-3.5 w-48 bg-surface-container-highest rounded animate-pulse"></div>
+</div>
+<div class="h-3 w-12 bg-surface-container-highest rounded animate-pulse"></div>
+</div>
+<!-- Item 2 -->
+<div class="flex items-center justify-between py-1.5 px-space-xs">
+<div class="flex items-center gap-space-sm w-3/4">
+<div class="w-5 h-5 rounded bg-surface-container-highest animate-pulse shrink-0"></div>
+<div class="h-3.5 w-64 bg-surface-container-highest rounded animate-pulse"></div>
+</div>
+<div class="h-3 w-14 bg-surface-container-highest rounded animate-pulse"></div>
+</div>
+<!-- Group Header Yesterday -->
+<div class="h-3 w-20 bg-surface-container-highest rounded animate-pulse mt-2 mb-1"></div>
+<!-- Item 3 -->
+<div class="flex items-center justify-between py-1.5 px-space-xs">
+<div class="flex items-center gap-space-sm w-3/4">
+<div class="w-5 h-5 rounded bg-surface-container-highest animate-pulse shrink-0"></div>
+<div class="h-3.5 w-40 bg-surface-container-highest rounded animate-pulse"></div>
+</div>
+<div class="h-3 w-10 bg-surface-container-highest rounded animate-pulse"></div>
+</div>
+</div>
+</div>
+<!-- Pattern B: Documents Table Skeleton -->
+<div class="flex flex-col gap-space-sm">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase font-semibold">Pattern B · Documents Table (4 Rows)</span>
+<span class="font-label-sm text-label-sm text-outline">CHUNK_COUNT: 2,410</span>
+</div>
+<div class="flex flex-col bg-surface-container-lowest rounded overflow-hidden">
+<!-- Table Header -->
+<div class="flex items-center justify-between px-space-md py-2 bg-surface-container-high">
+<div class="h-3 w-32 bg-surface-container-highest rounded animate-pulse"></div>
+<div class="h-3 w-16 bg-surface-container-highest rounded animate-pulse"></div>
+<div class="h-3 w-20 bg-surface-container-highest rounded animate-pulse"></div>
+<div class="h-3 w-16 bg-surface-container-highest rounded animate-pulse"></div>
+</div>
+<!-- Row 1 -->
+<div class="flex items-center justify-between px-space-md py-2.5 bg-surface-container-lowest">
+<div class="flex items-center gap-2 w-1/3">
+<div class="w-3.5 h-3.5 bg-surface-container-highest rounded animate-pulse"></div>
+<div class="h-3.5 w-44 bg-surface-container-highest rounded animate-pulse"></div>
+</div>
+<div class="h-4 w-12 bg-surface-container-highest rounded-full animate-pulse"></div>
+<div class="h-3 w-16 bg-surface-container-highest rounded animate-pulse"></div>
+<div class="h-4 w-14 bg-surface-container-highest rounded-full animate-pulse"></div>
+</div>
+<!-- Row 2 -->
+<div class="flex items-center justify-between px-space-md py-2.5 bg-surface-container-lowest">
+<div class="flex items-center gap-2 w-1/3">
+<div class="w-3.5 h-3.5 bg-surface-container-highest rounded animate-pulse"></div>
+<div class="h-3.5 w-56 bg-surface-container-highest rounded animate-pulse"></div>
+</div>
+<div class="h-4 w-10 bg-surface-container-highest rounded-full animate-pulse"></div>
+<div class="h-3 w-14 bg-surface-container-highest rounded animate-pulse"></div>
+<div class="h-4 w-14 bg-surface-container-highest rounded-full animate-pulse"></div>
+</div>
+<!-- Row 3 -->
+<div class="flex items-center justify-between px-space-md py-2.5 bg-surface-container-lowest">
+<div class="flex items-center gap-2 w-1/3">
+<div class="w-3.5 h-3.5 bg-surface-container-highest rounded animate-pulse"></div>
+<div class="h-3.5 w-36 bg-surface-container-highest rounded animate-pulse"></div>
+</div>
+<div class="h-4 w-12 bg-surface-container-highest rounded-full animate-pulse"></div>
+<div class="h-3 w-18 bg-surface-container-highest rounded animate-pulse"></div>
+<div class="h-4 w-14 bg-surface-container-highest rounded-full animate-pulse"></div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- ========================================== -->
+<!-- FRAME 8: 403 / 404 STATE VIEW (Col 8-12)    -->
+<!-- ========================================== -->
+<section class="col-span-12 lg:col-span-5 flex flex-col bg-surface-container-lowest rounded-lg p-space-md shadow-sm">
+<div class="flex items-center justify-between pb-space-sm">
+<div class="flex items-center gap-space-sm">
+<span class="font-label-sm text-label-sm text-tertiary uppercase font-semibold">08 / PERMISSIONS &amp; HTTP</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">·</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">Restricted / Missing Index</span>
+</div>
+<!-- Tab Pill Toggle -->
+<div class="flex items-center bg-surface-container p-0.5 rounded text-label-sm font-label-sm">
+<button class="px-space-xs py-0.5 rounded bg-surface-container-lowest text-on-surface font-semibold shadow-xs" id="tab-403" onclick="document.getElementById('view-403').classList.remove('hidden'); document.getElementById('view-404').classList.add('hidden'); this.classList.add('bg-surface-container-lowest','shadow-xs'); document.getElementById('tab-404').classList.remove('bg-surface-container-lowest','shadow-xs');">403 Forbidden</button>
+<button class="px-space-xs py-0.5 rounded text-on-surface-variant hover:text-on-surface" id="tab-404" onclick="document.getElementById('view-404').classList.remove('hidden'); document.getElementById('view-403').classList.add('hidden'); this.classList.add('bg-surface-container-lowest','shadow-xs'); document.getElementById('tab-403').classList.remove('bg-surface-container-lowest','shadow-xs');">404 Missing</button>
+</div>
+</div>
+<!-- 403 Forbidden Active Pane -->
+<div class="flex flex-col gap-space-md p-space-md rounded-lg bg-surface-container-low" id="view-403">
+<div class="flex items-start gap-space-sm">
+<div class="w-8 h-8 rounded bg-surface-container-high flex items-center justify-center text-tertiary shrink-0">
+<span class="material-symbols-outlined text-[18px]">gavel</span>
+</div>
+<div class="flex flex-col">
+<span class="font-label-sm text-label-sm text-tertiary uppercase font-semibold">403_ACCESS_RESTRICTED</span>
+<h3 class="font-headline-sm text-headline-sm text-on-surface mt-0.5">Restricted Corpus Access</h3>
+</div>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant leading-relaxed">
+          You do not have clearance to view <span class="text-on-surface font-medium">'Executive Compensation &amp; Q4 Board Deck.pdf'</span>. This resource carries <span class="font-label-sm text-label-sm px-1 py-0.5 rounded bg-surface-container font-semibold text-tertiary">Classification: L4-Confidential</span>.
+        </p>
+<!-- Detail Box -->
+<div class="bg-surface-container-lowest p-space-sm rounded flex flex-col gap-1 text-label-sm font-label-sm">
+<div class="flex justify-between">
+<span class="text-on-surface-variant">Document ID:</span>
+<code class="text-on-surface font-code-snippet">DOC-EXEC-2024-991</code>
+</div>
+<div class="flex justify-between">
+<span class="text-on-surface-variant">Owning Team:</span>
+<span class="text-on-surface font-medium">Finance &amp; Legal Compliance</span>
+</div>
+<div class="flex justify-between">
+<span class="text-on-surface-variant">Required Role:</span>
+<span class="text-tertiary font-medium">Executive Committee / VP+</span>
+</div>
+</div>
+<!-- Action Buttons -->
+<div class="flex flex-col gap-space-xs pt-space-xs">
+<button class="w-full bg-primary hover:bg-primary-container text-on-primary font-body-sm text-body-sm font-medium py-1.5 rounded transition-colors shadow-sm cursor-pointer">
+            Request Access Clearance
+          </button>
+<button class="w-full bg-surface-container hover:bg-surface-container-high text-on-surface font-body-sm text-body-sm py-1.5 rounded transition-colors cursor-pointer">
+            Return to People Ops Hub
+          </button>
+</div>
+</div>
+<!-- 404 Missing Inactive Pane (Hidden by Default) -->
+<div class="hidden flex flex-col gap-space-md p-space-md rounded-lg bg-surface-container-low" id="view-404">
+<div class="flex items-start gap-space-sm">
+<div class="w-8 h-8 rounded bg-surface-container-high flex items-center justify-center text-outline shrink-0">
+<span class="material-symbols-outlined text-[18px]">search_off</span>
+</div>
+<div class="flex flex-col">
+<span class="font-label-sm text-label-sm text-outline uppercase font-semibold">404_INDEX_MISSING</span>
+<h3 class="font-headline-sm text-headline-sm text-on-surface mt-0.5">Document Chunk Not Found</h3>
+</div>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant leading-relaxed">
+          The requested vector index segment <span class="font-code-snippet text-code-snippet text-on-surface bg-surface-container px-1 py-0.5 rounded">chk_9981a_sec</span> does not exist or has been garbage-collected after re-indexing.
+        </p>
+<div class="bg-surface-container-lowest p-space-sm rounded flex flex-col gap-1 text-label-sm font-label-sm">
+<div class="flex justify-between">
+<span class="text-on-surface-variant">Last Indexed:</span>
+<span class="text-on-surface">14 days ago</span>
+</div>
+<div class="flex justify-between">
+<span class="text-on-surface-variant">Re-index Status:</span>
+<span class="text-primary font-medium">Completed on 11/04</span>
+</div>
+</div>
+<button class="w-full bg-surface-container hover:bg-surface-container-high text-on-surface font-body-sm text-body-sm py-1.5 rounded transition-colors cursor-pointer">
+          Re-query Global Catalog
+        </button>
+</div>
+</section>
+<!-- ========================================== -->
+<!-- FRAME 9: OFFLINE BANNER (Full Width)        -->
+<!-- ========================================== -->
+<section class="col-span-12 flex flex-col bg-surface-container-lowest rounded-lg p-space-md shadow-sm">
+<div class="flex items-center justify-between pb-space-sm">
+<div class="flex items-center gap-space-sm">
+<span class="font-label-sm text-label-sm text-outline uppercase font-semibold">09 / SYSTEM &amp; NETWORK</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">·</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">Offline Degraded Network Banner</span>
+</div>
+<span class="px-space-xs py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-label-sm">CACHE_FALLBACK</span>
+</div>
+<!-- Offline Persistent Ribbon -->
+<div class="flex items-center justify-between p-space-md rounded-lg bg-surface-container-low shadow-xs">
+<div class="flex items-center gap-space-md">
+<div class="w-9 h-9 rounded bg-surface-container-highest flex items-center justify-center text-outline shrink-0">
+<span class="material-symbols-outlined text-[20px]">cloud_off</span>
+</div>
+<div class="flex flex-col">
+<div class="flex items-center gap-space-sm">
+<span class="font-headline-sm text-headline-sm text-on-surface">Working offline</span>
+<span class="px-1.5 py-0.2 rounded bg-surface-container-highest text-on-surface-variant font-label-sm text-[10px] uppercase font-bold">Local Cache Active</span>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+              Offline cache active for recent queries — new syntheses and document uploads are paused until connection restores.
+            </p>
+</div>
+</div>
+<div class="flex items-center gap-space-md">
+<div class="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm">
+<span class="w-2 h-2 rounded-full bg-outline"></span>
+<span>Reconnecting in <span class="font-bold text-on-surface">5s</span>...</span>
+</div>
+<button class="bg-surface-container-lowest hover:bg-surface-container text-on-surface font-body-sm text-body-sm font-medium px-space-md py-1.5 rounded transition-colors shadow-sm flex items-center gap-space-xs cursor-pointer">
+<span class="material-symbols-outlined text-[16px] text-primary">sync</span>
+<span>Reconnect Now</span>
+</button>
+</div>
+</div>
+</section>
+</div>
+</div></main></div></body></html>

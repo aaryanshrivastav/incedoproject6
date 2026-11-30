@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     LLM_PROVIDER: str = Field(default="ollama", description="LLM provider name")
     LLM_MODEL: str = Field(default="llama3.2:3b", description="LLM model identifier")
     LLM_API_KEY: str = Field(default="", description="LLM provider API key")
+    FAKE_LLM_MODE: str = Field(
+        default="", description="Optional mode for FakeLLM (e.g. 'cite_first' in E2E)"
+    )
 
     # Evaluation judge settings (Phase 3.2)
     JUDGE_PROVIDER: str = Field(default="", description="Judge LLM provider name")

@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"primary-container":"#4338ca","secondary-fixed":"#e2dfff","on-primary-fixed":"#100069","on-surface":"#1a1b23","primary-fixed-dim":"#c3c0ff","tertiary-fixed-dim":"#ffb597","surface-bright":"#fbf8ff","on-secondary":"#ffffff","tertiary":"#692400","on-background":"#1a1b23","on-tertiary-fixed-variant":"#7d2d00","on-surface-variant":"#464554","on-primary-fixed-variant":"#372abf","on-error-container":"#93000a","surface":"#fbf8ff","outline":"#777586","surface-dim":"#dad9e4","surface-container-highest":"#e3e1ec","surface-container":"#efecf8","on-primary-container":"#c1beff","on-secondary-container":"#fffbff","primary-fixed":"#e3dfff","surface-container-high":"#e9e7f2","background":"#fbf8ff","inverse-on-surface":"#f1effa","secondary-fixed-dim":"#c3c0ff","surface-container-low":"#f4f2fd","error":"#ba1a1a","tertiary-container":"#8f3400","on-tertiary":"#ffffff","on-tertiary-container":"#ffb393","on-error":"#ffffff","surface-tint":"#5148d7","on-primary":"#ffffff","secondary-container":"#645efb","secondary":"#4b41e1","on-tertiary-fixed":"#360f00","surface-container-lowest":"#ffffff","on-secondary-fixed":"#0f0069","primary":"#2a14b4","inverse-surface":"#2f3038","inverse-primary":"#c3c0ff","error-container":"#ffdad6","outline-variant":"#c7c4d7","on-secondary-fixed-variant":"#3323cc","surface-variant":"#e3e1ec","tertiary-fixed":"#ffdbcd"},borderRadius:{"DEFAULT":"0.25rem","lg":"0.5rem","xl":"0.75rem","full":"9999px"},spacing:{"space-md":"0.75rem","margin":"1rem","space-lg":"1rem","gutter":"1rem","space-sm":"0.5rem","space-xl":"1.5rem","space-xs":"0.25rem"},fontFamily:{"headline-lg":["Inter"],"headline-md":["Inter"],"label-sm":["JetBrains Mono"],"code-snippet":["JetBrains Mono"],"body-md":["Inter"],"body-sm":["Inter"],"headline-lg-mobile":["Inter"],"body-lg":["Inter"],"label-md":["JetBrains Mono"],"headline-sm":["Inter"]},fontSize:{"headline-lg":["24px",{"lineHeight":"32px","letterSpacing":"-0.02em","fontWeight":"600"}],"headline-md":["18px",{"lineHeight":"24px","letterSpacing":"-0.015em","fontWeight":"600"}],"label-sm":["11px",{"lineHeight":"14px","letterSpacing":"0em","fontWeight":"500"}],"code-snippet":["12px",{"lineHeight":"18px","letterSpacing":"0em","fontWeight":"400"}],"body-md":["13px",{"lineHeight":"20px","letterSpacing":"0em","fontWeight":"400"}],"body-sm":["12px",{"lineHeight":"16px","letterSpacing":"0em","fontWeight":"400"}],"headline-lg-mobile":["20px",{"lineHeight":"28px","letterSpacing":"-0.02em","fontWeight":"600"}],"body-lg":["15px",{"lineHeight":"24px","letterSpacing":"-0.005em","fontWeight":"400"}],"label-md":["12px",{"lineHeight":"16px","letterSpacing":"-0.01em","fontWeight":"500"}],"headline-sm":["15px",{"lineHeight":"20px","letterSpacing":"-0.01em","fontWeight":"600"}]}}}}</script></head><body class="bg-surface font-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 h-full w-64 bg-surface-container-low z-40 flex flex-col justify-between py-space-lg px-space-md shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="flex flex-col gap-space-lg"><div class="flex items-center gap-space-sm px-space-sm h-8"><span class="material-symbols-outlined text-primary text-[20px]">hub</span><span class="font-headline-sm text-headline-sm text-on-surface tracking-tight uppercase">KnowledgeHubris</span></div><div class="flex items-center justify-between px-space-sm text-on-surface-variant font-label-sm text-label-sm uppercase tracking-wider"><span>Workspaces</span><span class="material-symbols-outlined text-[16px] cursor-pointer hover:text-on-surface">add</span></div><nav class="flex flex-col gap-space-xs" data-active-classes="bg-primary-container text-on-primary font-headline-sm rounded-lg"><a aria-current="page" class="flex items-center gap-space-sm px-space-sm py-space-xs transition-colors bg-primary-container text-on-primary font-headline-sm rounded-lg" data-path="synthesis-console" href="#"><span class="material-symbols-outlined text-[18px]">chat_bubble</span><span>Synthesis Console</span></a><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="corpus-repository" href="#"><span class="material-symbols-outlined text-[18px]">library_books</span><span>Corpus Repository</span></a><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="entity-matrix" href="#"><span class="material-symbols-outlined text-[18px]">schema</span><span>Entity Matrix</span></a><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="citation-inspector" href="#"><span class="material-symbols-outlined text-[18px]">fact_check</span><span>Citation Inspector</span></a><a class="flex items-center gap-space-sm px-space-sm py-space-xs rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors font-body-md text-body-md" data-path="query-ledger" href="#"><span class="material-symbols-outlined text-[18px]">history</span><span>Query Ledger</span></a></nav></div><div class="flex flex-col gap-space-xs px-space-sm pt-space-md"><div class="flex items-center justify-between text-on-surface-variant font-label-sm text-label-sm py-space-xs"><span>ENGINE STATE</span><span class="font-label-sm text-label-sm text-primary">L7-SYNC</span></div><div class="h-1.5 w-full bg-surface-container-highest rounded-full overflow-hidden"><div class="h-full bg-primary-container w-3/4"></div></div></div></aside><div class="pl-64"><header class="fixed top-0 left-64 right-0 h-14 bg-surface/90 backdrop-blur-xl z-30 flex items-center justify-between px-space-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="flex items-center gap-space-md"><span class="font-label-md text-label-md text-on-surface-variant">ACTIVE CORPUS:</span><div class="flex items-center gap-space-xs bg-surface-container px-space-sm py-space-xs rounded"><span class="font-label-sm text-label-sm text-on-surface">SEC-10K-2024-COMPLEX</span><span class="material-symbols-outlined text-[14px] text-on-surface-variant">unfold_more</span></div></div><div class="flex items-center gap-space-lg"><div class="flex items-center gap-space-xs bg-surface-container-low px-space-md py-space-xs rounded text-on-surface-variant font-body-sm text-body-sm"><span class="material-symbols-outlined text-[16px]">search</span><span class="font-label-sm text-label-sm text-outline">INDEX QUERY (CMD+K)</span></div><div class="flex items-center gap-space-sm"><button class="w-8 h-8 rounded flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"><span class="material-symbols-outlined text-[18px]">tune</span></button><button class="w-8 h-8 rounded flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"><span class="material-symbols-outlined text-[18px]">notifications</span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><main class="w-full pt-14 px-space-xl bg-surface min-h-screen"><div class="flex flex-col w-full h-[calc(100vh-3.5rem)] overflow-hidden bg-surface-container-low select-none">
+<!-- Tri-pane Desktop Workspace Container -->
+<div class="flex flex-row w-full h-full divide-x divide-outline-variant/40">
+<!-- ===================================================================== -->
+<!-- 1. LEFT UTILITY COLUMN (260px fixed width, navigation, conversation) -->
+<!-- ===================================================================== -->
+<aside class="w-[260px] shrink-0 bg-surface-container-lowest flex flex-col h-full justify-between">
+<!-- Top Action & Hub Section -->
+<div class="p-space-md flex flex-col gap-space-md">
+<!-- Hub Switcher Dropdown Trigger -->
+<button class="w-full flex items-center justify-between p-space-sm rounded-lg bg-surface-container-low hover:bg-surface-container transition-colors text-left group">
+<div class="flex items-center gap-space-sm min-w-0">
+<span class="w-2 h-2 rounded-full bg-primary shrink-0"></span>
+<div class="flex flex-col min-w-0">
+<span class="font-headline-sm text-headline-sm text-on-surface truncate">People Ops</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Hub #04 · 128 docs</span>
+</div>
+</div>
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant group-hover:text-on-surface transition-transform group-hover:translate-y-0.5">unfold_more</span>
+</button>
+<!-- New Synthesis Query Button -->
+<button class="w-full flex items-center justify-between px-space-sm py-2 rounded-lg bg-surface-container-lowest hover:bg-surface-container-low transition-colors shadow-sm text-on-surface">
+<span class="flex items-center gap-space-xs font-headline-sm text-headline-sm">
+<span class="material-symbols-outlined text-[16px] text-primary">add</span>
+<span>New chat</span>
+</span>
+<kbd class="font-label-sm text-[10px] px-1.5 py-0.5 rounded bg-surface-container-highest text-on-surface-variant">⌘K</kbd>
+</button>
+</div>
+<!-- Scrollable Conversation Ledger -->
+<div class="flex-1 overflow-y-auto px-space-md space-y-space-lg">
+<!-- Section: Today -->
+<div class="space-y-space-xs">
+<div class="px-space-xs font-label-sm text-[10px] uppercase tracking-wider text-outline">Today</div>
+<!-- Active Conversation Entry -->
+<div class="flex items-center justify-between px-space-sm py-2 rounded-lg bg-surface-container text-on-surface font-headline-sm text-body-sm shadow-[0_1px_2px_rgba(0,0,0,0.04)] cursor-pointer">
+<span class="truncate pr-2">Parental leave policy &amp; eligibility</span>
+<span class="w-1.5 h-1.5 rounded-full bg-primary shrink-0"></span>
+</div>
+<div class="flex items-center justify-between px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors font-body-sm text-body-sm cursor-pointer">
+<span class="truncate">Q3 travel reimbursement rules</span>
+</div>
+<div class="flex items-center justify-between px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors font-body-sm text-body-sm cursor-pointer">
+<span class="truncate">Health savings match criteria</span>
+</div>
+</div>
+<!-- Section: Yesterday -->
+<div class="space-y-space-xs">
+<div class="px-space-xs font-label-sm text-[10px] uppercase tracking-wider text-outline">Yesterday</div>
+<div class="flex items-center justify-between px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors font-body-sm text-body-sm cursor-pointer">
+<span class="truncate">Onboarding equity grant schedule</span>
+</div>
+<div class="flex items-center justify-between px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors font-body-sm text-body-sm cursor-pointer">
+<span class="truncate">Remote work stipend window</span>
+</div>
+</div>
+<!-- Section: Earlier -->
+<div class="space-y-space-xs">
+<div class="px-space-xs font-label-sm text-[10px] uppercase tracking-wider text-outline">Earlier</div>
+<div class="flex items-center justify-between px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors font-body-sm text-body-sm cursor-pointer">
+<span class="truncate">SOC2 security audit checklist v2</span>
+</div>
+<div class="flex items-center justify-between px-space-sm py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors font-body-sm text-body-sm cursor-pointer">
+<span class="truncate">Engineering level 4 promotion rubric</span>
+</div>
+</div>
+</div>
+<!-- Identity & Profile Footer -->
+<div class="p-space-sm bg-surface-container-low flex items-center justify-between">
+<div class="flex items-center gap-space-sm min-w-0">
+<div class="w-7 h-7 rounded bg-primary-container text-on-primary font-label-sm text-[11px] flex items-center justify-center shrink-0">
+            EM
+          </div>
+<div class="flex flex-col min-w-0">
+<span class="font-headline-sm text-body-sm text-on-surface truncate">Elena Mercer</span>
+<span class="font-label-sm text-[10px] text-outline truncate">elena@enterprise.io</span>
+</div>
+</div>
+<span class="font-label-sm text-[10px] px-2 py-0.5 rounded bg-surface-container-highest text-on-surface-variant shrink-0">
+          Reader
+        </span>
+</div>
+</aside>
+<!-- ===================================================================== -->
+<!-- 2. CENTER SYNTHESIS CANVAS (Interactive Reasoning & Chat Engine)      -->
+<!-- ===================================================================== -->
+<main class="flex-1 flex flex-col h-full bg-surface-bright relative min-w-0">
+<!-- Operational Subheader Navigation -->
+<header class="h-12 px-space-xl bg-surface-container-lowest/80 backdrop-blur-md flex items-center justify-between shrink-0 shadow-sm z-20">
+<div class="flex items-center gap-space-lg">
+<div class="flex items-center gap-space-xs font-label-md text-label-md text-on-surface-variant">
+<span>People Ops</span>
+<span class="text-outline">/</span>
+<span class="text-on-surface font-headline-sm">Parental Leave Synthesis</span>
+</div>
+<!-- Workspace Segmented Navigation -->
+<div class="flex items-center gap-space-md ml-space-md">
+<button class="relative font-headline-sm text-headline-sm text-primary py-3">
+              Chat
+              <span class="absolute bottom-0 left-0 right-0 h-0.5 bg-primary"></span>
+</button>
+<button class="font-body-md text-body-md text-on-surface-variant hover:text-on-surface py-3 transition-colors">
+              Knowledge Base
+            </button>
+<button class="font-body-md text-body-md text-on-surface-variant hover:text-on-surface py-3 transition-colors">
+              Audit Logs
+            </button>
+</div>
+</div>
+<div class="flex items-center gap-space-md">
+<div class="flex items-center gap-space-xs font-label-sm text-[11px] text-outline">
+<span class="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+<span>Synced 14m ago · 48 verified docs</span>
+</div>
+<button class="w-8 h-8 rounded flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors" id="toggle-inspector-btn" title="Toggle Document Inspector">
+<span class="material-symbols-outlined text-[18px]">vertical_split</span>
+</button>
+</div>
+</header>
+<!-- Scrollable Message Body -->
+<div class="flex-1 overflow-y-auto px-space-xl py-space-xl space-y-space-xl">
+<div class="max-w-3xl mx-auto w-full space-y-space-xl">
+<!-- User Turn -->
+<div class="flex flex-col items-end">
+<div class="bg-surface-container px-space-lg py-space-md rounded-xl text-on-surface max-w-xl font-body-lg text-body-lg shadow-sm">
+              How many weeks of parental leave do I get?
+              <span class="font-label-sm text-[10px] text-outline block text-right mt-1">10:42 AM · Q-4921</span>
+</div>
+</div>
+<!-- Assistant Synthesis Turn -->
+<div class="flex flex-col items-start gap-space-md">
+<div class="flex items-center gap-space-sm">
+<div class="w-5 h-5 rounded bg-primary text-on-primary flex items-center justify-center font-label-sm text-[10px] tracking-tight">
+                KH
+              </div>
+<span class="font-headline-sm text-headline-sm text-on-surface">Synthesis Engine</span>
+<span class="font-label-sm text-[10px] px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant">L7-EXACT</span>
+</div>
+<!-- Answer Content with Grounded Citations -->
+<div class="space-y-space-md font-body-lg text-body-lg text-on-surface leading-relaxed max-w-2xl pl-7">
+<p>
+                Full-time employees receive <strong>16 weeks of fully paid parental leave</strong>
+<button class="citation-btn inline-flex items-center justify-center bg-primary text-on-primary font-label-sm text-[11px] px-1.5 py-0.5 rounded leading-none align-baseline hover:bg-primary-container transition-colors cursor-pointer ml-1" onclick="highlightSource(1)" title="Inspect Citation 1">[1]</button>,
+                which can be split into up to two flexible scheduling blocks within the child's first 12 months following birth, adoption, or foster placement
+                <button class="citation-btn inline-flex items-center justify-center bg-primary-fixed text-on-primary-fixed font-label-sm text-[11px] px-1.5 py-0.5 rounded leading-none align-baseline hover:bg-secondary-fixed transition-colors cursor-pointer ml-1" onclick="highlightSource(2)" title="Inspect Citation 2">[2]</button>.
+              </p>
+<p class="font-body-md text-body-md text-on-surface-variant">
+                Eligibility begins immediately upon day one of active service with no statutory waiting window for regular full-time staff working 30+ hours/week.
+              </p>
+</div>
+<!-- Grounded References Card Section -->
+<div class="w-full pl-7 pt-space-sm">
+<div class="font-label-sm text-[10px] text-outline uppercase tracking-wider mb-space-sm flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-[13px] text-primary">verified</span>
+<span>2 Sources Grounded in Verbatim Indices</span>
+</div>
+<!-- References Dual Grid -->
+<div class="grid grid-cols-2 gap-space-md">
+<!-- Source Card 1 (Active) -->
+<div class="source-card p-space-md rounded-lg bg-surface-container-lowest ring-1 ring-primary shadow-sm cursor-pointer hover:bg-surface-container-low transition-all" onclick="highlightSource(1)">
+<div class="flex items-center justify-between mb-space-xs">
+<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-primary text-on-primary font-label-sm text-[10px]">[1]</span>
+<span class="flex items-center gap-1 font-label-sm text-[10px] text-primary">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+                      98.4% Match
+                    </span>
+</div>
+<div class="font-headline-sm text-headline-sm text-on-surface truncate">HR Leave Policy.pdf</div>
+<div class="font-label-sm text-[11px] text-on-surface-variant mt-1">p.4 · Parental leave &gt; Eligibility</div>
+</div>
+<!-- Source Card 2 -->
+<div class="source-card p-space-md rounded-lg bg-surface-container-lowest shadow-sm cursor-pointer hover:bg-surface-container-low transition-all" onclick="highlightSource(2)">
+<div class="flex items-center justify-between mb-space-xs">
+<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-surface-container-highest text-on-surface font-label-sm text-[10px]">[2]</span>
+<span class="flex items-center gap-1 font-label-sm text-[10px] text-on-surface-variant">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+                      94.1% Match
+                    </span>
+</div>
+<div class="font-headline-sm text-headline-sm text-on-surface truncate">HR Leave Policy.pdf</div>
+<div class="font-label-sm text-[11px] text-on-surface-variant mt-1">p.5 · Parental leave &gt; Scheduling</div>
+</div>
+</div>
+<!-- Assistant Response Feedback & Telemetry Metadata -->
+<div class="flex items-center justify-between mt-space-md pt-space-sm text-on-surface-variant">
+<div class="flex items-center gap-space-xs">
+<button class="p-1 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface" title="Helpful answer">
+<span class="material-symbols-outlined text-[16px]">thumb_up</span>
+</button>
+<button class="p-1 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface" title="Unhelpful answer">
+<span class="material-symbols-outlined text-[16px]">thumb_down</span>
+</button>
+<button class="p-1 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface" title="Copy markdown synthesis">
+<span class="material-symbols-outlined text-[16px]">content_copy</span>
+</button>
+<button class="p-1 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface" title="Export citation log">
+<span class="material-symbols-outlined text-[16px]">ios_share</span>
+</button>
+</div>
+<div class="flex items-center gap-space-sm font-label-sm text-[11px] text-outline">
+<span>Latency: 412ms</span>
+<span>·</span>
+<span>Tokens: 142</span>
+<span>·</span>
+<span class="text-primary font-mono">LATENT-4 DENSE</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Docked Synthesis Composer -->
+<footer class="p-space-lg bg-surface-container-lowest shrink-0">
+<div class="max-w-3xl mx-auto w-full">
+<div class="rounded-xl bg-surface-container-low p-space-md focus-within:bg-surface-container-lowest focus-within:ring-2 focus-within:ring-primary transition-all">
+<textarea class="w-full bg-transparent resize-none outline-none font-body-md text-body-md text-on-surface placeholder:text-outline" placeholder="Ask about company policies, runbooks, or compensation..." rows="2"></textarea>
+<div class="flex items-center justify-between pt-space-xs">
+<div class="flex items-center gap-space-xs">
+<button class="flex items-center gap-1 px-2 py-1 rounded bg-surface-container-highest text-on-surface-variant hover:text-on-surface font-label-sm text-[11px]">
+<span class="material-symbols-outlined text-[14px]">tune</span>
+<span>Scope: People Ops (All)</span>
+</button>
+<button class="flex items-center gap-1 px-2 py-1 rounded hover:bg-surface-container-highest text-outline font-label-sm text-[11px]">
+<span class="material-symbols-outlined text-[14px]">attach_file</span>
+<span>Inject Document</span>
+</button>
+</div>
+<div class="flex items-center gap-space-md">
+<span class="font-label-sm text-[11px] text-outline tabular-nums">0 / 2000</span>
+<button class="flex items-center gap-1 px-space-md py-1.5 rounded-lg bg-primary hover:bg-primary-container text-on-primary font-headline-sm text-body-sm transition-colors shadow-sm">
+<span>Synthesize</span>
+<span class="material-symbols-outlined text-[16px]">arrow_upward</span>
+</button>
+</div>
+</div>
+</div>
+<div class="text-center mt-2 font-label-sm text-[10px] text-outline">
+            Responses synthesized exclusively from active corpus with deterministic chunk verifiability.
+          </div>
+</div>
+</footer>
+</main>
+<!-- ===================================================================== -->
+<!-- 3. RIGHT INSPECTOR PANE (340px fixed width, Raw Extracted Chunks)    -->
+<!-- ===================================================================== -->
+<aside class="w-[340px] shrink-0 bg-surface-container-low flex flex-col h-full transition-all duration-200" id="inspector-pane">
+<!-- Inspector Header -->
+<div class="h-12 px-space-md bg-surface-container-lowest flex items-center justify-between shrink-0 shadow-sm">
+<div class="flex items-center gap-space-xs">
+<span class="px-1.5 py-0.5 rounded bg-primary text-on-primary font-label-sm text-[10px]">[1]</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">Source Evidence</span>
+</div>
+<div class="flex items-center gap-1">
+<span class="font-label-sm text-[10px] text-outline">CHUNK-8429</span>
+<button class="p-1 rounded hover:bg-surface-container text-on-surface-variant hover:text-on-surface" id="close-inspector-btn">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+</div>
+<!-- Inspector Scroll Content -->
+<div class="flex-1 overflow-y-auto p-space-md space-y-space-md text-on-surface">
+<!-- Document Manifest Information Card -->
+<div class="p-space-md rounded-lg bg-surface-container-lowest space-y-space-xs shadow-sm">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-xs min-w-0">
+<span class="material-symbols-outlined text-primary text-[18px] shrink-0">description</span>
+<span class="font-headline-sm text-body-sm text-on-surface truncate">HR Leave Policy.pdf</span>
+</div>
+<span class="font-label-sm text-[10px] px-1.5 py-0.5 rounded bg-secondary-fixed text-on-secondary-fixed">v3.4</span>
+</div>
+<div class="font-label-sm text-[11px] text-on-surface-variant">
+            Section: Parental leave &gt; Eligibility
+          </div>
+<div class="font-label-sm text-[10px] text-outline flex items-center justify-between pt-1">
+<span>Page 4 of 28</span>
+<span>Indexed Aug 14, 2024</span>
+</div>
+<div class="pt-space-xs">
+<a class="inline-flex items-center gap-1 text-primary hover:text-primary-container font-headline-sm text-body-sm" href="#">
+<span>Open in Complete Document Viewer</span>
+<span class="material-symbols-outlined text-[14px]">launch</span>
+</a>
+</div>
+</div>
+<!-- Raw Chunk Extraction Block -->
+<div class="rounded-lg bg-inverse-surface text-inverse-on-surface p-space-md font-code-snippet text-code-snippet space-y-space-xs">
+<div class="flex items-center justify-between text-outline text-[10px] pb-1">
+<span>CHUNK-8429 (L7 INDEXED)</span>
+<span class="text-emerald-400">98.4% COSINE DENSITY</span>
+</div>
+<p class="leading-relaxed text-[11px] text-surface-container-highest">
+            "All regular full-time employees scheduled to work 30 or more hours per week are entitled to receive up to 
+            <span class="bg-primary text-on-primary px-1 py-0.5 rounded font-medium">sixteen (16) weeks of fully paid parental leave</span>
+            upon the birth, adoption, or foster placement of a child. Parental leave runs concurrently with applicable FMLA mandates but is compensated at 100% of standard baseline wage."
+          </p>
+</div>
+<!-- Key Synthesized Metadata Attributes -->
+<div class="p-space-md rounded-lg bg-surface-container-lowest space-y-space-sm shadow-sm">
+<div class="font-label-sm text-[10px] text-outline uppercase tracking-wider">
+            Deterministic Constraints
+          </div>
+<div class="space-y-space-xs font-label-md text-label-md">
+<div class="flex justify-between py-1 bg-surface-container-low px-2 rounded">
+<span class="text-on-surface-variant">Tenure Requirement</span>
+<span class="text-on-surface font-semibold">0 Days (Day 1 Start)</span>
+</div>
+<div class="flex justify-between py-1 bg-surface-container-low px-2 rounded">
+<span class="text-on-surface-variant">Min Weekly Schedule</span>
+<span class="text-on-surface font-semibold">&gt;= 30 Hours / Week</span>
+</div>
+<div class="flex justify-between py-1 bg-surface-container-low px-2 rounded">
+<span class="text-on-surface-variant">Compensation Level</span>
+<span class="text-on-surface font-semibold">100% Base Salary</span>
+</div>
+<div class="flex justify-between py-1 bg-surface-container-low px-2 rounded">
+<span class="text-on-surface-variant">Splitting Provision</span>
+<span class="text-on-surface font-semibold">Max 2 Blocks (&lt;=12 Mos)</span>
+</div>
+</div>
+</div>
+<!-- Secondary Source Toggle Switcher -->
+<div class="p-space-sm rounded-lg bg-surface-container flex items-center justify-between">
+<div class="flex items-center gap-space-xs">
+<span class="px-1.5 py-0.5 rounded bg-surface-container-highest text-on-surface font-label-sm text-[10px]">[2]</span>
+<div class="flex flex-col">
+<span class="font-headline-sm text-body-sm text-on-surface">p.5 · Scheduling Blocks</span>
+<span class="font-label-sm text-[10px] text-outline">Confidence: 94.1%</span>
+</div>
+</div>
+<button class="px-2 py-1 rounded bg-surface-container-lowest hover:bg-surface-container-highest text-primary font-headline-sm text-body-sm transition-colors" onclick="highlightSource(2)">
+            Switch
+          </button>
+</div>
+</div>
+<!-- Inspector Footer Actions -->
+<div class="p-space-sm bg-surface-container-lowest flex items-center justify-between">
+<span class="font-label-sm text-[11px] text-outline">Hash: sha256:d89e4c...</span>
+<button class="flex items-center gap-1 font-label-sm text-[11px] text-primary hover:text-primary-container">
+<span class="material-symbols-outlined text-[14px]">download</span>
+<span>Download PDF Raw</span>
+</button>
+</div>
+</aside>
+</div>
+</div>
+<script>
+  function highlightSource(sourceId) {
+    const pane = document.getElementById('inspector-pane');
+    if (pane.classList.contains('hidden')) {
+      pane.classList.remove('hidden');
+    }
+    
+    // Toggle visual state on cards
+    const cards = document.querySelectorAll('.source-card');
+    cards.forEach((card, index) => {
+      if (index === (sourceId - 1)) {
+        card.classList.add('ring-1', 'ring-primary');
+      } else {
+        card.classList.remove('ring-1', 'ring-primary');
+      }
+    });
+  }
+
+  // Toggle Inspector Drawer handler
+  document.getElementById('toggle-inspector-btn')?.addEventListener('click', () => {
+    const pane = document.getElementById('inspector-pane');
+    pane.classList.toggle('hidden');
+  });
+
+  document.getElementById('close-inspector-btn')?.addEventListener('click', () => {
+    document.getElementById('inspector-pane').classList.add('hidden');
+  });
+</script></main></div></body></html>

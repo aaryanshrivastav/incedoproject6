@@ -99,7 +99,10 @@ def build_llm(settings: Settings | None = None) -> LLMProtocol:
         )
 
     if provider == "fake":
-        return FakeLLM(model_name=settings.LLM_MODEL or "fake-model")
+        return FakeLLM(
+            model_name=settings.LLM_MODEL or "fake-model",
+            mode=settings.FAKE_LLM_MODE,
+        )
 
     if provider == "ollama":
         return OllamaLLM(

@@ -1,0 +1,92 @@
+import type { QueryResponse } from "../../api/client";
+
+export type StreamStatus = "idle" | "streaming" | "completed" | "stopped" | "error";
+
+export interface StreamErrorInfo {
+  code: string;
+  message: string;
+  requestId: string;
+}
+
+export interface StreamState {
+  status: StreamStatus;
+  question: string;
+  conversationId: string | null;
+  contextChunkIds: string[];
+  provisionalText: string;
+  finalResponse: QueryResponse | null;
+  error: StreamErrorInfo | null;
+}
+
+export type StreamAction =
+  | { type: "start"; question: string; conversationId: string | null }
+  | { type: "meta"; conversationId: string; contextChunkIds: string[] }
+  | { type: "token"; text: string }
+  | { type: "final"; response: QueryResponse }
+  | { type: "error"; error: StreamErrorInfo }
+  | { type: "abort" }
+  | { type: "reset" };
+
+export const INITIAL_STREAM_STATE: StreamState = {
+  status: "idle",
+  question: "",
+  conversationId: null,
+  contextChunkIds: [],
+  provisionalText: "",
+  finalResponse: null,
+  error: null,
+};
+
+export function streamReducer(state: StreamState, action: StreamAction): StreamState {
+  switch (action.type) {
+    case "start":
+      return {
+        status: "streaming",
+        question: action.question,
+        conversationId: action.conversationId,
+        contextChunkIds: [],
+        provisionalText: "",
+        finalResponse: null,
+        error: null,
+      };
+    case "meta":
+      if (state.status !== "streaming") return state;
+      return {
+        ...state,
+        conversationId: action.conversationId || state.conversationId,
+        contextChunkIds: action.contextChunkIds,
+      };
+    case "token":
+      if (state.status !== "streaming") return state;
+      return {
+        ...state,
+        provisionalText: state.provisionalText + action.text,
+      };
+    case "final":
+      if (state.status === "stopped") return state;
+      return {
+        ...state,
+        status: "completed",
+        conversationId: action.response.conversation_id,
+        provisionalText: action.response.answer,
+        finalResponse: action.response,
+        error: null,
+      };
+    case "error":
+      return {
+        ...state,
+        status: "error",
+        error: action.error,
+      };
+    case "abort":
+      if (state.status !== "streaming") return state;
+      return {
+        ...state,
+        status: "stopped",
+      };
+    case "reset":
+      return INITIAL_STREAM_STATE;
+    default:
+      return state;
+  }
+}

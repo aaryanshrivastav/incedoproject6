@@ -202,6 +202,22 @@ curl -N -X POST "http://127.0.0.1:8000/v1/hubs/$HUB_ID/query" \
 
 ---
 
+## Run the app (API + Web UI)
+
+1. Start Redis (`docker compose up -d`) and run migrations (`uv run alembic upgrade head`).
+2. Start the FastAPI backend:
+   ```powershell
+   uv run uvicorn kb.api.app:create_app --factory --host 127.0.0.1 --port 8000
+   ```
+3. Start the web UI (in a second terminal):
+   ```powershell
+   npm --prefix web install
+   npm --prefix web run dev
+   ```
+4. Open `http://localhost:5173` and sign in with a token or the local dev token form.
+
+---
+
 ## Git Workflow & Conventions
 
 Follow the rules in `.agents/rules/05-git-and-workflow.md`:
