@@ -129,3 +129,49 @@ describe("Drawer and BottomSheet accessibility", () => {
     expect(screen.getByRole("dialog", { name: "Mobile Evidence" })).toBeInTheDocument();
   });
 });
+
+describe("SignInPage guest flow", () => {
+  it("Continue as Guest calls POST /v1/auth/guest and stores session token", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/openapi.json")) {
+        return Promise.resolve(new Response(JSON.stringify({ paths: {} }), { status: 200 }));
+      }
+      if (url.endsWith("/v1/auth/guest")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ access_token: "guest-jwt", token_type: "bearer", expires_in: 3600 }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/v1/me")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              user_id: "guest:1",
+              org_id: "org-1",
+              roles: ["editor"],
+              tags: [],
+              hubs: ["hub-1"],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response("{}", { status: 404 }));
+    });
+
+    renderWithProviders(<SignInPage />, "/signin");
+    const guestBtn = screen.getByRole("button", { name: /Continue as Guest/i });
+    fireEvent.click(guestBtn);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/v1/auth/guest"),
+        expect.objectContaining({ method: "POST" }),
+      );
+      expect(sessionStorage.getItem("kb_access_token")).toBe("guest-jwt");
+    });
+  });
+});

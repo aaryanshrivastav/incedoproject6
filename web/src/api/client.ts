@@ -24,6 +24,7 @@ export type FeedbackRequest = components["schemas"]["FeedbackRequest"];
 export type FeedbackResponse = components["schemas"]["FeedbackResponse"];
 export type DevTokenRequest = components["schemas"]["DevTokenRequest"];
 export type DevTokenResponse = components["schemas"]["DevTokenResponse"];
+export type AuthTokenResponse = components["schemas"]["AuthTokenResponse"];
 
 const TOKEN_STORAGE_KEY = "kb_access_token";
 const ACTIVE_HUB_KEY = "kb_active_hub_id";
@@ -252,5 +253,18 @@ export const api = {
     apiFetch<FeedbackResponse>("/v1/feedback", {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+
+  signInWithGoogle: (idToken: string) =>
+    apiFetch<AuthTokenResponse>("/v1/auth/google", {
+      method: "POST",
+      body: JSON.stringify({ id_token: idToken }),
+      tokenOverride: null,
+    }),
+
+  signInAsGuest: () =>
+    apiFetch<AuthTokenResponse>("/v1/auth/guest", {
+      method: "POST",
+      tokenOverride: null,
     }),
 };

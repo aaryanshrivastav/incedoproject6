@@ -18,8 +18,9 @@ from sqlalchemy.ext.asyncio import (
 from kb import __version__
 from kb.api.auth import JwtVerifier, TokenVerifier
 from kb.api.errors import register_exception_handlers
+from kb.api.google_auth import GoogleTokenVerifier, JwksGoogleVerifier
 from kb.api.middleware import register_middleware
-from kb.api.routers import conversations, dev, documents, health, query, v1
+from kb.api.routers import auth, conversations, dev, documents, health, query, v1
 from kb.config import Settings, get_settings
 from kb.domain.protocols import EmbedderProtocol, LLMProtocol, RerankerProtocol
 from kb.domain.retrieval import ContextConfig, RerankConfig, RetrievalConfig
@@ -40,6 +41,7 @@ def create_app(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     redis_client: Any | None = None,
     token_verifier: TokenVerifier | None = None,
+    google_verifier: GoogleTokenVerifier | None = None,
     embedder: EmbedderProtocol | None = None,
     llm: LLMProtocol | None = None,
     reranker: RerankerProtocol | None = None,
@@ -163,6 +165,9 @@ def create_app(
     app.state.session_factory = actual_sf
     app.state.redis_client = actual_redis
     app.state.token_verifier = token_verifier if token_verifier is not None else JwtVerifier(cfg)
+    app.state.google_verifier = (
+        google_verifier if google_verifier is not None else JwksGoogleVerifier(cfg)
+    )
     app.state.embedder = actual_embedder
     app.state.rag_service = actual_rag_service
     app.state.query_rewriter = actual_rewriter
@@ -171,6 +176,7 @@ def create_app(
     register_middleware(app, cfg)
 
     app.include_router(health.router)
+    app.include_router(auth.router)
     app.include_router(v1.router)
     app.include_router(documents.router)
     app.include_router(query.router)

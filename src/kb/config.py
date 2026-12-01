@@ -94,6 +94,15 @@ class Settings(BaseSettings):
     JWT_ISSUER: str = Field(default="kb-api", description="Expected JWT issuer (iss)")
     JWT_AUDIENCE: str = Field(default="kb-client", description="Expected JWT audience (aud)")
     JWT_LEEWAY_SECONDS: int = Field(default=30, ge=0, description="JWT exp/iat clock skew leeway")
+    GOOGLE_CLIENT_ID: str = Field(
+        default="", description="Google OAuth 2.0 Web Client ID for GIS ID token verification"
+    )
+    AUTH_SESSION_TTL_SECONDS: int = Field(
+        default=3600, ge=60, le=86400, description="Issued session JWT lifetime in seconds"
+    )
+    GUEST_AUTH_ENABLED: bool = Field(
+        default=True, description="Allow anonymous per-session guest workspaces"
+    )
     CORS_ALLOW_ORIGINS: str = Field(
         default="http://localhost:5173",
         description="Comma-separated allowed CORS origins",

@@ -1,6 +1,30 @@
 {
   "components": {
     "schemas": {
+      "AuthTokenResponse": {
+        "description": "Issued API session bearer token response.",
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "token_type": {
+            "default": "bearer",
+            "title": "Token Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_in"
+        ],
+        "title": "AuthTokenResponse",
+        "type": "object"
+      },
       "Body_upload_hub_document_v1_hubs__hub_id__documents_post": {
         "properties": {
           "acl_tags": {
@@ -538,6 +562,23 @@
         "title": "FeedbackResponse",
         "type": "object"
       },
+      "GoogleSignInRequest": {
+        "additionalProperties": false,
+        "description": "Request payload containing a Google Identity Services ID token.",
+        "properties": {
+          "id_token": {
+            "maxLength": 8192,
+            "minLength": 10,
+            "title": "Id Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id_token"
+        ],
+        "title": "GoogleSignInRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -908,6 +949,70 @@
         "summary": "Health Ready",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/v1/auth/google": {
+      "post": {
+        "description": "Verify Google ID token, provision personal workspace, and issue API JWT.",
+        "operationId": "sign_in_with_google_v1_auth_google_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleSignInRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sign in with a Google ID token",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/guest": {
+      "post": {
+        "description": "Provision a fresh isolated personal org & hub for a single guest session.",
+        "operationId": "sign_in_as_guest_v1_auth_guest_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Start an isolated anonymous guest session",
+        "tags": [
+          "auth"
         ]
       }
     },

@@ -568,6 +568,7 @@ source = { editable = "." }
 dependencies = [
     { name = "alembic" },
     { name = "beautifulsoup4" },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "lxml" },
     { name = "openpyxl" },
@@ -603,6 +604,7 @@ dev = [
 requires-dist = [
     { name = "alembic" },
     { name = "beautifulsoup4" },
+    { name = "cryptography", specifier = ">=50.0.2" },
     { name = "fastapi" },
     { name = "lxml" },
     { name = "openpyxl" },

@@ -99,6 +99,8 @@ Retrieval is structured in `src/kb/retrieval/`:
 ```
 GET    /health
 GET    /health/ready
+POST   /v1/auth/google                       (GIS ID token -> personal org/hub JWT)
+POST   /v1/auth/guest                        (isolated per-session guest org/hub JWT)
 GET    /v1/me
 GET    /v1/hubs
 POST   /v1/hubs                              (admin)

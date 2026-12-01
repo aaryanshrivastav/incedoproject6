@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError, probeDevTokenAvailable } from "../api/client";
-import { ArrowRightIcon, LockIcon, LogoMarkIcon } from "../components/icons";
+import { ArrowRightIcon, LockIcon, LogoMarkIcon, SparklesIcon } from "../components/icons";
 import { Badge } from "../components/ui/Badge";
 import { Banner } from "../components/ui/Banner";
 import { Button } from "../components/ui/Button";
@@ -9,8 +9,22 @@ import { Card } from "../components/ui/Card";
 import { Input } from "../components/ui/Input";
 import { Select } from "../components/ui/Select";
 import { Textarea } from "../components/ui/Textarea";
-import { API_BASE_URL, APP_NAME } from "../config";
+import { API_BASE_URL, APP_NAME, GOOGLE_CLIENT_ID } from "../config";
 import { useAuth } from "../features/auth/AuthContext";
+
+interface GoogleAccountsId {
+  initialize: (cfg: {
+    client_id: string;
+    callback: (resp: { credential?: string }) => void;
+  }) => void;
+  renderButton: (el: HTMLElement, opts: Record<string, unknown>) => void;
+}
+
+declare global {
+  interface Window {
+    google?: { accounts?: { id?: GoogleAccountsId } };
+  }
+}
 
 export function SignInPage() {
   const { signInWithToken } = useAuth();
@@ -20,12 +34,38 @@ export function SignInPage() {
   const [error, setError] = useState<string | null>(null);
   const [requestId, setRequestId] = useState<string | undefined>(undefined);
   const [submitting, setSubmitting] = useState(false);
+  const [guestLoading, setGuestLoading] = useState(false);
 
   const [devAvailable, setDevAvailable] = useState(false);
   const [devUserId, setDevUserId] = useState("dev-user");
   const [devRole, setDevRole] = useState<"reader" | "editor" | "admin">("admin");
   const [devTags, setDevTags] = useState("");
   const [devLoading, setDevLoading] = useState(false);
+
+  const googleBtnRef = useRef<HTMLDivElement>(null);
+
+  const handleGoogleCredential = useCallback(
+    async (credential: string) => {
+      setSubmitting(true);
+      setError(null);
+      setRequestId(undefined);
+      try {
+        const res = await api.signInWithGoogle(credential);
+        await signInWithToken(res.access_token);
+        navigate("/chat", { replace: true });
+      } catch (err) {
+        if (err instanceof ApiError) {
+          setError(err.message);
+          setRequestId(err.requestId || undefined);
+        } else {
+          setError("Google sign-in failed.");
+        }
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [navigate, signInWithToken],
+  );
 
   useEffect(() => {
     document.title = `Sign in — ${APP_NAME}`;
@@ -37,6 +77,63 @@ export function SignInPage() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!GOOGLE_CLIENT_ID) return;
+
+    const initGoogle = () => {
+      const gis = window.google?.accounts?.id;
+      const target = googleBtnRef.current;
+      if (!gis || !target) return;
+      gis.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: (resp) => {
+          if (resp.credential) {
+            void handleGoogleCredential(resp.credential);
+          }
+        },
+      });
+      target.innerHTML = "";
+      gis.renderButton(target, {
+        theme: "outline",
+        size: "large",
+        width: 360,
+        text: "continue_with",
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      initGoogle();
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.defer = true;
+    script.onload = initGoogle;
+    document.head.appendChild(script);
+  }, [handleGoogleCredential]);
+
+  const handleGuestSignIn = async () => {
+    setGuestLoading(true);
+    setError(null);
+    setRequestId(undefined);
+    try {
+      const res = await api.signInAsGuest();
+      await signInWithToken(res.access_token);
+      navigate("/chat", { replace: true });
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(err.message);
+        setRequestId(err.requestId || undefined);
+      } else {
+        setError("Could not start guest session.");
+      }
+    } finally {
+      setGuestLoading(false);
+    }
+  };
 
   const handleContinue = async (e: FormEvent) => {
     e.preventDefault();
@@ -106,7 +203,7 @@ export function SignInPage() {
           <span className="text-sm font-semibold tracking-tight text-ink-primary">
             {APP_NAME}
           </span>
-          <Badge tone="neutral">DEV</Badge>
+          {devAvailable && <Badge tone="neutral">DEV</Badge>}
         </div>
       </header>
 
@@ -129,7 +226,9 @@ export function SignInPage() {
                   {APP_NAME}
                 </h1>
               </div>
-              <p className="text-sm text-ink-secondary">Development sign-in</p>
+              <p className="text-sm text-ink-secondary">
+                Sign in to your private workspace or start an isolated guest session.
+              </p>
             </div>
 
             {error && (
@@ -142,41 +241,66 @@ export function SignInPage() {
               />
             )}
 
-            <form onSubmit={handleContinue} className="space-y-3">
-              <div className="flex items-center justify-between">
-                <label htmlFor="access-token-input" className="text-xs font-medium text-ink-primary">
-                  Paste access token
-                </label>
-                <span className="font-mono text-[11px] text-ink-secondary">JWT · BEARER</span>
-              </div>
-
-              <Textarea
-                id="access-token-input"
-                rows={4}
-                value={tokenInput}
-                onChange={(e) => setTokenInput(e.target.value)}
-                placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-                className="bg-surface-1 font-mono text-xs"
-              />
-
-              <div className="flex items-center justify-between text-[11px] font-mono text-ink-secondary">
-                <span className="tabular-nums">{tokenInput.length} characters</span>
-                <span className="inline-flex items-center gap-1">
-                  <LockIcon className="h-3 w-3" />
-                  Stored in sessionStorage only
-                </span>
-              </div>
+            <div className="space-y-3">
+              {GOOGLE_CLIENT_ID && (
+                <div ref={googleBtnRef} className="flex min-h-[40px] justify-center" />
+              )}
 
               <Button
-                type="submit"
-                variant="primary"
-                disabled={submitting || !tokenInput.trim()}
+                type="button"
+                variant="secondary"
+                disabled={guestLoading || submitting}
+                onClick={handleGuestSignIn}
                 className="w-full"
               >
-                <span>{submitting ? "Validating..." : "Continue"}</span>
-                <ArrowRightIcon className="h-4 w-4" />
+                <SparklesIcon className="h-4 w-4 text-accent-primary" />
+                <span>{guestLoading ? "Starting guest session..." : "Continue as Guest"}</span>
               </Button>
-            </form>
+              <p className="text-center font-mono text-[11px] text-ink-secondary">
+                Guest sessions are isolated to this browser tab only.
+              </p>
+            </div>
+
+            <div className="mt-5 border-t border-border-subtle pt-4">
+              <form onSubmit={handleContinue} className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="access-token-input"
+                    className="text-xs font-medium text-ink-primary"
+                  >
+                    Paste access token
+                  </label>
+                  <span className="font-mono text-[11px] text-ink-secondary">JWT · BEARER</span>
+                </div>
+
+                <Textarea
+                  id="access-token-input"
+                  rows={3}
+                  value={tokenInput}
+                  onChange={(e) => setTokenInput(e.target.value)}
+                  placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  className="bg-surface-1 font-mono text-xs"
+                />
+
+                <div className="flex items-center justify-between text-[11px] font-mono text-ink-secondary">
+                  <span className="tabular-nums">{tokenInput.length} characters</span>
+                  <span className="inline-flex items-center gap-1">
+                    <LockIcon className="h-3 w-3" />
+                    Stored in sessionStorage only
+                  </span>
+                </div>
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={submitting || !tokenInput.trim()}
+                  className="w-full"
+                >
+                  <span>{submitting ? "Validating..." : "Continue"}</span>
+                  <ArrowRightIcon className="h-4 w-4" />
+                </Button>
+              </form>
+            </div>
 
             {devAvailable && (
               <div className="mt-5 border-t border-border-subtle pt-4">

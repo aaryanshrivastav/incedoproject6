@@ -858,6 +858,22 @@ async def test_authorization_matrix_all_routes(db_session: AsyncSession) -> None
                     "other_org": 200,
                     "no_hub": 200,
                 },
+                ("POST", "/v1/auth/google"): {
+                    "anon": 503,
+                    "reader": 503,
+                    "editor": 503,
+                    "admin": 503,
+                    "other_org": 503,
+                    "no_hub": 503,
+                },
+                ("POST", "/v1/auth/guest"): {
+                    "anon": 200,
+                    "reader": 200,
+                    "editor": 200,
+                    "admin": 200,
+                    "other_org": 200,
+                    "no_hub": 200,
+                },
                 ("GET", "/v1/me"): {
                     "anon": 401,
                     "reader": 200,
@@ -976,6 +992,8 @@ async def test_authorization_matrix_all_routes(db_session: AsyncSession) -> None
                     kwargs: dict[str, Any] = {"headers": headers}
                     if (method, path_tmpl) == ("POST", "/v1/dev/token"):
                         kwargs["json"] = {"user_id": "m-dev", "roles": ["reader"]}
+                    elif (method, path_tmpl) == ("POST", "/v1/auth/google"):
+                        kwargs["json"] = {"id_token": "dummy-google-id-token"}
                     elif (method, path_tmpl) == ("POST", "/v1/hubs"):
                         kwargs["json"] = {"name": f"m-hub-{caller}-{uuid4().hex[:6]}"}
                     elif (method, path_tmpl) == ("POST", "/v1/hubs/{hub_id}/documents"):
