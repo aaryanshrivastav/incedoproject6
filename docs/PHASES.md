@@ -8,7 +8,7 @@ This file is the source of truth for audits. Each exit criterion (E#.#) must be 
 | 1 | Ingestion and repository | 3 | audit passed |
 | 2 | RAG core with citations | 3 | audit passed |
 | 3 | Evaluation | 2 | audit passed |
-| 4 | API and UI | 4 | not started |
+| 4 | API and UI | 4 | audit passed |
 | 5 | Guardrails | 3 | not started |
 | 6 | Observability and prompt optimisation | 2 | not started |
 | 7 | Hardening and delivery | 2 | not started |

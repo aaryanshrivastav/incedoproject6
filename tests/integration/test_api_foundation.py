@@ -83,7 +83,7 @@ def _route_has_auth_dep(route: APIRoute, router_deps: list[Any]) -> bool:
 @pytest.mark.asyncio
 async def test_structural_v1_routes_require_auth() -> None:
     """Every /v1 route must carry get_auth_context except the explicit allowlist."""
-    allowlist = {"/v1/dev/token"}
+    allowlist = {"/v1/dev/token", "/v1/auth/google", "/v1/auth/guest"}
     redis_client = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
     app = create_app(_make_settings(), redis_client=redis_client)
     try:
