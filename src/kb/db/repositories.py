@@ -279,14 +279,26 @@ class ConversationRepository:
         hub_id: UUID,
         user_id: str,
         title: str | None = None,
+        *,
+        conversation_id: UUID | None = None,
     ) -> ConversationModel:
-        """Create and flush a new conversation."""
+        """Create and flush a new conversation.
+
+        Args:
+            hub_id: Hub the conversation belongs to.
+            user_id: Owning user.
+            title: Optional display title.
+            conversation_id: Optional pre-generated ID, so a caller can report the ID before
+                the row is written (the query endpoint writes the whole turn at the end).
+        """
         now = datetime.now(UTC)
+        id_kwargs = {"id": conversation_id} if conversation_id is not None else {}
         conv = ConversationModel(
             hub_id=hub_id,
             user_id=user_id,
             title=title,
             updated_at=now,
+            **id_kwargs,
         )
         self.session.add(conv)
         await self.session.flush()
@@ -381,8 +393,15 @@ class ConversationRepository:
         prompt_version: str | None = None,
         trace_id: str | None = None,
         meta: dict[str, Any] | None = None,
+        created_at: datetime | None = None,
     ) -> MessageModel:
-        """Insert a message and bump the parent conversation updated_at timestamp."""
+        """Insert a message and bump the parent conversation updated_at timestamp.
+
+        ``created_at`` overrides the database default. The default is the transaction start
+        time, so two messages written in one transaction would tie and lose their order;
+        callers that write a question/answer pair together pass explicit, ordered times.
+        """
+        time_kwargs = {"created_at": created_at} if created_at is not None else {}
         msg = MessageModel(
             conversation_id=conversation_id,
             role=role,
@@ -391,6 +410,7 @@ class ConversationRepository:
             prompt_version=prompt_version,
             trace_id=trace_id,
             meta=meta or {},
+            **time_kwargs,
         )
         self.session.add(msg)
         await self.session.execute(

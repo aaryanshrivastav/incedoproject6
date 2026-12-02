@@ -46,7 +46,6 @@ migrations/            # Alembic
 prompts/               # versioned prompt files, never inline strings
 tests/{unit,integration,e2e,adversarial}/
 eval/{golden,baselines,reports}/
-ui/
 web/
 docs/{ARCHITECTURE.md,PHASES.md,DECISIONS.md,DESIGN.md,audits/}  # DESIGN.md is reference only
 ```

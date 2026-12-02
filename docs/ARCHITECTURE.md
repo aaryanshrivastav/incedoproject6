@@ -25,7 +25,7 @@ CROSS-CUTTING: prompt registry, automated evaluation, observability
 | Input guard | Injection screening, PII redaction, topic restriction | `guardrails/input.py` |
 | Rewrite | Turn follow-ups into standalone queries using conversation history | `retrieval/rewrite.py` |
 | Retrieve | Filtered hybrid search (vector + full-text, RRF fusion), rerank | `retrieval/` |
-| Context assembly | Token budget, dedupe, ordering, parent expansion | `retrieval/context.py` |
+| Context assembly | Token budget, dedupe, ordering | `retrieval/context.py` |
 | Generate | Cited answer from versioned prompt, refusal path | `generation/` |
 | Output guard | Grounding check, PII scan, policy check | `guardrails/output.py` |
 | Ingestion | Parse, chunk, embed, upsert | `ingestion/` |
@@ -79,15 +79,14 @@ Retrieval is structured in `src/kb/retrieval/`:
 - `filters.py`: Single source of truth for constructing the SQL access filter (`eligible_chunk_conditions(access: AccessContext)`). Enforces Invariant I1 across all search queries.
 - `hybrid.py`: `HybridRetriever` executes vector cosine search (`<=>`) with pgvector iterative scan (`hnsw.iterative_scan = relaxed_order`) and full-text search against `chunks.tsv` with `ts_rank_cd`, fusing candidate lists via Reciprocal Rank Fusion ($k=60$).
 - `rerank.py`: `RerankStage` scores candidates via `RerankerProtocol`, sorts by `rerank_score` descending (tie-breaking on `fused_score` then `chunk_id`), and truncates to `top_n`. Can be disabled for ablation (`final_score = fused_score`).
-- `parents.py`: `get_eligible_parent_chunks` looks up parent chunks for hierarchical expansion strictly bounded by `eligible_chunk_conditions(access)` (Invariant I1).
-- `context.py`: `ContextAssembler` enforces token budgets via `TokenCounter`, deduplicates identical `content_hash` across documents, performs access-controlled parent expansion, and applies deterministic hierarchical document/ordinal ordering without trimming overlap (D-021). Computes semantic `top_score` (D-022).
+- `context.py`: `ContextAssembler` enforces token budgets via `TokenCounter`, deduplicates identical `content_hash` across documents, and applies deterministic hierarchical document/ordinal ordering without trimming overlap (D-021). Computes semantic `top_score` (D-022).
 - `retriever.py`: `Retriever` unifies `HybridRetriever` and `RerankStage` under `retrieve(query, access)`.
 
 ## Citation contract (I2)
 
-- Context chunks are presented to the model inside `<context>` with stable IDs and metadata: `<chunk id="..." title="..." page="..." section="...">...</chunk>`. Closing tags within chunk bodies are sanitized to prevent delimiter breakouts (I3).
+- Context chunks are presented to the model inside `<context>` with stable IDs and metadata: `<chunk id="S1" title="..." page="..." section="...">...</chunk>`, where `id` is a short per-prompt label (`S1`..`Sn`, D-047), not the chunk UUID. Metadata attributes are escaped and any context/chunk/history tag inside chunk bodies is defused, whatever its case or spacing (I3).
 - The model outputs a strict JSON object: `{"answer": str, "citations": [ids], "refusal": bool, "refusal_reason": str|null}`.
-- Every claim in `answer` is cited with `[[chunk:<id>]]` at the sentence end. The citation parser merges inline markers with the `citations` list.
+- Every claim in `answer` is cited with `[[chunk:S1]]`-style markers at the sentence end. The citation parser merges inline markers with the `citations` list, maps labels to chunk IDs server-side, and rewrites valid markers to `[[chunk:<uuid>]]` in the final answer (D-047).
 - Every cited ID is validated against the active context. Unknown or invented IDs are stripped from the answer text and recorded in `invalid_citations`.
 - Non-refusal answers with zero valid citations are retried once or refused (`uncited_answer`) per `ON_UNCITED` policy. Uncited answers are never returned as confident answers.
 - The resolver maps valid IDs to `Citation` objects `{chunk_id, document_id, document_title, source_uri, page, section, snippet, snippet_truncated}`. Snippets are extracted strictly from stored chunk text (up to `SNIPPET_MAX_CHARS` at a word boundary), never from LLM output.
@@ -119,6 +118,10 @@ POST   /v1/dev/token                         (local/test only)
 - **Listing (`GET /v1/hubs/{hub_id}/documents`)**: Uses `eligible_document_conditions(access)` from `src/kb/retrieval/filters.py` (sharing the exact same SQL predicate as `eligible_chunk_conditions(access)`). Supports `status`, `limit` (1–100), and keyset `cursor`. Exposes `source_name` (basename only), `restricted`, and `acl_tags` (for `editor`/`admin` only).
 - **Upload (`POST /v1/hubs/{hub_id}/documents`)**: Multipart upload (`editor+`, `upload` rate-limit bucket). Enforces `scope=global` (`admin` only) and `acl_tags` subset-of-caller-tags (unless `admin`). Sanitizes filenames, rejects disallowed extensions (`415`), streams to a per-request temp dir capped at `MAX_UPLOAD_BYTES` (`413`), stores canonical `upload://{hub_id}/{filename}`, and runs `IngestionPipeline` under `INGEST_TIMEOUT_SECONDS` (`504`).
 - **Metadata Update (`PATCH /v1/documents/{id}`)**: Updates `scope` and/or `acl_tags` in place without re-embedding or incrementing version (`editor+`; `admin` for `scope=global`). Returns `404` if the document is ineligible or not in any hub accessible to the caller.
+
+## API: query persistence
+
+A query turn is stored only after its answer exists: the conversation (when new), the user message and the assistant message are written in one transaction (D-045). If the request times out, fails, or the client disconnects mid-stream, nothing is stored, so no unanswered question appears in the conversation or in later query rewrites. The question is therefore not saved on failure; the caller retries it. The SSE `meta` event still announces the conversation ID up front, and that ID is the one stored on success.
 
 ## Multi-hub position
 

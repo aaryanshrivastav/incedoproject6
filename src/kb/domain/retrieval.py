@@ -120,9 +120,6 @@ class ContextConfig(BaseModel):
     budget_tokens: int = Field(
         default=3000, ge=1, description="Maximum total tokens allowed in assembled context"
     )
-    expand_parents: bool = Field(
-        default=False, description="Whether to expand child chunks to parent chunks"
-    )
 
 
 class ContextItem(BaseModel):

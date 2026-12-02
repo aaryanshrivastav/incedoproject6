@@ -4,16 +4,57 @@ Enforces Invariant I3: Untrusted document text is safely delimited inside <conte
 and all closing tag sequences are neutralized to prevent delimiter breakout.
 """
 
+import re
+from uuid import UUID
+
 from kb.domain.retrieval import ContextBundle
+
+# Any tag that names one of our delimiters, however it is cased or spaced, with or without
+# attributes: ``</CONTEXT >``, ``< /chunk>``, ``<chunk id="x">``, ``<History>``.
+_DELIMITER_TAG_RE = re.compile(
+    r"<(\s*/?\s*(?:context|chunk|history)(?![\w-])[^<>]*)>?", re.IGNORECASE
+)
+_WHITESPACE_RE = re.compile(r"[\s\u2028\u2029\x00-\x1f\x7f]+")
 
 
 def escape_chunk_text(text: str) -> str:
-    """Neutralize potential closing tag sequences inside chunk text."""
+    """Defuse every context, chunk or history tag inside untrusted chunk text (I3).
+
+    Matching is case-insensitive and tolerates whitespace and attributes, so ``</CONTEXT >``
+    or a forged ``<chunk id="...">`` cannot pass as a delimiter. Other angle brackets and
+    ampersands are left alone, so ordinary text such as ``a < b`` or ``AT&T`` is unchanged.
+    """
+    return _DELIMITER_TAG_RE.sub(lambda m: f"&lt;{m.group(1)}&gt;", text)
+
+
+def escape_attribute(value: str) -> str:
+    """Make a metadata value safe inside a double-quoted attribute on one line.
+
+    Escapes ``& < > "`` and collapses newlines, tabs and other control characters to a single
+    space, so a document title or section heading cannot close the attribute, open a tag, or
+    start a new line that looks like a delimiter.
+    """
+    cleaned = _WHITESPACE_RE.sub(" ", value).strip()
     return (
-        text.replace("</context>", "&lt;/context&gt;")
-        .replace("</chunk>", "&lt;/chunk&gt;")
-        .replace("<context>", "&lt;context&gt;")
+        cleaned.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
     )
+
+
+def chunk_label(index: int) -> str:
+    """Short label the model sees for the chunk at a 0-based position: ``S1``, ``S2``, ...
+
+    A 3B model copies ``S3`` reliably and mangles a 36-character UUID, so the model only ever
+    sees and cites labels. The server maps them back to chunk IDs (I2).
+    """
+    return f"S{index + 1}"
+
+
+def build_label_map(bundle: ContextBundle) -> dict[str, UUID]:
+    """Map each label shown to the model to the chunk ID it stands for, in context order."""
+    return {chunk_label(i): item.chunk_id for i, item in enumerate(bundle.items)}
 
 
 def render_context(bundle: ContextBundle) -> str:
@@ -29,12 +70,12 @@ def render_context(bundle: ContextBundle) -> str:
         return "<context>\n</context>"
 
     lines: list[str] = ["<context>"]
-    for item in bundle.items:
-        attrs = [f'id="{item.chunk_id}"', f'title="{item.document_title}"']
+    for index, item in enumerate(bundle.items):
+        attrs = [f'id="{chunk_label(index)}"', f'title="{escape_attribute(item.document_title)}"']
         if item.page is not None:
-            attrs.append(f'page="{item.page}"')
+            attrs.append(f'page="{int(item.page)}"')
         if item.section:
-            attrs.append(f'section="{item.section}"')
+            attrs.append(f'section="{escape_attribute(item.section)}"')
 
         attr_str = " ".join(attrs)
         escaped_body = escape_chunk_text(item.text)

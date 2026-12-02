@@ -8,8 +8,15 @@ from kb.domain.protocols import EmbedderProtocol, RerankerProtocol, ScoredCandid
 class SentenceTransformersEmbedder(EmbedderProtocol):
     """Local embedding generator using sentence-transformers models."""
 
-    def __init__(self, model_name: str, dimension: int = 768) -> None:
-        """Initialize sentence-transformers model."""
+    def __init__(self, model_name: str, dimension: int = 768, query_prefix: str = "") -> None:
+        """Initialize sentence-transformers model.
+
+        Args:
+            model_name: Hugging Face model identifier.
+            dimension: Expected vector dimensionality.
+            query_prefix: Instruction prepended to search queries only, never to passages
+                (``EMBEDDING_QUERY_PREFIX``). Empty for models without a query convention.
+        """
         # Lazy import of vendor SDK strictly within src/kb/llm/ (Invariant I6)
         try:
             from sentence_transformers import SentenceTransformer
@@ -21,6 +28,7 @@ class SentenceTransformersEmbedder(EmbedderProtocol):
 
         self._model_name = model_name
         self._dimension = dimension
+        self._query_prefix = query_prefix
         self._model = SentenceTransformer(model_name)
 
     @property
@@ -47,6 +55,10 @@ class SentenceTransformersEmbedder(EmbedderProtocol):
             return [[float(x) for x in vec] for vec in embeddings]
 
         return await asyncio.to_thread(_encode)
+
+    async def embed_query(self, text: str) -> list[float]:
+        """Embed a search query, with the configured query instruction in front."""
+        return (await self.embed([f"{self._query_prefix}{text}"]))[0]
 
 
 class SentenceTransformersReranker(RerankerProtocol):

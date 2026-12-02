@@ -2,13 +2,17 @@
 
 import json
 import re
+from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
 from kb.domain.answers import Citation
 from kb.domain.retrieval import ContextBundle
 
-CHUNK_MARKER_PATTERN = re.compile(r"\[\[chunk:([a-zA-Z0-9_\-]+)\]\]")
+# ``[[chunk:S1]]`` (the contract) or the bare ``[[S1]]`` a small model sometimes writes instead.
+CHUNK_MARKER_PATTERN = re.compile(
+    r"\[\[\s*(?:chunk\s*:\s*([a-zA-Z0-9_\-]+)|(S\d+))\s*\]\]", re.IGNORECASE
+)
 
 
 class ModelOutputParseError(Exception):
@@ -57,25 +61,46 @@ def parse_model_output(raw_text: str) -> dict[str, Any]:
     return data
 
 
+def _resolve_reference(raw: str, label_map: Mapping[str, UUID]) -> UUID | None:
+    """Resolve a model-written reference to a chunk ID in the context, or None.
+
+    Accepts a context label (``S1``, any case) and, for older prompt versions and robustness,
+    a full chunk UUID, but only if that chunk is in the context. Nothing else resolves.
+    """
+    cleaned = raw.strip()
+    by_label = label_map.get(cleaned.upper())
+    if by_label is not None:
+        return by_label
+    try:
+        parsed = UUID(cleaned)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return parsed if parsed in set(label_map.values()) else None
+
+
 def extract_and_validate_citations(
     answer: str,
     declared_citations: list[str],
-    valid_chunk_ids: set[UUID],
+    label_map: Mapping[str, UUID],
 ) -> tuple[str, list[UUID], list[str]]:
-    """Extract and validate citation markers, stripping any invalid or unrecognized IDs.
+    """Resolve citation references to chunk IDs, rewriting valid markers to ``[[chunk:<uuid>]]``.
+
+    The model cites by the short labels it was shown (``S1``); this maps them back to the
+    stored chunk IDs. Unknown or invented references are stripped and reported (I2).
 
     Args:
-        answer: Raw answer string containing potential [[chunk:<id>]] markers.
-        declared_citations: Chunk IDs declared in model's JSON "citations" field.
-        valid_chunk_ids: Set of chunk UUIDs present in the prompt's ContextBundle.
+        answer: Raw answer string containing ``[[chunk:S1]]``-style markers.
+        declared_citations: References declared in the model's JSON "citations" field.
+        label_map: Label to chunk ID for every chunk in the prompt's ContextBundle.
 
     Returns:
         Tuple of:
-          - sanitized_answer: answer text with invalid [[chunk:<id>]] markers removed.
-          - valid_ids: list of unique valid chunk UUIDs cited.
-          - invalid_citations: list of invalid or unrecognized ID strings.
+          - sanitized_answer: answer text where valid markers now carry the chunk UUID and
+            invalid markers are removed.
+          - valid_ids: list of unique valid chunk UUIDs cited, in order of first citation.
+          - invalid_citations: list of unrecognized reference strings.
     """
-    found_markers = CHUNK_MARKER_PATTERN.findall(answer)
+    found_markers = [m.group(1) or m.group(2) for m in CHUNK_MARKER_PATTERN.finditer(answer)]
     all_raw_ids = list(declared_citations) + found_markers
 
     valid_ids: list[UUID] = []
@@ -85,30 +110,18 @@ def extract_and_validate_citations(
 
     for raw_id in all_raw_ids:
         raw_clean = str(raw_id).strip()
-        try:
-            parsed_uuid = UUID(raw_clean)
-            if parsed_uuid in valid_chunk_ids:
-                if parsed_uuid not in seen_valid:
-                    seen_valid.add(parsed_uuid)
-                    valid_ids.append(parsed_uuid)
-            else:
-                if raw_clean not in seen_invalid:
-                    seen_invalid.add(raw_clean)
-                    invalid_ids.append(raw_clean)
-        except (ValueError, TypeError):
-            if raw_clean not in seen_invalid:
-                seen_invalid.add(raw_clean)
-                invalid_ids.append(raw_clean)
+        resolved = _resolve_reference(raw_clean, label_map)
+        if resolved is not None:
+            if resolved not in seen_valid:
+                seen_valid.add(resolved)
+                valid_ids.append(resolved)
+        elif raw_clean not in seen_invalid:
+            seen_invalid.add(raw_clean)
+            invalid_ids.append(raw_clean)
 
-    # Sanitize answer text: strip unknown/invalid markers
     def _replace_marker(match: re.Match[str]) -> str:
-        marker_id = match.group(1).strip()
-        try:
-            if UUID(marker_id) in valid_chunk_ids:
-                return match.group(0)  # Keep valid marker
-        except (ValueError, TypeError):
-            pass
-        return ""  # Strip invalid marker
+        resolved = _resolve_reference(match.group(1) or match.group(2), label_map)
+        return f"[[chunk:{resolved}]]" if resolved is not None else ""
 
     sanitized_answer = CHUNK_MARKER_PATTERN.sub(_replace_marker, answer)
     # Clean up any leftover double spaces from stripped markers

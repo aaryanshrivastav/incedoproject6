@@ -133,9 +133,7 @@ def create_app(
         assembler = ContextAssembler(
             config=ContextConfig(
                 budget_tokens=cfg.CONTEXT_BUDGET_TOKENS,
-                expand_parents=cfg.CONTEXT_EXPAND_PARENTS,
             ),
-            session_factory=actual_sf,
         )
         generator = Generator(
             llm_client,

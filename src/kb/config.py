@@ -34,7 +34,6 @@ class Settings(BaseSettings):
     # LLM provider settings
     LLM_PROVIDER: str = Field(default="ollama", description="LLM provider name")
     LLM_MODEL: str = Field(default="llama3.2:3b", description="LLM model identifier")
-    LLM_API_KEY: str = Field(default="", description="LLM provider API key")
     FAKE_LLM_MODE: str = Field(
         default="", description="Optional mode for FakeLLM (e.g. 'cite_first' in E2E)"
     )
@@ -42,7 +41,6 @@ class Settings(BaseSettings):
     # Evaluation judge settings (Phase 3.2)
     JUDGE_PROVIDER: str = Field(default="", description="Judge LLM provider name")
     JUDGE_MODEL: str = Field(default="", description="Judge LLM model identifier")
-    JUDGE_API_KEY: str = Field(default="", description="Judge LLM provider API key")
     JUDGE_BASE_URL: str = Field(
         default="",
         description="Optional judge Ollama base URL (falls back to OLLAMA_BASE_URL when empty)",
@@ -65,6 +63,14 @@ class Settings(BaseSettings):
     # Embedding settings (optional in this phase)
     EMBEDDING_PROVIDER: str = Field(default="", description="Embedding provider name")
     EMBEDDING_MODEL: str = Field(default="", description="Embedding model identifier")
+    EMBEDDING_QUERY_PREFIX: str = Field(
+        default="Represent this sentence for searching relevant passages: ",
+        description=(
+            "Instruction prepended to search queries (never to passages) before embedding. "
+            "The default is BGE's recommended query instruction; set it empty for a model "
+            "without a query convention."
+        ),
+    )
 
     # Reranker settings (optional in this phase)
     RERANKER_PROVIDER: str = Field(default="", description="Reranker provider name")
@@ -75,9 +81,6 @@ class Settings(BaseSettings):
     # Context assembly settings
     CONTEXT_BUDGET_TOKENS: int = Field(
         default=3000, description="Token budget for context assembly"
-    )
-    CONTEXT_EXPAND_PARENTS: bool = Field(
-        default=False, description="Expand child chunks to parents"
     )
 
     # Ingestion / OCR settings
@@ -90,7 +93,6 @@ class Settings(BaseSettings):
     )
 
     # Auth & API security settings (Phase 4.1)
-    JWT_ALGORITHM: str = Field(default="HS256", description="JWT signing algorithm")
     JWT_ISSUER: str = Field(default="kb-api", description="Expected JWT issuer (iss)")
     JWT_AUDIENCE: str = Field(default="kb-client", description="Expected JWT audience (aud)")
     JWT_LEEWAY_SECONDS: int = Field(default=30, ge=0, description="JWT exp/iat clock skew leeway")
@@ -165,11 +167,28 @@ class Settings(BaseSettings):
     OLLAMA_BASE_URL: str = Field(
         default="http://localhost:11434", description="Ollama API base URL"
     )
-
-    # Observability settings (optional in this phase)
-    LANGFUSE_HOST: str = Field(default="", description="Langfuse host URL")
-    LANGFUSE_PUBLIC_KEY: str = Field(default="", description="Langfuse public API key")
-    LANGFUSE_SECRET_KEY: str = Field(default="", description="Langfuse secret API key")
+    OLLAMA_NUM_CTX: int = Field(
+        default=4096,
+        ge=512,
+        description="Context window (tokens) sent with every Ollama request",
+    )
+    OLLAMA_KEEP_ALIVE: str = Field(
+        default="5m",
+        description="How long Ollama keeps the model loaded after a request",
+    )
+    OLLAMA_TIMEOUT_SECONDS: int = Field(
+        default=120,
+        ge=1,
+        description="Socket timeout (seconds) for Ollama HTTP calls",
+    )
+    OLLAMA_MAX_TOKENS: int = Field(
+        default=1024,
+        ge=16,
+        description=(
+            "Default cap on generated tokens (num_predict) for calls that set no limit, so a "
+            "model that rambles in JSON mode stops instead of filling the context"
+        ),
+    )
 
     @field_validator("DATABASE_URL", "REDIS_URL", "JWT_SECRET")
     @classmethod

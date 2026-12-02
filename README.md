@@ -14,7 +14,7 @@ User / Client (Streamlit UI) -> FastAPI Gateway (JWT auth, rate limits, SSE)
   -> Input Guard (PII redaction, injection check)
   -> Query Rewrite (history disambiguation)
   -> Retrieval (filtered hybrid search: vector + full-text with RRF fusion)
-  -> Reranker -> Context Assembly (token budget, parent expansion)
+  -> Reranker -> Context Assembly (token budget, dedupe)
   -> Generation (cited answer via versioned prompt, refusal path)
   -> Output Guard (grounding verification, PII scan)
                              |

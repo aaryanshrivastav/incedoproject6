@@ -1,6 +1,7 @@
 """Access-filtered hybrid retrieval fusing vector search and full-text search with RRF."""
 
 import logging
+import re
 import time
 from typing import Any
 from uuid import UUID
@@ -15,6 +16,28 @@ from kb.domain.retrieval import AccessContext, RetrievalConfig, RetrievalError, 
 from kb.retrieval.filters import eligible_chunk_conditions
 
 logger = logging.getLogger(__name__)
+
+_TERM_RE = re.compile(r"\w+")
+MAX_FTS_TERMS = 32
+
+
+def build_or_query_text(query: str) -> str:
+    """Turn a natural-language question into an OR ``to_tsquery`` expression.
+
+    ``websearch_to_tsquery`` ANDs every word, so a full question such as "How many leave days
+    do new employees get after probation?" only matches a chunk containing all of its stems
+    and the full-text list is usually empty. This keeps just the word characters (so no
+    tsquery operator, quote or colon can reach the parser), drops duplicates, caps the term
+    count, and joins with ``|``. Postgres still applies stemming and drops stop words.
+
+    Returns an empty string when the query has no word characters.
+    """
+    seen: dict[str, None] = {}
+    for term in _TERM_RE.findall(query.lower()):
+        seen.setdefault(term, None)
+        if len(seen) >= MAX_FTS_TERMS:
+            break
+    return " | ".join(seen)
 
 
 class HybridRetriever:
@@ -69,14 +92,12 @@ class HybridRetriever:
         # 1. Embed query and validate dimension
         settings = get_settings()
         expected_dim = settings.EMBEDDING_DIM
-        embeddings = await self.embedder.embed([query])
-        if not embeddings or len(embeddings[0]) != expected_dim:
-            actual_dim = len(embeddings[0]) if embeddings else 0
+        query_vector = await self.embedder.embed_query(query)
+        if len(query_vector) != expected_dim:
             raise RetrievalError(
-                f"Query vector dimension {actual_dim} does not match expected "
+                f"Query vector dimension {len(query_vector)} does not match expected "
                 f"EMBEDDING_DIM {expected_dim}."
             )
-        query_vector = embeddings[0]
 
         async with self.session_factory() as session:
             # 2. Check pgvector version on first call
@@ -115,14 +136,19 @@ class HybridRetriever:
             vector_stmt = select(vector_subquery).order_by(vector_subquery.c.distance.asc())
             vector_rows = (await session.execute(vector_stmt)).all()
 
-            # 4. Full-text search (evaluate websearch_to_tsquery first)
+            # 4. Full-text search: match ANY query term, rank by how many/how close (RRF then
+            # fuses this with the vector list). Evaluate the tsquery first: a query made only
+            # of stop words yields an empty tsquery and FTS is skipped.
             fts_rows: list[Any] = []
-            tsq_check = await session.execute(select(func.websearch_to_tsquery("english", query)))
-            raw_tsq = tsq_check.scalar()
-            has_fts_query = raw_tsq is not None and str(raw_tsq).strip() != ""
+            or_text = build_or_query_text(query)
+            has_fts_query = False
+            if or_text:
+                tsq_check = await session.execute(select(func.to_tsquery("english", or_text)))
+                raw_tsq = tsq_check.scalar()
+                has_fts_query = raw_tsq is not None and str(raw_tsq).strip() != ""
 
             if has_fts_query:
-                ts_query = func.websearch_to_tsquery("english", query)
+                ts_query = func.to_tsquery("english", or_text)
                 rank_expr = func.ts_rank_cd(ChunkModel.tsv, ts_query).label("rank_score")
                 fts_stmt = (
                     select(

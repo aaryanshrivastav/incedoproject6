@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Computed,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -40,7 +41,9 @@ class HubModel(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=sa_text("gen_random_uuid()"))
     org_id: Mapped[UUID] = mapped_column(nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(server_default=sa_text("now()"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("now()"), nullable=False
+    )
 
     documents: Mapped[list["DocumentModel"]] = relationship(
         "DocumentModel",
@@ -91,8 +94,11 @@ class DocumentModel(Base):
         nullable=False,
         server_default=sa_text("'{}'"),
     )
-    created_at: Mapped[datetime] = mapped_column(server_default=sa_text("now()"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("now()"), nullable=False
+    )
     updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
         server_default=sa_text("now()"),
         onupdate=sa_text("now()"),
         nullable=False,
@@ -195,8 +201,12 @@ class ConversationModel(Base):
     hub_id: Mapped[UUID] = mapped_column(ForeignKey("hubs.id", ondelete="CASCADE"), nullable=False)
     user_id: Mapped[str] = mapped_column(String(255), nullable=False)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(server_default=sa_text("now()"), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(server_default=sa_text("now()"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("now()"), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("now()"), nullable=False
+    )
 
     hub: Mapped[HubModel] = relationship("HubModel", back_populates="conversations")
     messages: Mapped[list["MessageModel"]] = relationship(
@@ -229,7 +239,9 @@ class MessageModel(Base):
         server_default=sa_text("'{}'::jsonb"),
         nullable=False,
     )
-    created_at: Mapped[datetime] = mapped_column(server_default=sa_text("now()"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("now()"), nullable=False
+    )
 
     conversation: Mapped[ConversationModel] = relationship(
         "ConversationModel",
@@ -259,6 +271,8 @@ class FeedbackModel(Base):
     user_id: Mapped[str] = mapped_column(String(255), nullable=False)
     rating: Mapped[int] = mapped_column(Integer, nullable=False)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(server_default=sa_text("now()"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("now()"), nullable=False
+    )
 
     message: Mapped[MessageModel] = relationship("MessageModel", back_populates="feedback")

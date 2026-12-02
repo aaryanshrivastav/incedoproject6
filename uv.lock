@@ -570,6 +570,7 @@ dependencies = [
     { name = "beautifulsoup4" },
     { name = "cryptography" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "lxml" },
     { name = "openpyxl" },
     { name = "pdfplumber" },
@@ -590,7 +591,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "mypy" },
     { name = "pillow" },
     { name = "pytest" },
@@ -606,6 +606,7 @@ requires-dist = [
     { name = "beautifulsoup4" },
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "fastapi" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "lxml" },
     { name = "openpyxl" },
     { name = "pdfplumber" },
@@ -626,7 +627,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = ">=0.29.0" },
     { name = "mypy" },
     { name = "pillow" },
     { name = "pytest" },

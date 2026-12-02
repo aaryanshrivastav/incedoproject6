@@ -12,13 +12,13 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import redis.asyncio as aioredis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from kb.api.app import create_app
 from kb.api.auth import issue_hs256_token
 from kb.config import Settings
-from kb.db.models import FeedbackModel, MessageModel
+from kb.db.models import ConversationModel, FeedbackModel, MessageModel
 from kb.domain.models import DocumentScope
 from kb.domain.protocols import LLMResponse, TokenUsage
 from kb.domain.retrieval import (
@@ -41,7 +41,7 @@ from kb.retrieval.rewrite import QueryRewriter
 from tests.integration.helpers import create_test_hub
 
 _TEST_SECRET = "test-secret-key-minimum-32-chars-long"
-_CHUNK_ID_IN_PROMPT_RE = re.compile(r'<chunk id="([0-9a-f-]+)"')
+_CHUNK_ID_IN_PROMPT_RE = re.compile(r'<chunk id="([A-Za-z0-9_-]+)"')
 
 
 def _make_settings(**overrides: Any) -> Settings:
@@ -88,6 +88,9 @@ class _ScriptedApiLLM:
         self.stream_delay_per_chunk: float = 0.0
         self.stream_initial_delay: float = 0.0
         self.stream_hold_open: bool = False
+        self.rewrite_delay: float = 0.0
+        self.rewrite_prompts: list[str] = []
+        self.generate_delay: float = 0.0
         self.include_invalid_citation: bool = False
         self.cancelled: bool = False
         self.generate_calls: int = 0
@@ -106,6 +109,9 @@ class _ScriptedApiLLM:
             raise self.generate_error
 
         if system_prompt and "query rewriting assistant" in system_prompt.lower():
+            self.rewrite_prompts.append(prompt)
+            if self.rewrite_delay > 0:
+                await asyncio.sleep(self.rewrite_delay)
             content = (
                 self.rewrite_outputs.pop(0)
                 if self.rewrite_outputs
@@ -117,6 +123,8 @@ class _ScriptedApiLLM:
                 usage=TokenUsage(prompt_tokens=10, completion_tokens=8),
             )
 
+        if self.generate_delay > 0:
+            await asyncio.sleep(self.generate_delay)
         chunk_ids = _CHUNK_ID_IN_PROMPT_RE.findall(prompt)
         cid = chunk_ids[0] if chunk_ids else str(uuid4())
         payload = {
@@ -257,10 +265,7 @@ def _build_test_app(
     hybrid = HybridRetriever(sf, embedder, config=RetrievalConfig(vector_k=20, fts_k=20))
     rerank_stage = RerankStage(FakeReranker(), config=RerankConfig(enabled=True, top_n=5))
     spy_retriever = _SpyRetriever(hybrid, rerank_stage)
-    assembler = ContextAssembler(
-        config=ContextConfig(budget_tokens=3000, expand_parents=False),
-        session_factory=sf,
-    )
+    assembler = ContextAssembler(config=ContextConfig(budget_tokens=3000))
     llm_client = LLMClient(llm)
     generator = Generator(llm_client, on_uncited="retry", snippet_max_chars=240)
     rag_service = RagService(
@@ -404,7 +409,7 @@ async def test_query_json_followup_rewrite_isolation_and_restricted_refusal(
             assert r_sec_sse.status_code == 200
             assert "TOP_SECRET_EXECUTIVE_COMPENSATION_999" not in r_sec_sse.text
 
-            # 5. Generation failure leaves user message persisted with no assistant message
+            # 5. Generation failure persists nothing: no orphan question (audit M11, Option 1)
             llm.generate_error = RuntimeError("LLM down")
             r_fail = await client.post(
                 f"/v1/hubs/{hub1.id}/query",
@@ -425,11 +430,11 @@ async def test_query_json_followup_rewrite_isolation_and_restricted_refusal(
                 .scalars()
                 .all()
             )
-            assert msgs[-1].role == "user"
-            assert msgs[-1].content == "Will fail generation"
+            assert msgs[-1].role == "assistant"
+            assert all(m.content != "Will fail generation" for m in msgs)
             # Prior assistant message has prompt_version and meta
             asst_msgs = [m for m in msgs if m.role == "assistant"]
-            assert asst_msgs[-1].prompt_version == "1.0.0"
+            assert asst_msgs[-1].prompt_version == "2.0.0"
             assert "standalone_question" in asst_msgs[-1].meta
             assert "original_question" in asst_msgs[-1].meta
     finally:
@@ -576,9 +581,8 @@ async def test_sse_streaming_events_keepalive_cancellation_and_concurrency_cap(
                     headers={"Authorization": f"Bearer {tok_reader}"},
                 )
             ).json()["items"]
-            # New conversation created for cancelled query has only 1 message (user only)
-            assert len(conv_after) == len(conv_before) + 1
-            assert conv_after[0]["message_count"] == 1
+            # A cancelled query writes nothing: no conversation and no orphan question (M11)
+            assert len(conv_after) == len(conv_before)
             llm.stream_delay_per_chunk = 0.0
             llm.stream_hold_open = False
 
@@ -1011,5 +1015,232 @@ async def test_authorization_matrix_all_routes(db_session: AsyncSession) -> None
                         f"{method} {path_tmpl} caller={caller}: "
                         f"expected {expected_status}, got {resp.status_code} ({resp.text})"
                     )
+    finally:
+        await redis_client.aclose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_rewrite_time_counts_against_the_query_budget(
+    db_session: AsyncSession,
+) -> None:
+    """A slow rewrite shrinks the time left for the answer; 1.2 s + 1.2 s exceeds a 2 s budget."""
+    org_id = uuid4()
+    hub1 = await create_test_hub(db_session, org_id, "budget-hub")
+    await db_session.commit()
+
+    sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    embedder = FakeEmbedder(dimension=768)
+    await _seed_docs(sf, embedder, org_id, "budget-hub", "unused-hub")
+
+    settings = _make_settings(QUERY_TIMEOUT_SECONDS=2)
+    redis_client = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
+    await redis_client.flushdb()
+    llm = _ScriptedApiLLM()
+    app, _spy = _build_test_app(settings, sf, redis_client, embedder, llm)
+    tok = issue_hs256_token(
+        settings=settings, user_id="budget-user", org_id=org_id, hubs=[hub1.id], roles=["reader"]
+    )
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        ) as client:
+            url = f"/v1/hubs/{hub1.id}/query"
+            r1 = await client.post(url, json={"question": "parental leave policy"}, headers=headers)
+            assert r1.status_code == 200
+            conv_id = r1.json()["conversation_id"]
+            follow_up = {"question": "and for 2023?", "conversation_id": conv_id}
+
+            # Control: a 1.2 s rewrite alone fits the 2 s budget.
+            llm.rewrite_delay = 1.2
+            r_ok = await client.post(url, json=follow_up, headers=headers)
+            assert r_ok.status_code == 200
+
+            # Rewrite 1.2 s + answer 1.2 s = 2.4 s > 2 s: each fits alone, together they do not.
+            llm.generate_delay = 1.2
+            r_json = await client.post(url, json=follow_up, headers=headers)
+            assert r_json.status_code == 504
+            assert r_json.json()["error"]["code"] == "timeout"
+
+            # SSE path draws on the same budget: the stream clock starts before the rewrite.
+            llm.stream_initial_delay = 1.2
+            r_sse = await client.post(url, json={**follow_up, "stream": True}, headers=headers)
+            assert r_sse.status_code == 200
+            sse_events = [e for e in _parse_sse_events(r_sse.text) if e[0] != ":"]
+            assert sse_events[-1][0] == "error"
+            assert json.loads(sse_events[-1][1])["code"] == "timeout"
+
+            # A rewrite that alone exceeds the budget is stopped with the same 504 envelope.
+            llm.generate_delay = 0.0
+            llm.stream_initial_delay = 0.0
+            llm.rewrite_delay = 3.0
+            r_slow = await client.post(url, json=follow_up, headers=headers)
+            assert r_slow.status_code == 504
+            assert r_slow.json()["error"]["code"] == "timeout"
+            r_slow_sse = await client.post(url, json={**follow_up, "stream": True}, headers=headers)
+            assert r_slow_sse.status_code == 504
+    finally:
+        await redis_client.aclose()
+
+
+async def _turn_rows(db_session: AsyncSession, conv_id: UUID) -> list[MessageModel]:
+    """Messages of a conversation in the order the API reads them back."""
+    stmt = (
+        select(MessageModel)
+        .where(MessageModel.conversation_id == conv_id)
+        .order_by(MessageModel.created_at.asc(), MessageModel.id.asc())
+    )
+    return list((await db_session.execute(stmt)).scalars().all())
+
+
+async def _conversation_count(db_session: AsyncSession, hub_id: UUID, user_id: str) -> int:
+    stmt = select(func.count(ConversationModel.id)).where(
+        ConversationModel.hub_id == hub_id, ConversationModel.user_id == user_id
+    )
+    return int((await db_session.execute(stmt)).scalar_one())
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_failed_timed_out_and_cancelled_turns_leave_no_trace(
+    db_session: AsyncSession,
+) -> None:
+    """Question and answer are written together; any failure before the answer writes nothing."""
+    org_id = uuid4()
+    hub1 = await create_test_hub(db_session, org_id, "atomic-hub")
+    await db_session.commit()
+
+    sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    embedder = FakeEmbedder(dimension=768)
+    await _seed_docs(sf, embedder, org_id, "atomic-hub", "unused-hub")
+
+    settings = _make_settings(QUERY_TIMEOUT_SECONDS=1)
+    redis_client = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
+    await redis_client.flushdb()
+    llm = _ScriptedApiLLM()
+    app, _spy = _build_test_app(settings, sf, redis_client, embedder, llm)
+    user = "atomic-user"
+    tok = issue_hs256_token(
+        settings=settings, user_id=user, org_id=org_id, hubs=[hub1.id], roles=["reader"]
+    )
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        ) as client:
+            url = f"/v1/hubs/{hub1.id}/query"
+
+            # New conversation + generation error (JSON and SSE): nothing is created.
+            llm.generate_error = RuntimeError("LLM down")
+            r_err = await client.post(url, json={"question": "will fail"}, headers=headers)
+            assert r_err.status_code == 500
+            r_err_sse = await client.post(
+                url, json={"question": "will fail", "stream": True}, headers=headers
+            )
+            assert r_err_sse.status_code == 200  # the error arrives as an SSE event
+            assert [e for e in _parse_sse_events(r_err_sse.text) if e[0] != ":"][-1][0] == "error"
+            llm.generate_error = None
+            assert await _conversation_count(db_session, hub1.id, user) == 0
+
+            # New conversation + timeout: nothing is created.
+            llm.generate_delay = 1.6
+            r_to = await client.post(url, json={"question": "too slow"}, headers=headers)
+            assert r_to.status_code == 504
+            llm.generate_delay = 0.0
+            assert await _conversation_count(db_session, hub1.id, user) == 0
+
+            # A good turn is stored as exactly [user, assistant], in that order.
+            r1 = await client.post(url, json={"question": "parental leave policy"}, headers=headers)
+            assert r1.status_code == 200
+            conv_id = UUID(r1.json()["conversation_id"])
+            rows = await _turn_rows(db_session, conv_id)
+            assert [m.role for m in rows] == ["user", "assistant"]
+            assert rows[0].content == "parental leave policy"
+            assert rows[0].created_at < rows[1].created_at
+
+            # Follow-up that fails or times out adds nothing to the existing conversation ...
+            follow_up = {"question": "FAILED_QUESTION_MARKER", "conversation_id": str(conv_id)}
+            llm.generate_error = RuntimeError("LLM down")
+            assert (await client.post(url, json=follow_up, headers=headers)).status_code == 500
+            llm.generate_error = None
+            llm.generate_delay = 1.6
+            assert (await client.post(url, json=follow_up, headers=headers)).status_code == 504
+            llm.generate_delay = 0.0
+            assert len(await _turn_rows(db_session, conv_id)) == 2
+
+            # ... and the next rewrite never sees the failed question as history.
+            llm.rewrite_prompts.clear()
+            ok = await client.post(
+                url,
+                json={"question": "and for 2023?", "conversation_id": str(conv_id)},
+                headers=headers,
+            )
+            assert ok.status_code == 200
+            assert llm.rewrite_prompts, "follow-up should run the rewrite step"
+            history_prompt = llm.rewrite_prompts[-1]
+            assert "parental leave policy" in history_prompt
+            assert "FAILED_QUESTION_MARKER" not in history_prompt
+            rows = await _turn_rows(db_session, conv_id)
+            assert [m.role for m in rows] == ["user", "assistant", "user", "assistant"]
+    finally:
+        await redis_client.aclose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_turn_pair_keeps_its_order_and_sse_conversation_exists_after_final(
+    db_session: AsyncSession,
+) -> None:
+    """Both messages share one transaction yet always read back user-then-assistant."""
+    org_id = uuid4()
+    hub1 = await create_test_hub(db_session, org_id, "order-hub")
+    await db_session.commit()
+
+    sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    embedder = FakeEmbedder(dimension=768)
+    await _seed_docs(sf, embedder, org_id, "order-hub", "unused-hub")
+
+    settings = _make_settings()
+    redis_client = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
+    await redis_client.flushdb()
+    llm = _ScriptedApiLLM()  # instant responses: the most likely to expose a timestamp tie
+    app, _spy = _build_test_app(settings, sf, redis_client, embedder, llm)
+    user = "order-user"
+    tok = issue_hs256_token(
+        settings=settings, user_id=user, org_id=org_id, hubs=[hub1.id], roles=["reader"]
+    )
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        ) as client:
+            url = f"/v1/hubs/{hub1.id}/query"
+
+            # Many fast turns, JSON and SSE: the pair must never swap or tie.
+            for i in range(6):
+                body = {"question": f"parental leave policy {i}", "stream": bool(i % 2)}
+                r = await client.post(url, json=body, headers=headers)
+                assert r.status_code == 200
+                if body["stream"]:
+                    events = [e for e in _parse_sse_events(r.text) if e[0] != ":"]
+                    meta_id = json.loads(events[0][1])["conversation_id"]
+                    final_id = json.loads(events[-1][1])["conversation_id"]
+                    assert events[0][0] == "meta" and events[-1][0] == "final"
+                    assert meta_id == final_id  # the ID announced up front is the stored one
+                    conv_id = UUID(final_id)
+                else:
+                    conv_id = UUID(r.json()["conversation_id"])
+                rows = await _turn_rows(db_session, conv_id)
+                assert [m.role for m in rows] == ["user", "assistant"]
+                assert rows[0].created_at < rows[1].created_at
+                assert rows[0].content == f"parental leave policy {i}"
+                assert rows[1].citations is not None
     finally:
         await redis_client.aclose()

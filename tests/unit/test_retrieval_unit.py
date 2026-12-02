@@ -13,6 +13,7 @@ from kb.domain.retrieval import (
     RetrievalConfig,
 )
 from kb.retrieval.filters import eligible_chunk_conditions
+from kb.retrieval.hybrid import MAX_FTS_TERMS, build_or_query_text
 
 
 def test_access_context_frozen_and_required_fields() -> None:
@@ -126,3 +127,39 @@ def test_structural_compilation_contains_all_access_predicates() -> None:
         # 4. ACL tags overlap and empty tags check
         assert "documents.acl_tags && " in sql
         assert "documents.acl_tags = " in sql
+
+
+# --------------------------------------------------------------- OR full-text query (audit H8)
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        (
+            "How many leave days do new employees get?",
+            "how | many | leave | days | do | new | employees | get",
+        ),
+        ("Leave leave LEAVE", "leave"),
+        ("", ""),
+        ("   ?!  ", ""),
+        ("5G rollout 2026", "5g | rollout | 2026"),
+    ],
+)
+def test_or_query_text_keeps_words_dedupes_and_lowercases(query: str, expected: str) -> None:
+    assert build_or_query_text(query) == expected
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    ["a' | b", "x & !y", "foo:* <-> bar", "(a | b) & c", '"phrase" -excluded', "a\b; DROP TABLE x"],
+)
+def test_or_query_text_cannot_carry_tsquery_operators(hostile: str) -> None:
+    """Only word characters survive, so the user cannot inject tsquery syntax."""
+    text = build_or_query_text(hostile)
+    stripped = text.replace(" | ", " ")
+    assert all(ch.isalnum() or ch in " _" for ch in stripped), text
+
+
+def test_or_query_text_caps_the_number_of_terms() -> None:
+    text = build_or_query_text(" ".join(f"w{i}" for i in range(200)))
+    assert len(text.split(" | ")) == MAX_FTS_TERMS

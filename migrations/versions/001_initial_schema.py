@@ -241,7 +241,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Revert initial database schema and remove extension."""
+    """Revert initial database schema.
+
+    The pgvector extension is deliberately left installed: it is database-level
+    and may be shared with other workloads (e.g. the Supabase project).
+    """
     op.drop_table("feedback")
     op.drop_table("messages")
     op.drop_table("conversations")
@@ -249,4 +253,3 @@ def downgrade() -> None:
     op.drop_table("hub_documents")
     op.drop_table("documents")
     op.drop_table("hubs")
-    op.execute("DROP EXTENSION IF EXISTS vector CASCADE;")

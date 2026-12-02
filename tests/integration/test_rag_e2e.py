@@ -58,10 +58,7 @@ async def test_access_isolated_rag_query(
     hybrid_retriever = HybridRetriever(session_factory, fake_embedder)
     rerank_stage = RerankStage(FakeReranker(), RerankConfig(enabled=True, top_n=5))
     retriever = Retriever(hybrid_retriever, rerank_stage)
-    assembler = ContextAssembler(
-        config=ContextConfig(budget_tokens=2000),
-        session_factory=session_factory,
-    )
+    assembler = ContextAssembler(config=ContextConfig(budget_tokens=2000))
 
     # 1. Query by user WITHOUT finance tag
     unauthorized_ctx = AccessContext(
@@ -124,5 +121,8 @@ async def test_live_ollama_answer_generation() -> None:
         pytest.skip("Local Ollama daemon not reachable at http://localhost:11434")
 
     ollama_llm = OllamaLLM(base_url="http://localhost:11434", model="llama3.2:3b")
-    response = await ollama_llm.generate("Say hello in one word.")
-    assert len(response.content) > 0
+    # The adapter always runs Ollama in JSON mode, so the prompt must ask for JSON.
+    response = await ollama_llm.generate(
+        'Reply ONLY as JSON {"greeting": "..."} with a one word greeting.', max_tokens=60
+    )
+    assert json.loads(response.content)["greeting"]

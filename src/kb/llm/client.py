@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from kb.domain.protocols import LLMProtocol, LLMResponse
+from kb.domain.protocols import LLMProtocol, LLMResponse, TokenUsage
 
 
 class LLMClientResult(BaseModel):
@@ -67,8 +67,8 @@ class LLMClient:
         system_prompt: str | None = None,
         temperature: float = 0.0,
         max_tokens: int | None = None,
-    ) -> AsyncIterator[str]:
-        """Delegate streaming to the underlying LLM."""
+    ) -> AsyncIterator[str | TokenUsage]:
+        """Delegate streaming to the underlying LLM (text chunks, then optional usage)."""
         await self._before_call(prompt, system_prompt)
 
         async for chunk in self._llm.stream(

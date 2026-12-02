@@ -162,9 +162,7 @@ async def test_eval_fixture_end_to_end_and_degraded_gate_failure(
 
         hybrid = HybridRetriever(session_factory, embedder, config=ret_cfg)
         rerank = RerankStage(FakeReranker(), config=rerank_cfg)
-        assembler = ContextAssembler(
-            config=ContextConfig(budget_tokens=3000), session_factory=session_factory
-        )
+        assembler = ContextAssembler(config=ContextConfig(budget_tokens=3000))
         gen = Generator(LLMClient(FakeLLM(responses=_fake_ans)), on_uncited="refuse")
         return RagService(Retriever(hybrid, rerank), assembler, gen)
 
@@ -306,9 +304,7 @@ async def test_broken_retriever_triggers_oracle_access_leak_and_fails_gate(
         ],
     )
     settings = _test_settings(str(org_id))
-    assembler = ContextAssembler(
-        config=ContextConfig(budget_tokens=3000), session_factory=session_factory
-    )
+    assembler = ContextAssembler(config=ContextConfig(budget_tokens=3000))
     gen = Generator(
         LLMClient(
             FakeLLM(
@@ -419,7 +415,7 @@ async def test_live_eval_run_with_real_providers(
     ret_cfg, rerank_cfg, ctx_cfg, min_score = apply_config_overrides(live_settings, {})
     hybrid = HybridRetriever(sf, embedder, config=ret_cfg)
     retriever = Retriever(hybrid, RerankStage(build_reranker(live_settings), config=rerank_cfg))
-    assembler = ContextAssembler(config=ctx_cfg, session_factory=sf)
+    assembler = ContextAssembler(config=ctx_cfg)
     llm = build_llm(live_settings)
     judge_llm = build_judge(live_settings)
     svc = RagService(retriever, assembler, Generator(LLMClient(llm)), refusal_min_score=min_score)

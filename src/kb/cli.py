@@ -325,14 +325,12 @@ def ask(
         assembler = ContextAssembler(
             config=ContextConfig(
                 budget_tokens=settings.CONTEXT_BUDGET_TOKENS,
-                expand_parents=settings.CONTEXT_EXPAND_PARENTS,
             ),
-            session_factory=session_factory,
         )
         generator = Generator(
             llm_client,
             prompt_name="answer",
-            prompt_version="1.0.0",
+            prompt_version="2.0.0",
             on_uncited=settings.ON_UNCITED,
             snippet_max_chars=settings.SNIPPET_MAX_CHARS,
         )
@@ -352,7 +350,7 @@ def ask(
         # 3. Optional context inspection before generation
         if show_context:
             candidates = await retriever.retrieve(question, access)
-            bundle = await assembler.assemble(candidates, access)
+            bundle = await assembler.assemble(candidates)
             summary_line = (
                 f"\n--- Assembled Context ({len(bundle.items)} chunks, "
                 f"{bundle.total_tokens} tokens) ---"
@@ -969,11 +967,11 @@ def eval_run(
     hybrid = HybridRetriever(session_factory, embedder, config=ret_cfg)
     rerank_stage = RerankStage(reranker, config=rerank_cfg)
     retriever = Retriever(hybrid, rerank_stage)
-    assembler = ContextAssembler(config=ctx_cfg, session_factory=session_factory)
+    assembler = ContextAssembler(config=ctx_cfg)
     generator = Generator(
         LLMClient(llm),
         prompt_name="answer",
-        prompt_version="1.0.0",
+        prompt_version="2.0.0",
         on_uncited=settings.ON_UNCITED,
         snippet_max_chars=settings.SNIPPET_MAX_CHARS,
     )

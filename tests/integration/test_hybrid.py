@@ -147,3 +147,50 @@ async def test_wrong_dimension_embedder_raises_retrieval_error(
     ctx = AccessContext(org_id=uuid4(), hub_id=uuid4(), user_tags=frozenset())
     with pytest.raises(RetrievalError, match="Query vector dimension 512 does not match expected"):
         await retriever.retrieve("any query", ctx)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_full_question_matches_full_text_on_any_term_and_stays_access_filtered(
+    db_session: AsyncSession,
+) -> None:
+    """A natural question finds chunks sharing SOME of its words, never an ineligible hub's."""
+    org_id = uuid4()
+    hub = await create_test_hub(db_session, org_id, "or-hub")
+    other = await create_test_hub(db_session, org_id, "or-other-hub")
+
+    doc = await create_test_document(db_session, org_id, title="Leave", hub_id=hub.id)
+    await create_test_chunk(
+        db_session,
+        doc.id,
+        text="Full-time employees accrue vacation days monthly after probation.",
+        ordinal=1,
+    )
+    await create_test_chunk(
+        db_session, doc.id, text="Travel receipts are due within fourteen days.", ordinal=2
+    )
+    secret = await create_test_document(db_session, org_id, title="Secret", hub_id=other.id)
+    await create_test_chunk(
+        db_session,
+        secret.id,
+        text="How many leave days do new employees get after probation? TOP_SECRET_OTHER_HUB",
+        ordinal=1,
+    )
+    await db_session.commit()
+
+    sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    retriever = HybridRetriever(sf, FakeEmbedder(dimension=768))
+    ctx = AccessContext(org_id=org_id, hub_id=hub.id, user_tags=frozenset())
+
+    # No chunk contains every word of the question, so the old AND query matched nothing.
+    question = "How many leave days do new employees get after probation?"
+    results = await retriever.retrieve(question, ctx)
+
+    by_text = {r.text: r for r in results}
+    leave = by_text["Full-time employees accrue vacation days monthly after probation."]
+    assert leave.fts_rank_score is not None and leave.fts_rank is not None
+    assert all("TOP_SECRET_OTHER_HUB" not in r.text for r in results)
+    # The chunk sharing more words ranks above the one sharing only "days".
+    travel = by_text["Travel receipts are due within fourteen days."]
+    if travel.fts_rank is not None:
+        assert leave.fts_rank < travel.fts_rank

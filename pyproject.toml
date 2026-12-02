@@ -9,6 +9,7 @@ dependencies = [
     "beautifulsoup4",
     "cryptography>=50.0.2",
     "fastapi",
+    "httpx>=0.29.0",
     "lxml",
     "openpyxl",
     "pdfplumber",
@@ -32,7 +33,6 @@ kb = "kb.cli:app"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.29.0",
     "mypy",
     "pillow",
     "pytest",

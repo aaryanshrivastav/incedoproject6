@@ -1,11 +1,17 @@
 """Integration tests for HubRepository, DocumentRepository, and ChunkRepository."""
 
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kb.db.repositories import ChunkRepository, DocumentRepository, HubRepository
+from kb.db.repositories import (
+    ChunkRepository,
+    ConversationRepository,
+    DocumentRepository,
+    HubRepository,
+)
 from kb.domain.models import NewChunk
 
 
@@ -225,3 +231,32 @@ async def test_chunk_repository_add_deactivate_and_embedding_cache(
     await chunk_repo.deactivate_for_document(doc.id)
     assert await chunk_repo.count(doc.id, active_only=True) == 0
     assert await chunk_repo.count(doc.id, active_only=False) == 2
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_conversation_repository_explicit_id_and_message_timestamps(
+    db_session: AsyncSession,
+) -> None:
+    """create() honours a pre-generated ID; add_message() honours explicit, ordered times."""
+    hubs = HubRepository(db_session)
+    hub = await hubs.get_or_create(uuid4(), "Conv Hub")
+    repo = ConversationRepository(db_session)
+
+    chosen_id = uuid4()
+    conv = await repo.create(hub.id, "user-1", title="t", conversation_id=chosen_id)
+    assert conv.id == chosen_id
+
+    # Without an explicit ID the database still generates one.
+    generated = await repo.create(hub.id, "user-1")
+    assert generated.id is not None and generated.id != chosen_id
+
+    # Two messages in ONE transaction would tie on the database default; explicit times keep order.
+    asked = datetime.now(UTC)
+    await repo.add_message(conv.id, "assistant", "answer", created_at=asked + timedelta(seconds=1))
+    await repo.add_message(conv.id, "user", "question", created_at=asked)
+
+    ordered = await repo.all_messages(conv.id)
+    assert [m.role for m in ordered] == ["user", "assistant"]
+    assert ordered[0].created_at == asked
+    assert [m.role for m in await repo.recent_messages(conv.id, 2)] == ["user", "assistant"]

@@ -55,6 +55,10 @@ class FakeEmbedder(EmbedderProtocol):
             embeddings.append(vec)
         return embeddings
 
+    async def embed_query(self, text: str) -> list[float]:
+        """Embed a query exactly like a passage (the fake has no query convention)."""
+        return (await self.embed([text]))[0]
+
 
 class FakeLLM(LLMProtocol):
     """Deterministic stub LLM for testing text generation and streaming."""
@@ -166,8 +170,8 @@ class FakeLLM(LLMProtocol):
         system_prompt: str | None = None,
         temperature: float = 0.0,
         max_tokens: int | None = None,
-    ) -> AsyncIterator[str]:
-        """Stream response words sequentially."""
+    ) -> AsyncIterator[str | TokenUsage]:
+        """Stream response words sequentially, then the same usage generate() reports."""
         content = self._next_response(prompt)
         self.history.append(
             {
@@ -175,12 +179,20 @@ class FakeLLM(LLMProtocol):
                 "system_prompt": system_prompt,
                 "temperature": temperature,
                 "max_tokens": max_tokens,
+                "response": content,
                 "streamed": True,
             }
         )
         words = content.split()
         for idx, word in enumerate(words):
             yield word if idx == len(words) - 1 else word + " "
+        prompt_tokens = len(prompt.split()) + (len(system_prompt.split()) if system_prompt else 0)
+        completion_tokens = len(words)
+        yield TokenUsage(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
+        )
 
 
 class FakeReranker(RerankerProtocol):

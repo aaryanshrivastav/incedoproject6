@@ -2,6 +2,7 @@
 
 import pytest
 
+from kb.domain.protocols import TokenUsage
 from kb.llm.client import LLMClient
 from kb.llm.fakes import FakeLLM
 
@@ -30,7 +31,13 @@ async def test_llm_client_streaming_delegation() -> None:
     client = LLMClient(fake_llm)
 
     chunks: list[str] = []
+    usage: list[TokenUsage] = []
     async for chunk in client.stream("stream prompt"):
-        chunks.append(chunk)
+        if isinstance(chunk, TokenUsage):
+            usage.append(chunk)
+        else:
+            chunks.append(chunk)
 
     assert "".join(chunks) == "word1 word2 word3"
+    # The client passes the adapter's final usage item through untouched.
+    assert usage == [TokenUsage(prompt_tokens=2, completion_tokens=3, total_tokens=5)]

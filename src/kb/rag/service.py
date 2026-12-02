@@ -13,6 +13,15 @@ from kb.retrieval.retriever import Retriever
 
 logger = logging.getLogger(__name__)
 
+NO_CONTEXT_MESSAGE = (
+    "I cannot answer this question because no relevant documents "
+    "were found in your accessible knowledge base."
+)
+LOW_RELEVANCE_MESSAGE = (
+    "I cannot answer this question because the retrieved evidence "
+    "is below the required relevance confidence threshold."
+)
+
 
 class RagTrace(BaseModel):
     """Detailed intermediate retrieval and context artifacts for a single ask call."""
@@ -41,6 +50,48 @@ class RagService:
         if self.refusal_min_score == 0.0:
             logger.warning("REFUSAL_MIN_SCORE is 0.0: relevance-based refusal gating is disabled.")
 
+    def _precheck(self, bundle: ContextBundle) -> AnswerResult | None:
+        """Return a refusal when the context cannot support an answer, else None.
+
+        Runs before any LLM call so empty or weak context never reaches the model (I2).
+        Shared by the JSON and streaming flows so both refuse identically.
+
+        Args:
+            bundle: Assembled context for the question.
+
+        Returns:
+            A ``no_context`` refusal when the bundle is empty, a ``low_relevance`` refusal
+            when relevance gating is on (``refusal_min_score`` > 0) and the best score is
+            missing or below it, otherwise None.
+        """
+        model_name = getattr(self.generator.client._llm, "model_name", "unknown")
+
+        if not bundle.items:
+            logger.info("Pre-check refusal: no eligible context found for query.")
+            return self.generator.build_refusal(
+                RefusalReason.no_context,
+                NO_CONTEXT_MESSAGE,
+                model=model_name,
+                context_chunk_ids=[],
+            )
+
+        if self.refusal_min_score > 0.0 and (
+            bundle.top_score is None or bundle.top_score < self.refusal_min_score
+        ):
+            logger.info(
+                "Pre-check refusal: top score %.4f is below threshold %.4f.",
+                bundle.top_score or 0.0,
+                self.refusal_min_score,
+            )
+            return self.generator.build_refusal(
+                RefusalReason.low_relevance,
+                LOW_RELEVANCE_MESSAGE,
+                model=model_name,
+                context_chunk_ids=[item.chunk_id for item in bundle.items],
+            )
+
+        return None
+
     async def ask_detailed(
         self,
         question: str,
@@ -48,59 +99,16 @@ class RagService:
     ) -> tuple[AnswerResult, RagTrace]:
         """Execute end-to-end RAG flow and return both AnswerResult and RagTrace."""
         candidates = await self.retriever.retrieve(question, access)
-        bundle = await self.assembler.assemble(candidates, access)
+        bundle = await self.assembler.assemble(candidates)
         trace = RagTrace(
             candidates=candidates,
             bundle=bundle,
             top_score=bundle.top_score,
         )
 
-        model_name = getattr(self.generator.client._llm, "model_name", "unknown")
-
-        # Empty context check
-        if not bundle.items:
-            logger.info("Pre-check refusal: no eligible context found for query.")
-            return (
-                AnswerResult(
-                    answer=(
-                        "I cannot answer this question because no relevant documents "
-                        "were found in your accessible knowledge base."
-                    ),
-                    citations=[],
-                    refusal=True,
-                    refusal_reason=RefusalReason.no_context,
-                    invalid_citations=[],
-                    prompt_version=self.generator.prompt_version,
-                    model=model_name,
-                    context_chunk_ids=[],
-                ),
-                trace,
-            )
-
-        # Low relevance score check
-        if self.refusal_min_score > 0.0:
-            if bundle.top_score is None or bundle.top_score < self.refusal_min_score:
-                logger.info(
-                    "Pre-check refusal: top score %.4f is below threshold %.4f.",
-                    bundle.top_score or 0.0,
-                    self.refusal_min_score,
-                )
-                return (
-                    AnswerResult(
-                        answer=(
-                            "I cannot answer this question because the retrieved evidence "
-                            "is below the required relevance confidence threshold."
-                        ),
-                        citations=[],
-                        refusal=True,
-                        refusal_reason=RefusalReason.low_relevance,
-                        invalid_citations=[],
-                        prompt_version=self.generator.prompt_version,
-                        model=model_name,
-                        context_chunk_ids=[item.chunk_id for item in bundle.items],
-                    ),
-                    trace,
-                )
+        refusal = self._precheck(bundle)
+        if refusal is not None:
+            return refusal, trace
 
         # Generate cited answer via LLM
         result = await self.generator.generate(question, bundle)
@@ -122,7 +130,7 @@ class RagService:
     ) -> AsyncIterator[tuple[str, object]]:
         """Stream RAG execution: ('meta', trace), ('token', delta)*, ('final', (res, trace))."""
         candidates = await self.retriever.retrieve(question, access)
-        bundle = await self.assembler.assemble(candidates, access)
+        bundle = await self.assembler.assemble(candidates)
         trace = RagTrace(
             candidates=candidates,
             bundle=bundle,
@@ -130,58 +138,10 @@ class RagService:
         )
         yield ("meta", trace)
 
-        model_name = getattr(self.generator.client._llm, "model_name", "unknown")
-
-        if not bundle.items:
-            logger.info("Pre-check refusal: no eligible context found for query.")
-            yield (
-                "final",
-                (
-                    AnswerResult(
-                        answer=(
-                            "I cannot answer this question because no relevant documents "
-                            "were found in your accessible knowledge base."
-                        ),
-                        citations=[],
-                        refusal=True,
-                        refusal_reason=RefusalReason.no_context,
-                        invalid_citations=[],
-                        prompt_version=self.generator.prompt_version,
-                        model=model_name,
-                        context_chunk_ids=[],
-                    ),
-                    trace,
-                ),
-            )
+        refusal = self._precheck(bundle)
+        if refusal is not None:
+            yield ("final", (refusal, trace))
             return
-
-        if self.refusal_min_score > 0.0:
-            if bundle.top_score is None or bundle.top_score < self.refusal_min_score:
-                logger.info(
-                    "Pre-check refusal: top score %.4f is below threshold %.4f.",
-                    bundle.top_score or 0.0,
-                    self.refusal_min_score,
-                )
-                yield (
-                    "final",
-                    (
-                        AnswerResult(
-                            answer=(
-                                "I cannot answer this question because the retrieved evidence "
-                                "is below the required relevance confidence threshold."
-                            ),
-                            citations=[],
-                            refusal=True,
-                            refusal_reason=RefusalReason.low_relevance,
-                            invalid_citations=[],
-                            prompt_version=self.generator.prompt_version,
-                            model=model_name,
-                            context_chunk_ids=[item.chunk_id for item in bundle.items],
-                        ),
-                        trace,
-                    ),
-                )
-                return
 
         async for kind, payload in self.generator.generate_stream(question, bundle):
             if kind == "token":

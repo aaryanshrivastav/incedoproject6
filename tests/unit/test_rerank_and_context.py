@@ -322,9 +322,9 @@ async def test_top_score_calculation() -> None:
 
 
 @pytest.mark.asyncio
-async def test_parent_expansion_disabled_leaves_untouched() -> None:
-    """Verify that when expand_parents=False, chunks with parent_chunk_id are not touched."""
-    assembler = ContextAssembler(config=ContextConfig(expand_parents=False))
+async def test_parent_pointer_is_inert_and_chunk_is_left_untouched() -> None:
+    """Chunks with a parent_chunk_id are never substituted: parent expansion was removed."""
+    assembler = ContextAssembler(config=ContextConfig())
     parent_id = uuid4()
     child = ScoredChunk(
         **_make_retrieved_chunk(

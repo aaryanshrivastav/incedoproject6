@@ -59,7 +59,8 @@ async def test_fake_llm_conforms_to_protocol() -> None:
     # Streaming
     chunks: list[str] = []
     async for chunk in llm.stream("What is 2+2?"):
-        chunks.append(chunk)
+        if isinstance(chunk, str):  # the final TokenUsage item is accounting, not text
+            chunks.append(chunk)
     assert "".join(chunks) == "4"
 
 

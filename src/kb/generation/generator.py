@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from kb.domain.answers import AnswerResult, RefusalReason, Usage
+from kb.domain.protocols import TokenUsage
 from kb.domain.retrieval import ContextBundle
 from kb.generation.citations import (
     ModelOutputParseError,
@@ -13,12 +14,21 @@ from kb.generation.citations import (
     parse_model_output,
     resolve_citations,
 )
-from kb.generation.context_prompt import render_context
+from kb.generation.context_prompt import build_label_map, render_context
 from kb.generation.prompts import load_prompt
 from kb.generation.stream import AnswerStreamExtractor
 from kb.llm.client import LLMClient
 
 logger = logging.getLogger(__name__)
+
+
+def _context_ids(bundle: ContextBundle) -> list[UUID]:
+    """Return the bundle's chunk IDs in context order (a set would order them arbitrarily)."""
+    return [item.chunk_id for item in bundle.items]
+
+
+INVALID_OUTPUT_MESSAGE = "Failed to generate a valid structured response."
+UNCITED_MESSAGE = "Refused: insufficient citation grounding in reference documents."
 
 
 class Generator:
@@ -28,7 +38,7 @@ class Generator:
         self,
         client: LLMClient,
         prompt_name: str = "answer",
-        prompt_version: str = "1.0.0",
+        prompt_version: str = "2.0.0",
         on_uncited: str = "retry",
         snippet_max_chars: int = 240,
     ) -> None:
@@ -41,6 +51,47 @@ class Generator:
 
         # Pre-load prompt template to fail fast if missing
         self.metadata, self.system_prompt = load_prompt(prompt_name, prompt_version)
+
+    def build_refusal(
+        self,
+        reason: RefusalReason,
+        answer: str,
+        *,
+        model: str,
+        context_chunk_ids: list[UUID],
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        invalid_citations: list[str] | None = None,
+    ) -> AnswerResult:
+        """Build the one refusal result shape: no citations, a typed reason, usage totals.
+
+        Every refusal in the pipeline (pre-checks, model declines, invalid output, uncited
+        answers) goes through here so the shape cannot drift between paths (I2).
+
+        Args:
+            reason: Typed refusal reason.
+            answer: Human-readable explanation shown to the caller.
+            model: Model identifier recorded on the result.
+            context_chunk_ids: IDs of the chunks that were in the context.
+            prompt_tokens: Prompt tokens spent so far (0 when no LLM call was made).
+            completion_tokens: Completion tokens spent so far.
+            invalid_citations: Cited IDs that were not in the context, if any.
+        """
+        return AnswerResult(
+            answer=answer,
+            citations=[],
+            refusal=True,
+            refusal_reason=reason,
+            invalid_citations=invalid_citations or [],
+            prompt_version=self.prompt_version,
+            model=model,
+            usage=Usage(
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=prompt_tokens + completion_tokens,
+            ),
+            context_chunk_ids=context_chunk_ids,
+        )
 
     async def generate(
         self,
@@ -56,7 +107,7 @@ class Generator:
         Returns:
             AnswerResult model with sanitized text, validated citations, or refusal state.
         """
-        valid_chunk_ids = {item.chunk_id for item in bundle.items}
+        context_ids = _context_ids(bundle)
         context_block = render_context(bundle)
         user_prompt = f"{context_block}\n\nUser Question:\n{question}"
 
@@ -96,20 +147,13 @@ class Generator:
                 parsed = parse_model_output(retry_res.response.content)
             except ModelOutputParseError:
                 logger.error("Model JSON parsing failed on retry. Refusing.")
-                return AnswerResult(
-                    answer="Failed to generate a valid structured response.",
-                    citations=[],
-                    refusal=True,
-                    refusal_reason=RefusalReason.invalid_model_output,
-                    invalid_citations=[],
-                    prompt_version=self.prompt_version,
+                return self.build_refusal(
+                    RefusalReason.invalid_model_output,
+                    INVALID_OUTPUT_MESSAGE,
                     model=model_name,
-                    usage=Usage(
-                        prompt_tokens=total_prompt_tokens,
-                        completion_tokens=total_completion_tokens,
-                        total_tokens=total_prompt_tokens + total_completion_tokens,
-                    ),
-                    context_chunk_ids=list(valid_chunk_ids),
+                    context_chunk_ids=context_ids,
+                    prompt_tokens=total_prompt_tokens,
+                    completion_tokens=total_completion_tokens,
                 )
 
         assert parsed is not None
@@ -117,7 +161,6 @@ class Generator:
             parsed,
             user_prompt=user_prompt,
             bundle=bundle,
-            valid_chunk_ids=valid_chunk_ids,
             model_name=model_name,
             total_prompt_tokens=total_prompt_tokens,
             total_completion_tokens=total_completion_tokens,
@@ -129,19 +172,26 @@ class Generator:
         bundle: ContextBundle,
     ) -> AsyncIterator[tuple[str, str | AnswerResult]]:
         """Stream answer text deltas via LLMClient.stream, then yield validated AnswerResult."""
-        valid_chunk_ids = {item.chunk_id for item in bundle.items}
+        context_ids = _context_ids(bundle)
         context_block = render_context(bundle)
         user_prompt = f"{context_block}\n\nUser Question:\n{question}"
         model_name = getattr(self.client._llm, "model_name", "unknown")
 
         extractor = AnswerStreamExtractor()
         raw_parts: list[str] = []
+        total_prompt_tokens = 0
+        total_completion_tokens = 0
 
         async for chunk in self.client.stream(
             user_prompt,
             system_prompt=self.system_prompt,
             temperature=0.0,
         ):
+            if isinstance(chunk, TokenUsage):
+                # Reported once, when the stream ends; it is accounting, not answer text.
+                total_prompt_tokens += chunk.prompt_tokens
+                total_completion_tokens += chunk.completion_tokens
+                continue
             raw_parts.append(chunk)
             delta = extractor.feed(chunk)
             if delta:
@@ -152,8 +202,6 @@ class Generator:
             yield ("token", tail)
 
         raw_content = "".join(raw_parts)
-        total_prompt_tokens = 0
-        total_completion_tokens = 0
 
         parsed: dict[str, Any] | None = None
         try:
@@ -180,20 +228,13 @@ class Generator:
                 logger.error("Model JSON parsing failed on stream retry. Refusing.")
                 yield (
                     "result",
-                    AnswerResult(
-                        answer="Failed to generate a valid structured response.",
-                        citations=[],
-                        refusal=True,
-                        refusal_reason=RefusalReason.invalid_model_output,
-                        invalid_citations=[],
-                        prompt_version=self.prompt_version,
+                    self.build_refusal(
+                        RefusalReason.invalid_model_output,
+                        INVALID_OUTPUT_MESSAGE,
                         model=model_name,
-                        usage=Usage(
-                            prompt_tokens=total_prompt_tokens,
-                            completion_tokens=total_completion_tokens,
-                            total_tokens=total_prompt_tokens + total_completion_tokens,
-                        ),
-                        context_chunk_ids=list(valid_chunk_ids),
+                        context_chunk_ids=context_ids,
+                        prompt_tokens=total_prompt_tokens,
+                        completion_tokens=total_completion_tokens,
                     ),
                 )
                 return
@@ -203,7 +244,6 @@ class Generator:
             parsed,
             user_prompt=user_prompt,
             bundle=bundle,
-            valid_chunk_ids=valid_chunk_ids,
             model_name=model_name,
             total_prompt_tokens=total_prompt_tokens,
             total_completion_tokens=total_completion_tokens,
@@ -216,37 +256,31 @@ class Generator:
         *,
         user_prompt: str,
         bundle: ContextBundle,
-        valid_chunk_ids: set[UUID],
         model_name: str,
         total_prompt_tokens: int,
         total_completion_tokens: int,
     ) -> AnswerResult:
         """Apply refusal, citation extraction/stripping, uncited retry, and resolution."""
+        context_ids = _context_ids(bundle)
+        label_map = build_label_map(bundle)
 
         # 3. Check for model-declared refusal
         if parsed.get("refusal") is True:
             refusal_msg = str(parsed.get("answer") or "The model could not answer from context.")
-            return AnswerResult(
-                answer=refusal_msg,
-                citations=[],
-                refusal=True,
-                refusal_reason=RefusalReason.model_declined,
-                invalid_citations=[],
-                prompt_version=self.prompt_version,
+            return self.build_refusal(
+                RefusalReason.model_declined,
+                refusal_msg,
                 model=model_name,
-                usage=Usage(
-                    prompt_tokens=total_prompt_tokens,
-                    completion_tokens=total_completion_tokens,
-                    total_tokens=total_prompt_tokens + total_completion_tokens,
-                ),
-                context_chunk_ids=list(valid_chunk_ids),
+                context_chunk_ids=context_ids,
+                prompt_tokens=total_prompt_tokens,
+                completion_tokens=total_completion_tokens,
             )
 
         # 4. Extract and validate citations
         raw_answer = str(parsed.get("answer") or "")
         raw_citations = [str(c) for c in (parsed.get("citations") or [])]
         sanitized_answer, valid_ids, invalid_ids = extract_and_validate_citations(
-            raw_answer, raw_citations, valid_chunk_ids
+            raw_answer, raw_citations, label_map
         )
 
         # 5. Handle non-refusal with zero valid citations
@@ -256,7 +290,8 @@ class Generator:
                 uncited_retry_prompt = (
                     f"{user_prompt}\n\n"
                     "CRITICAL: Previous answer contained zero valid citations from <context>.\n"
-                    "Every claim must cite [[chunk:<id>]]. If context lacks evidence, "
+                    "Every claim must cite a source label such as [[chunk:S1]]. "
+                    "If context lacks evidence, "
                     "declare a refusal."
                 )
                 uncited_res = await self.client.generate(
@@ -270,46 +305,33 @@ class Generator:
                 try:
                     retry_parsed = parse_model_output(uncited_res.response.content)
                     if retry_parsed.get("refusal") is True:
-                        return AnswerResult(
-                            answer=str(retry_parsed.get("answer") or "Refused after retry."),
-                            citations=[],
-                            refusal=True,
-                            refusal_reason=RefusalReason.model_declined,
-                            invalid_citations=[],
-                            prompt_version=self.prompt_version,
+                        return self.build_refusal(
+                            RefusalReason.model_declined,
+                            str(retry_parsed.get("answer") or "Refused after retry."),
                             model=model_name,
-                            usage=Usage(
-                                prompt_tokens=total_prompt_tokens,
-                                completion_tokens=total_completion_tokens,
-                                total_tokens=total_prompt_tokens + total_completion_tokens,
-                            ),
-                            context_chunk_ids=list(valid_chunk_ids),
+                            context_chunk_ids=context_ids,
+                            prompt_tokens=total_prompt_tokens,
+                            completion_tokens=total_completion_tokens,
                         )
 
                     retry_raw_answer = str(retry_parsed.get("answer") or "")
                     retry_raw_citations = [str(c) for c in (retry_parsed.get("citations") or [])]
                     sanitized_answer, valid_ids, invalid_ids = extract_and_validate_citations(
-                        retry_raw_answer, retry_raw_citations, valid_chunk_ids
+                        retry_raw_answer, retry_raw_citations, label_map
                     )
                 except ModelOutputParseError:
                     valid_ids = []
 
             # If still zero valid citations, refuse
             if not valid_ids:
-                return AnswerResult(
-                    answer="Refused: insufficient citation grounding in reference documents.",
-                    citations=[],
-                    refusal=True,
-                    refusal_reason=RefusalReason.uncited_answer,
-                    invalid_citations=invalid_ids,
-                    prompt_version=self.prompt_version,
+                return self.build_refusal(
+                    RefusalReason.uncited_answer,
+                    UNCITED_MESSAGE,
                     model=model_name,
-                    usage=Usage(
-                        prompt_tokens=total_prompt_tokens,
-                        completion_tokens=total_completion_tokens,
-                        total_tokens=total_prompt_tokens + total_completion_tokens,
-                    ),
-                    context_chunk_ids=list(valid_chunk_ids),
+                    context_chunk_ids=context_ids,
+                    prompt_tokens=total_prompt_tokens,
+                    completion_tokens=total_completion_tokens,
+                    invalid_citations=invalid_ids,
                 )
 
         # 6. Resolve citations to stored chunk text
@@ -328,5 +350,5 @@ class Generator:
                 completion_tokens=total_completion_tokens,
                 total_tokens=total_prompt_tokens + total_completion_tokens,
             ),
-            context_chunk_ids=list(valid_chunk_ids),
+            context_chunk_ids=context_ids,
         )

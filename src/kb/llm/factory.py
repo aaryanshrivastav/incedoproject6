@@ -39,6 +39,7 @@ def build_embedder(settings: Settings | None = None) -> EmbedderProtocol:
         return SentenceTransformersEmbedder(
             model_name=settings.EMBEDDING_MODEL,
             dimension=settings.EMBEDDING_DIM,
+            query_prefix=settings.EMBEDDING_QUERY_PREFIX,
         )
 
     raise ConfigError(
@@ -108,6 +109,10 @@ def build_llm(settings: Settings | None = None) -> LLMProtocol:
         return OllamaLLM(
             base_url=settings.OLLAMA_BASE_URL,
             model=settings.LLM_MODEL or "llama3.2:3b",
+            num_ctx=settings.OLLAMA_NUM_CTX,
+            keep_alive=settings.OLLAMA_KEEP_ALIVE,
+            timeout_seconds=settings.OLLAMA_TIMEOUT_SECONDS,
+            default_max_tokens=settings.OLLAMA_MAX_TOKENS,
         )
 
     raise ConfigError(
@@ -141,6 +146,10 @@ def build_judge(settings: Settings | None = None) -> LLMProtocol:
         return OllamaLLM(
             base_url=base_url,
             model=settings.JUDGE_MODEL.strip(),
+            num_ctx=settings.OLLAMA_NUM_CTX,
+            keep_alive=settings.OLLAMA_KEEP_ALIVE,
+            timeout_seconds=settings.OLLAMA_TIMEOUT_SECONDS,
+            default_max_tokens=settings.OLLAMA_MAX_TOKENS,
         )
 
     raise ConfigError(

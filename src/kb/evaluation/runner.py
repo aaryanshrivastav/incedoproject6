@@ -123,7 +123,6 @@ def apply_config_overrides(
     )
     ctx = ContextConfig(
         budget_tokens=int(overrides.get("context.budget_tokens", settings.CONTEXT_BUDGET_TOKENS)),
-        expand_parents=settings.CONTEXT_EXPAND_PARENTS,
     )
     min_score = float(overrides.get("refusal.min_score", settings.REFUSAL_MIN_SCORE))
     return ret, rerank, ctx, min_score

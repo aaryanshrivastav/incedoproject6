@@ -58,8 +58,14 @@ class LLMProtocol(Protocol):
         system_prompt: str | None = None,
         temperature: float = 0.0,
         max_tokens: int | None = None,
-    ) -> AsyncIterator[str]:
-        """Stream chunks of generated text from the given prompt."""
+    ) -> AsyncIterator[str | TokenUsage]:
+        """Stream chunks of generated text from the given prompt.
+
+        Yields ``str`` text chunks. An adapter that learns the token counts when
+        generation ends yields one final ``TokenUsage`` item; adapters that cannot
+        report usage simply never yield one. Consumers must accept both types and
+        must not treat the usage item as text.
+        """
         ...
 
 
@@ -68,7 +74,16 @@ class EmbedderProtocol(Protocol):
     """Protocol for generating dense vector embeddings."""
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        """Embed a list of text strings into float vectors."""
+        """Embed passages (document chunks) into float vectors."""
+        ...
+
+    async def embed_query(self, text: str) -> list[float]:
+        """Embed one search query.
+
+        Asymmetric models (such as BGE) expect a short instruction in front of a query but
+        not in front of a passage, so queries and passages take different paths. Models
+        without that convention return the same vector ``embed([text])`` would.
+        """
         ...
 
     @property

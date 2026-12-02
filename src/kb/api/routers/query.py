@@ -5,8 +5,9 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import anyio
 from fastapi import APIRouter, Depends, Request
@@ -53,6 +54,74 @@ if current <= 1 then
 end
 return redis.call('DECR', KEYS[1])
 """
+
+
+def _remaining_budget(start: float, total_seconds: float) -> float:
+    """Return seconds left of the query budget that started at monotonic time ``start``.
+
+    The budget covers the whole generation path (rewrite, retrieval and answer), so each
+    stage may only use what the previous stages left. Never negative.
+    """
+    return max(0.0, total_seconds - (time.monotonic() - start))
+
+
+def _timeout_error() -> ApiError:
+    """Build the uniform 504 raised when the query budget is exhausted."""
+    return ApiError(
+        code=ErrorCode.timeout,
+        status_code=504,
+        message="Query generation timed out.",
+    )
+
+
+async def _persist_turn(
+    session: AsyncSession,
+    *,
+    conv_id: UUID,
+    is_new_conversation: bool,
+    hub_id: UUID,
+    user_id: str,
+    question: str,
+    asked_at: datetime,
+    result: AnswerResult,
+    standalone_question: str,
+) -> UUID:
+    """Write a finished turn in one transaction and return the assistant message ID.
+
+    The transaction holds the conversation (if new), the question and the answer. Nothing is
+    written before the answer exists, so a timeout, an error or a client disconnect leaves no
+    orphan question to pollute later rewrites (audit M11). The question is stamped with the
+    time it was asked and the answer strictly later, so the pair keeps its order even though
+    both rows share one transaction.
+    """
+    repo = ConversationRepository(session)
+    if is_new_conversation:
+        await repo.create(hub_id, user_id, title=question[:60], conversation_id=conv_id)
+    await repo.add_message(
+        conv_id,
+        "user",
+        question,
+        meta={"original_question": question},
+        created_at=asked_at,
+    )
+    citations_json = [
+        CitationResponse.from_domain(c).model_dump(mode="json") for c in result.citations
+    ]
+    assistant_msg = await repo.add_message(
+        conv_id,
+        "assistant",
+        result.answer,
+        citations=citations_json,
+        prompt_version=result.prompt_version,
+        meta=_assistant_meta(
+            result,
+            standalone_question=standalone_question,
+            original_question=question,
+        ),
+        created_at=max(datetime.now(UTC), asked_at + timedelta(microseconds=1)),
+    )
+    await session.commit()
+    return assistant_msg.id
 
 
 def _stream_slot_key(user_id: str) -> str:
@@ -198,66 +267,63 @@ async def query_hub(
             )
         recent = await conv_repo.recent_messages(conv.id, settings.REWRITE_HISTORY_TURNS * 2)
         history_turns = [HistoryTurn(role=m.role, content=m.content) for m in recent]
+        conv_id = conv.id
+        is_new_conversation = False
     else:
-        conv = await conv_repo.create(
-            ha.access.hub_id,
-            ha.auth.user_id,
-            title=body.question[:60],
-        )
+        # The row is created only once the answer exists (see _persist_turn); the ID is
+        # chosen now so the SSE `meta` event can already report it.
+        conv_id = uuid4()
+        is_new_conversation = True
 
-    await conv_repo.add_message(
-        conv.id,
-        "user",
-        body.question,
-        meta={"original_question": body.question},
-    )
+    # Only reads happened so far. End that transaction so the connection is not held idle for
+    # the whole generation, which can take minutes on CPU.
     await session.commit()
+    asked_at = datetime.now(UTC)
 
-    rewritten = await rewriter.rewrite(body.question, history_turns)
+    # The rewrite is an LLM call too, so it spends the same QUERY_TIMEOUT_SECONDS budget as
+    # retrieval and generation instead of running outside it.
+    budget_start = time.monotonic()
+    try:
+        rewritten = await asyncio.wait_for(
+            rewriter.rewrite(body.question, history_turns),
+            timeout=settings.QUERY_TIMEOUT_SECONDS,
+        )
+    except TimeoutError as exc:
+        raise _timeout_error() from exc
 
     if not body.stream:
         try:
             result, _trace = await asyncio.wait_for(
                 rag_service.ask_detailed(rewritten.text, ha.access),
-                timeout=settings.QUERY_TIMEOUT_SECONDS,
+                timeout=_remaining_budget(budget_start, settings.QUERY_TIMEOUT_SECONDS),
             )
         except TimeoutError as exc:
-            raise ApiError(
-                code=ErrorCode.timeout,
-                status_code=504,
-                message="Query generation timed out.",
-            ) from exc
+            raise _timeout_error() from exc
 
-        citations_json = [
-            CitationResponse.from_domain(c).model_dump(mode="json") for c in result.citations
-        ]
-        assistant_msg = await conv_repo.add_message(
-            conv.id,
-            "assistant",
-            result.answer,
-            citations=citations_json,
-            prompt_version=result.prompt_version,
-            meta=_assistant_meta(
-                result,
-                standalone_question=rewritten.text,
-                original_question=body.question,
-            ),
+        assistant_msg_id = await _persist_turn(
+            session,
+            conv_id=conv_id,
+            is_new_conversation=is_new_conversation,
+            hub_id=ha.access.hub_id,
+            user_id=ha.auth.user_id,
+            question=body.question,
+            asked_at=asked_at,
+            result=result,
+            standalone_question=rewritten.text,
         )
-        await session.commit()
         return _build_query_response(
             result,
-            conversation_id=conv.id,
-            message_id=assistant_msg.id,
+            conversation_id=conv_id,
+            message_id=assistant_msg_id,
         )
 
     # Streaming SSE path: acquire concurrency slot before opening stream
     await _acquire_stream_slot(redis_client, ha.auth.user_id, settings)
-    conv_id = conv.id
     user_id = ha.auth.user_id
 
     async def _event_stream() -> AsyncIterator[str]:
         queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
-        start_time = time.monotonic()
+        start_time = budget_start
 
         async def _produce() -> None:
             try:
@@ -318,29 +384,22 @@ async def query_hub(
                 elif ev_kind == "final":
                     result_obj, _trace = ev_payload
                     assert isinstance(result_obj, AnswerResult)
-                    citations_json = [
-                        CitationResponse.from_domain(c).model_dump(mode="json")
-                        for c in result_obj.citations
-                    ]
                     async with session_factory() as persist_session:
-                        persist_repo = ConversationRepository(persist_session)
-                        assistant_msg = await persist_repo.add_message(
-                            conv_id,
-                            "assistant",
-                            result_obj.answer,
-                            citations=citations_json,
-                            prompt_version=result_obj.prompt_version,
-                            meta=_assistant_meta(
-                                result_obj,
-                                standalone_question=rewritten.text,
-                                original_question=body.question,
-                            ),
+                        assistant_msg_id = await _persist_turn(
+                            persist_session,
+                            conv_id=conv_id,
+                            is_new_conversation=is_new_conversation,
+                            hub_id=ha.access.hub_id,
+                            user_id=user_id,
+                            question=body.question,
+                            asked_at=asked_at,
+                            result=result_obj,
+                            standalone_question=rewritten.text,
                         )
-                        await persist_session.commit()
                     final_resp = _build_query_response(
                         result_obj,
                         conversation_id=conv_id,
-                        message_id=assistant_msg.id,
+                        message_id=assistant_msg_id,
                     )
                     yield _format_sse("final", final_resp.model_dump(mode="json"))
                 elif ev_kind == "error":

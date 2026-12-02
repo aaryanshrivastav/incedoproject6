@@ -69,7 +69,7 @@ async def main() -> None:
     print("\n=== 2. OCR Quality (CER / WER) ===")
     print(ocr_report.model_dump_json(indent=2))
 
-    # 2. Ablation Matrix: rerank off vs on, parent expansion off vs on (no-judge for fast sweep)
+    # 2. Ablation Matrix: rerank off vs on (no-judge for fast sweep)
     embedder = build_embedder(settings)
     reranker = build_reranker(settings)
     llm = build_llm(settings)
@@ -77,21 +77,8 @@ async def main() -> None:
     out_dir = Path("eval/reports/ablations")
 
     configs = [
-        (
-            "no_rerank_no_parents",
-            RerankConfig(enabled=False, top_n=8),
-            ContextConfig(expand_parents=False),
-        ),
-        (
-            "rerank_no_parents",
-            RerankConfig(enabled=True, top_n=8),
-            ContextConfig(expand_parents=False),
-        ),
-        (
-            "rerank_with_parents",
-            RerankConfig(enabled=True, top_n=8),
-            ContextConfig(expand_parents=True),
-        ),
+        ("no_rerank", RerankConfig(enabled=False, top_n=8), ContextConfig()),
+        ("rerank", RerankConfig(enabled=True, top_n=8), ContextConfig()),
     ]
 
     print("\n=== 3. Retrieval & Rerank Ablation Sweep ===")
@@ -104,7 +91,7 @@ async def main() -> None:
         )
         hybrid = HybridRetriever(sf, embedder, config=ret_cfg)
         retriever = Retriever(hybrid, RerankStage(reranker, config=rerank_cfg))
-        assembler = ContextAssembler(config=ctx_cfg, session_factory=sf)
+        assembler = ContextAssembler(config=ctx_cfg)
         gen = Generator(LLMClient(llm), on_uncited=settings.ON_UNCITED)
         svc = RagService(retriever, assembler, gen, refusal_min_score=settings.REFUSAL_MIN_SCORE)
 
