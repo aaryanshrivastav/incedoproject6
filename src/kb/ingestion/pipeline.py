@@ -1,5 +1,6 @@
 """End-to-end document ingestion pipeline with idempotent versioning and caching."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from enum import StrEnum
@@ -7,17 +8,19 @@ from pathlib import Path
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import DataError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from kb.db.models import SOURCE_URI_MAX_LEN
 from kb.db.repositories import ChunkRepository, DocumentRepository, HubRepository
 from kb.db.session import get_session_factory
-from kb.domain.documents import FailureReason, ParseError
+from kb.domain.documents import FailureReason, ParsedDocument, ParseError
 from kb.domain.models import DocumentScope, NewChunk
 from kb.domain.protocols import EmbedderProtocol
 from kb.ingestion.chunkers.recursive import ChunkingConfig, chunk
 from kb.ingestion.normalize import document_content_hash
 from kb.ingestion.parsers.registry import get_parser
-from kb.ingestion.tokens import ApproxTokenCounter, TokenCounter
+from kb.ingestion.tokens import TokenCounter, counter_for, embedder_input_limit
 
 
 class IngestStatus(StrEnum):
@@ -36,7 +39,7 @@ class IngestRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     org_id: UUID
-    hub_name: str = "default"
+    hub_name: str = Field(default="default", min_length=1, max_length=255)
     scope: DocumentScope = DocumentScope.HUB
     acl_tags: list[str] = Field(default_factory=list)
     source_root: Path | None = None
@@ -89,6 +92,17 @@ async def _scoped_session(
 DIRECTORY_SUFFIXES: frozenset[str] = frozenset({".pdf", ".docx", ".html", ".htm", ".csv", ".xlsx"})
 
 
+async def parse_document(path: Path) -> ParsedDocument:
+    """Select the parser for ``path`` and run it in a worker thread (audit H7).
+
+    Parsing is CPU and I/O heavy (pdfplumber, 300 DPI Tesseract OCR). Run inline in an async
+    function it blocks the event loop, so health checks, queries and SSE keep-alives stall until
+    it finishes. ``ParseError`` and other exceptions propagate unchanged.
+    """
+    parser = get_parser(path)
+    return await asyncio.to_thread(parser.parse, path)
+
+
 class IngestionPipeline:
     """Orchestrates parsing, normalization, chunking, caching, embedding, and atomic storage."""
 
@@ -105,8 +119,19 @@ class IngestionPipeline:
         self.session_factory = (
             session_factory if session_factory is not None else get_session_factory()
         )
-        self.token_counter = token_counter if token_counter is not None else ApproxTokenCounter()
-        self.chunk_config = chunk_config if chunk_config is not None else ChunkingConfig()
+        self.token_counter = token_counter if token_counter is not None else counter_for(embedder)
+        config = chunk_config if chunk_config is not None else ChunkingConfig()
+        # A chunk longer than the embedder accepts would be truncated silently: never allow it.
+        limit = embedder_input_limit(embedder)
+        if limit is not None and config.max_tokens > limit:
+            config = config.model_copy(
+                update={
+                    "max_tokens": limit,
+                    "target_tokens": min(config.target_tokens, limit),
+                    "overlap_tokens": min(config.overlap_tokens, max(0, limit - 1)),
+                }
+            )
+        self.chunk_config = config
         self.batch_size = max(1, batch_size)
 
     def resolve_source_uri(self, path: Path, source_root: Path | None = None) -> str:
@@ -171,10 +196,17 @@ class IngestionPipeline:
             else self.resolve_source_uri(path, request.source_root)
         )
 
+        if len(source_uri) > SOURCE_URI_MAX_LEN:
+            # The URI is the document's identity, so it cannot be clipped; nothing is stored.
+            return IngestResult(
+                status=IngestStatus.FAILED,
+                source_uri=source_uri[:80] + "…",
+                reason="source_uri_too_long",
+            )
+
         # 1. Parsing and Normalization
         try:
-            parser = get_parser(path)
-            parsed = parser.parse(path)
+            parsed = await parse_document(path)
         except ParseError as pe:
             return await self._fail(request, source_uri, path.name, pe.reason.value)
         except Exception as e:
@@ -310,37 +342,48 @@ class IngestionPipeline:
             )
 
         # 6. Single Atomic Write Transaction
-        async with _scoped_session(self.session_factory) as session:
-            hub_repo = HubRepository(session)
-            doc_repo = DocumentRepository(session)
-            chunk_repo = ChunkRepository(session)
+        try:
+            async with _scoped_session(self.session_factory) as session:
+                hub_repo = HubRepository(session)
+                doc_repo = DocumentRepository(session)
+                chunk_repo = ChunkRepository(session)
 
-            hub = await hub_repo.get_or_create(request.org_id, request.hub_name)
+                hub = await hub_repo.get_or_create(request.org_id, request.hub_name)
 
-            # Versions count every row for the source, whatever its status: a source whose
-            # earlier versions were superseded or soft-deleted must not restart at 1
-            # (that violates uq_documents_org_source_version).
-            new_version = await doc_repo.next_version(request.org_id, source_uri)
-            if active_doc is not None:
-                await doc_repo.mark_superseded(active_doc.id)
-                await chunk_repo.deactivate_for_document(active_doc.id)
-                status = IngestStatus.UPDATED
-            else:
-                status = IngestStatus.CREATED
+                # Versions count every row for the source, whatever its status: a source whose
+                # earlier versions were superseded or soft-deleted must not restart at 1
+                # (that violates uq_documents_org_source_version).
+                new_version = await doc_repo.next_version(request.org_id, source_uri)
+                if active_doc is not None:
+                    await doc_repo.mark_superseded(active_doc.id)
+                    await chunk_repo.deactivate_for_document(active_doc.id)
+                    status = IngestStatus.UPDATED
+                else:
+                    status = IngestStatus.CREATED
 
-            new_doc = await doc_repo.create(
-                org_id=request.org_id,
-                source_uri=source_uri,
-                title=parsed.title,
-                content_hash=doc_hash,
-                scope=request.scope.value,
-                acl_tags=request.acl_tags,
-                version=new_version,
-                owner_hub_id=hub.id,
+                new_doc = await doc_repo.create(
+                    org_id=request.org_id,
+                    source_uri=source_uri,
+                    title=parsed.title,
+                    content_hash=doc_hash,
+                    scope=request.scope.value,
+                    acl_tags=request.acl_tags,
+                    version=new_version,
+                    owner_hub_id=hub.id,
+                )
+
+                await doc_repo.add_to_hub(new_doc.id, hub.id)
+                await chunk_repo.add_many(new_doc.id, new_chunks)
+        except DataError:
+            # A value too long or invalid for its column. Clipping covers titles and sections;
+            # anything left is reported as a failed document instead of a 500 (audit M3).
+            return await self._fail(
+                request,
+                source_uri,
+                parsed.title,
+                FailureReason.PARSE_ERROR.value,
+                "invalid_data: a value in this document is too long or invalid for storage",
             )
-
-            await doc_repo.add_to_hub(new_doc.id, hub.id)
-            await chunk_repo.add_many(new_doc.id, new_chunks)
 
         return IngestResult(
             status=status,

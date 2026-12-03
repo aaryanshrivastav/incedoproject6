@@ -9,6 +9,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kb.db.models import (
+    SECTION_MAX_LEN,
+    TITLE_MAX_LEN,
     ChunkModel,
     ConversationModel,
     DocumentModel,
@@ -18,6 +20,12 @@ from kb.db.models import (
     MessageModel,
 )
 from kb.domain.models import NewChunk
+
+
+def clip_text(value: str, limit: int) -> str:
+    """Shorten ``value`` to at most ``limit`` characters, ending in an ellipsis when cut."""
+    return value if len(value) <= limit else value[: limit - 1] + "…"
+
 
 GUEST_HUB_NAME = "Guest"
 """Name of the single hub created for an anonymous guest session; it marks guest orgs."""
@@ -138,7 +146,7 @@ class DocumentRepository:
         doc = DocumentModel(
             org_id=org_id,
             source_uri=source_uri,
-            title=title,
+            title=clip_text(title, TITLE_MAX_LEN),
             content_hash=content_hash,
             version=version,
             status="active",
@@ -185,7 +193,7 @@ class DocumentRepository:
         doc = DocumentModel(
             org_id=org_id,
             source_uri=source_uri,
-            title=title,
+            title=clip_text(title, TITLE_MAX_LEN),
             content_hash="",
             version=version,
             status="failed",
@@ -273,7 +281,7 @@ class ChunkRepository:
                 ordinal=c.ordinal,
                 text=c.text,
                 page=c.page,
-                section=c.section,
+                section=clip_text(c.section, SECTION_MAX_LEN) if c.section else c.section,
                 token_count=c.token_count,
                 content_hash=c.content_hash,
                 parent_chunk_id=c.parent_chunk_id,

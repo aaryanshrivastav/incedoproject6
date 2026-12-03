@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from bs4 import BeautifulSoup
+from bs4.element import Comment, NavigableString, Tag
 
 from kb.domain.documents import (
     Block,
@@ -12,7 +13,164 @@ from kb.domain.documents import (
     ParseError,
     TableData,
 )
+from kb.ingestion.decode import decode_text
 from kb.ingestion.normalize import normalize_text
+from kb.ingestion.tables import serialize_table
+
+_HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+# Elements that start a new text block. Everything else (span, a, b, em, code, br, ...) is
+# inline and is folded into the text of the block around it.
+_BLOCK_TAGS = frozenset(
+    {
+        "address",
+        "article",
+        "aside",
+        "blockquote",
+        "body",
+        "caption",
+        "dd",
+        "details",
+        "div",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "form",
+        "header",
+        "hgroup",
+        "html",
+        "li",
+        "main",
+        "ol",
+        "p",
+        "pre",
+        "section",
+        "summary",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "tr",
+        "ul",
+    }
+    | _HEADINGS
+)
+
+
+class _BlockWalker:
+    """Walks an HTML tree once, in document order, and emits each piece of text exactly once.
+
+    Headings, list items and tables become their own blocks. Any other text, whether in a
+    ``p``, ``div``, ``pre``, ``blockquote``, ``dd`` or loose between elements, becomes a
+    paragraph. A ``p`` inside an ``li`` belongs to the list item instead of repeating as a
+    separate paragraph, and a nested list inside an ``li`` is walked as its own items (audit M5).
+    """
+
+    def __init__(self, title: str | None) -> None:
+        self.title = title
+        self.blocks: list[Block] = []
+        self._heading_stack: list[tuple[int, str]] = []
+
+    def _section_path(self) -> list[str]:
+        return [title for _, title in self._heading_stack]
+
+    def _emit_text(self, parts: list[str], block_type: BlockType) -> None:
+        text = normalize_text("".join(parts))
+        parts.clear()
+        if text:
+            self.blocks.append(Block(type=block_type, text=text, section_path=self._section_path()))
+
+    def _emit_heading(self, elem: Tag) -> None:
+        text = normalize_text(elem.get_text())
+        if not text:
+            return
+        level = int(elem.name[1])
+        if self.title is None and level == 1:
+            self.title = text
+        while self._heading_stack and self._heading_stack[-1][0] >= level:
+            self._heading_stack.pop()
+        self._heading_stack.append((level, text))
+        self.blocks.append(
+            Block(
+                type=BlockType.HEADING,
+                text=text,
+                level=level,
+                section_path=self._section_path(),
+            )
+        )
+
+    def _emit_table(self, elem: Tag) -> None:
+        raw_rows: list[list[str]] = []
+        for tr in elem.find_all("tr"):
+            cells = [normalize_text(td.get_text()) for td in tr.find_all(["th", "td"])]
+            if any(c for c in cells):
+                raw_rows.append(cells)
+        if not raw_rows:
+            return
+        headers = raw_rows[0]
+        data_rows = raw_rows[1:] if len(raw_rows) > 1 else []
+        self.blocks.append(
+            Block(
+                type=BlockType.TABLE,
+                text=serialize_table(headers, data_rows),
+                section_path=self._section_path(),
+                table=TableData(name=None, header=headers, rows=data_rows),
+            )
+        )
+
+    def walk(self, node: Tag) -> None:
+        """Emit blocks for ``node``'s children, folding loose and inline text into paragraphs."""
+        run: list[str] = []
+        for child in node.children:
+            if isinstance(child, NavigableString):
+                if not isinstance(child, Comment):
+                    run.append(str(child))
+                continue
+            if not isinstance(child, Tag):
+                continue
+            name = (child.name or "").lower()
+            if name not in _BLOCK_TAGS:
+                run.append(" " if name == "br" else child.get_text())
+                continue
+            self._emit_text(run, BlockType.PARAGRAPH)
+            if name in _HEADINGS:
+                self._emit_heading(child)
+            elif name == "table":
+                self._emit_table(child)
+            elif name == "li":
+                self._walk_list_item(child)
+            else:
+                self.walk(child)
+        self._emit_text(run, BlockType.PARAGRAPH)
+
+    def _walk_list_item(self, li: Tag) -> None:
+        """Emit the item's own text as one LIST_ITEM, then walk any nested blocks."""
+        run: list[str] = []
+        for child in li.children:
+            if isinstance(child, NavigableString):
+                if not isinstance(child, Comment):
+                    run.append(str(child))
+                continue
+            if not isinstance(child, Tag):
+                continue
+            name = (child.name or "").lower()
+            if name not in _BLOCK_TAGS or name == "p":
+                # inline markup, and a <p> directly inside the item, are part of the item text
+                run.append(" " if name == "br" else child.get_text())
+                continue
+            self._emit_text(run, BlockType.LIST_ITEM)
+            if name in _HEADINGS:
+                self._emit_heading(child)
+            elif name == "table":
+                self._emit_table(child)
+            elif name == "li":
+                self._walk_list_item(child)
+            else:
+                self.walk(child)
+        self._emit_text(run, BlockType.LIST_ITEM)
 
 
 class HTMLParser:
@@ -33,13 +191,7 @@ class HTMLParser:
             raise ParseError(FailureReason.EMPTY, "HTML file is empty")
 
         # Decode content with fallback
-        html_str = ""
-        for encoding in ("utf-8", "utf-8-sig", "latin-1", "cp1252"):
-            try:
-                html_str = raw_bytes.decode(encoding)
-                break
-            except UnicodeDecodeError:
-                continue
+        html_str = decode_text(raw_bytes)
 
         if not html_str:
             raise ParseError(FailureReason.PARSE_ERROR, "Failed to decode HTML content")
@@ -53,111 +205,24 @@ class HTMLParser:
         title_tag = soup.find("title")
         inferred_title = normalize_text(title_tag.get_text()) if title_tag else None
 
-        # Remove non-content elements
-        for unwanted in soup(["script", "style", "nav", "footer", "header", "noscript", "svg"]):
+        # Remove non-content elements. A <header> inside <main> or <article> carries the
+        # article's own title and byline, so only page-level headers are dropped (audit M5).
+        for unwanted in soup(["script", "style", "nav", "footer", "noscript", "svg"]):
             unwanted.decompose()
+        for header in soup.find_all("header"):
+            if header.find_parent(["main", "article"]) is None:
+                header.decompose()
 
         # Find body or use whole document
         container = soup.body if soup.body else soup
 
-        blocks: list[Block] = []
-        heading_stack: list[tuple[int, str]] = []
-
-        # Walk through top-level elements or direct tags of interest
-        for elem in container.find_all(["h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "table"]):
-            # Check if this element is nested inside a table (we process tables as whole units)
-            if elem.name != "table" and elem.find_parent("table"):
-                continue
-
-            tag_name = elem.name.lower()
-            text = normalize_text(elem.get_text())
-            if not text:
-                continue
-
-            if tag_name in ("h1", "h2", "h3", "h4", "h5", "h6"):
-                level = int(tag_name[1])
-                if inferred_title is None and level == 1:
-                    inferred_title = text
-
-                while heading_stack and heading_stack[-1][0] >= level:
-                    heading_stack.pop()
-                heading_stack.append((level, text))
-                section_path = [title for _, title in heading_stack]
-
-                blocks.append(
-                    Block(
-                        type=BlockType.HEADING,
-                        text=text,
-                        level=level,
-                        section_path=section_path,
-                    )
-                )
-
-            elif tag_name == "li":
-                section_path = [title for _, title in heading_stack]
-                blocks.append(
-                    Block(
-                        type=BlockType.LIST_ITEM,
-                        text=text,
-                        section_path=section_path,
-                    )
-                )
-
-            elif tag_name == "p":
-                section_path = [title for _, title in heading_stack]
-                blocks.append(
-                    Block(
-                        type=BlockType.PARAGRAPH,
-                        text=text,
-                        section_path=section_path,
-                    )
-                )
-
-            elif tag_name == "table":
-                raw_rows: list[list[str]] = []
-                for tr in elem.find_all("tr"):
-                    cells = [normalize_text(td.get_text()) for td in tr.find_all(["th", "td"])]
-                    if any(c for c in cells):
-                        raw_rows.append(cells)
-
-                if not raw_rows:
-                    continue
-
-                headers = raw_rows[0]
-                data_rows = raw_rows[1:] if len(raw_rows) > 1 else []
-
-                serialized_lines: list[str] = []
-                for r in data_rows:
-                    row_parts: list[str] = []
-                    for col_idx, cell_val in enumerate(r):
-                        col_header = (
-                            headers[col_idx]
-                            if col_idx < len(headers) and headers[col_idx]
-                            else f"Col{col_idx + 1}"
-                        )
-                        row_parts.append(f"{col_header}: {cell_val}")
-                    if row_parts:
-                        serialized_lines.append(" | ".join(row_parts))
-
-                table_text = (
-                    "\n".join(serialized_lines) if serialized_lines else " | ".join(headers)
-                )
-                section_path = [title for _, title in heading_stack]
-
-                table_data = TableData(
-                    name=None,
-                    header=headers,
-                    rows=data_rows,
-                )
-
-                blocks.append(
-                    Block(
-                        type=BlockType.TABLE,
-                        text=table_text,
-                        section_path=section_path,
-                        table=table_data,
-                    )
-                )
+        walker = _BlockWalker(inferred_title)
+        try:
+            walker.walk(container)
+        except RecursionError as e:
+            raise ParseError(FailureReason.PARSE_ERROR, "HTML is nested too deeply") from e
+        blocks = walker.blocks
+        inferred_title = walker.title
 
         if not blocks:
             raise ParseError(FailureReason.EMPTY, "HTML document contains no extractable content")

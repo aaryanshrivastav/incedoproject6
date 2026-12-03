@@ -52,3 +52,9 @@ web/dist/
 web/e2e/screenshots/
 web/playwright-report/
 web/test-results/
+
+# Internal agent and audit material (kept local, not published)
+CLAUDE.md
+AGENTS.md
+.claude/
+docs/audits/

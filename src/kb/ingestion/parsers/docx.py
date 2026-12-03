@@ -1,11 +1,13 @@
 """DOCX parser using python-docx with body element order preservation."""
 
+import re
 from pathlib import Path
 
 from docx import Document
+from docx.document import Document as DocumentObject
 from docx.oxml.table import CT_Tbl
 from docx.oxml.text.paragraph import CT_P
-from docx.table import Table
+from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
 
 from kb.domain.documents import (
@@ -17,10 +19,82 @@ from kb.domain.documents import (
     TableData,
 )
 from kb.ingestion.normalize import normalize_text
+from kb.ingestion.tables import serialize_table
+
+# Page furniture such as "3", "Page 3" or "Page 3 of 10" is not content.
+_PAGE_NUMBER_RE = re.compile(r"^(page\s*)?\d+(\s*(of|/)\s*\d+)?$", re.IGNORECASE)
+
+_OUTERMOST_TEXTBOXES = (
+    ".//*[local-name()='txbxContent']"
+    "[not(ancestor::*[local-name()='txbxContent'])]"
+    "[not(ancestor::*[local-name()='Fallback'])]"
+)
+
+
+def _row_texts(row_cells: list[_Cell], seen: set[object]) -> list[str]:
+    """Cell texts for one row; a merged cell's text appears once, its other slots are empty.
+
+    python-docx returns the same cell for every grid slot a merged cell spans (across columns
+    and down rows), so reading ``cell.text`` per slot repeats the text.
+    """
+    texts: list[str] = []
+    for cell in row_cells:
+        if cell._tc in seen:
+            texts.append("")
+        else:
+            seen.add(cell._tc)
+            texts.append(normalize_text(cell.text))
+    return texts
+
+
+def _textbox_paragraphs(paragraph_element: CT_P, doc: DocumentObject) -> list[str]:
+    """Text of text boxes anchored in a paragraph (python-docx's ``text`` skips them).
+
+    Word writes each text box twice (``mc:Choice`` and a ``mc:Fallback`` copy), so only the
+    non-fallback one is read, and only the outermost box when boxes are nested.
+    """
+    texts: list[str] = []
+    for box in paragraph_element.xpath(_OUTERMOST_TEXTBOXES):
+        for p_el in box.xpath(".//*[local-name()='p']"):
+            text = normalize_text(Paragraph(p_el, doc).text)
+            if text:
+                texts.append(text)
+    return texts
+
+
+def _header_footer_texts(doc: DocumentObject) -> list[str]:
+    """Distinct header and footer paragraphs across all sections, minus page numbers."""
+    seen: dict[str, None] = {}
+    for section in doc.sections:
+        parts = (
+            section.header,
+            section.footer,
+            section.first_page_header,
+            section.first_page_footer,
+            section.even_page_header,
+            section.even_page_footer,
+        )
+        for part in parts:
+            if part.is_linked_to_previous:
+                continue
+            for para in part.paragraphs:
+                text = normalize_text(para.text)
+                if text and not _PAGE_NUMBER_RE.match(text):
+                    seen.setdefault(text, None)
+    return list(seen)
 
 
 class DOCXParser:
     """Parser for Microsoft Word (.docx) documents."""
+
+    @staticmethod
+    def _add_textboxes(
+        blocks: list[Block], heading_stack: list[tuple[int, str]], texts: list[str]
+    ) -> None:
+        """Append text-box paragraphs under the current section."""
+        section_path = [title for _, title in heading_stack]
+        for text in texts:
+            blocks.append(Block(type=BlockType.PARAGRAPH, text=text, section_path=section_path))
 
     def parse(self, path: Path) -> ParsedDocument:
         """Parse a .docx document into a ParsedDocument."""
@@ -48,20 +122,29 @@ class DOCXParser:
         blocks: list[Block] = []
         heading_stack: list[tuple[int, str]] = []
         inferred_title: str | None = None
+        title_from_style: str | None = None
 
         # Iterate all body elements in document order
         for child in doc.element.body:
             if isinstance(child, CT_P):
                 p = Paragraph(child, doc)
                 text = normalize_text(p.text)
+                textbox_texts = _textbox_paragraphs(child, doc)
                 if not text:
+                    self._add_textboxes(blocks, heading_stack, textbox_texts)
                     continue
 
                 style_name = p.style.name if p.style else ""
                 style_lower = style_name.lower()
 
+                # The "Title" style is the document title: a level-0 heading that is not a
+                # section, so it never becomes part of section paths (chunk grouping unchanged).
+                if style_lower == "title":
+                    if title_from_style is None:
+                        title_from_style = text
+                    blocks.append(Block(type=BlockType.HEADING, text=text, level=0))
                 # Check for heading
-                if style_lower.startswith("heading"):
+                elif style_lower.startswith("heading"):
                     level = 1
                     try:
                         level = int(style_name.split()[-1])
@@ -103,12 +186,14 @@ class DOCXParser:
                             section_path=section_path,
                         )
                     )
+                self._add_textboxes(blocks, heading_stack, textbox_texts)
 
             elif isinstance(child, CT_Tbl):
                 tbl = Table(child, doc)
                 raw_rows: list[list[str]] = []
+                seen_cells: set[object] = set()
                 for row in tbl.rows:
-                    row_cells = [normalize_text(cell.text) for cell in row.cells]
+                    row_cells = _row_texts(list(row.cells), seen_cells)
                     if any(cell for cell in row_cells):
                         raw_rows.append(row_cells)
 
@@ -119,22 +204,7 @@ class DOCXParser:
                 data_rows = raw_rows[1:] if len(raw_rows) > 1 else []
 
                 # Serialize table into self-describing text
-                serialized_lines: list[str] = []
-                for r in data_rows:
-                    row_parts: list[str] = []
-                    for col_idx, cell_val in enumerate(r):
-                        col_header = (
-                            headers[col_idx]
-                            if col_idx < len(headers) and headers[col_idx]
-                            else f"Col{col_idx + 1}"
-                        )
-                        row_parts.append(f"{col_header}: {cell_val}")
-                    if row_parts:
-                        serialized_lines.append(" | ".join(row_parts))
-
-                table_text = (
-                    "\n".join(serialized_lines) if serialized_lines else " | ".join(headers)
-                )
+                table_text = serialize_table(headers, data_rows)
                 section_path = [title for _, title in heading_stack]
 
                 table_data = TableData(
@@ -152,10 +222,14 @@ class DOCXParser:
                     )
                 )
 
+        # Headers and footers repeat on every page; keep each distinct line once, at the end.
+        for text in _header_footer_texts(doc):
+            blocks.append(Block(type=BlockType.PARAGRAPH, text=text))
+
         if not blocks:
             raise ParseError(FailureReason.EMPTY, "DOCX document contains no content")
 
-        doc_title = inferred_title or path.stem
+        doc_title = title_from_style or inferred_title or path.stem
 
         return ParsedDocument(
             title=doc_title,

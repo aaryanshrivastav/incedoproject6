@@ -22,7 +22,7 @@ from kb.rag.factory import build_rag_service
 
 app = typer.Typer(
     name="kb",
-    help="Enterprise GenAI Knowledge Assistant CLI",
+    help="KnowledgeHubris CLI",
     no_args_is_help=True,
 )
 
@@ -64,7 +64,7 @@ app.add_typer(auth_app, name="auth")
 
 @app.callback()
 def main() -> None:
-    """Enterprise GenAI Knowledge Assistant."""
+    """KnowledgeHubris."""
     try:
         level = get_settings().LOG_LEVEL
     except Exception:

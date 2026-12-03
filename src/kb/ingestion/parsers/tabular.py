@@ -1,6 +1,7 @@
 """Tabular parsers for CSV and Excel (XLSX) files."""
 
 import csv
+import io
 from pathlib import Path
 
 import openpyxl
@@ -13,7 +14,9 @@ from kb.domain.documents import (
     ParseError,
     TableData,
 )
+from kb.ingestion.decode import decode_text
 from kb.ingestion.normalize import normalize_text
+from kb.ingestion.tables import serialize_table
 
 
 class CSVParser:
@@ -33,14 +36,7 @@ class CSVParser:
         if not raw_bytes.strip():
             raise ParseError(FailureReason.EMPTY, "CSV file is empty")
 
-        # Decode content with encoding fallback
-        text_content = ""
-        for encoding in ("utf-8", "utf-8-sig", "latin-1", "cp1252"):
-            try:
-                text_content = raw_bytes.decode(encoding)
-                break
-            except UnicodeDecodeError:
-                continue
+        text_content = decode_text(raw_bytes)
 
         if not text_content:
             raise ParseError(FailureReason.PARSE_ERROR, "Failed to decode CSV content")
@@ -58,7 +54,9 @@ class CSVParser:
         except Exception:
             delimiter = ","
 
-        reader = csv.reader(lines, delimiter=delimiter)
+        # Feed the whole text, not the lines: csv.reader must see quoted newlines inside a cell
+        # (audit M4). Blank lines come back as empty rows and are dropped below.
+        reader = csv.reader(io.StringIO(text_content), delimiter=delimiter)
         raw_rows: list[list[str]] = []
         for row in reader:
             normalized_row = [normalize_text(cell) for cell in row]
@@ -71,20 +69,7 @@ class CSVParser:
         headers = raw_rows[0]
         data_rows = raw_rows[1:] if len(raw_rows) > 1 else []
 
-        serialized_lines: list[str] = []
-        for r in data_rows:
-            row_parts: list[str] = []
-            for col_idx, cell_val in enumerate(r):
-                col_header = (
-                    headers[col_idx]
-                    if col_idx < len(headers) and headers[col_idx]
-                    else f"Col{col_idx + 1}"
-                )
-                row_parts.append(f"{col_header}: {cell_val}")
-            if row_parts:
-                serialized_lines.append(" | ".join(row_parts))
-
-        table_text = "\n".join(serialized_lines) if serialized_lines else " | ".join(headers)
+        table_text = serialize_table(headers, data_rows)
         sheet_name = path.stem
 
         table_data = TableData(
@@ -155,22 +140,7 @@ class XLSXParser:
                 headers = raw_rows[0]
                 data_rows = raw_rows[1:] if len(raw_rows) > 1 else []
 
-                serialized_lines: list[str] = []
-                for r in data_rows:
-                    row_parts: list[str] = []
-                    for col_idx, cell_val in enumerate(r):
-                        col_header = (
-                            headers[col_idx]
-                            if col_idx < len(headers) and headers[col_idx]
-                            else f"Col{col_idx + 1}"
-                        )
-                        row_parts.append(f"{col_header}: {cell_val}")
-                    if row_parts:
-                        serialized_lines.append(" | ".join(row_parts))
-
-                table_text = (
-                    "\n".join(serialized_lines) if serialized_lines else " | ".join(headers)
-                )
+                table_text = serialize_table(headers, data_rows)
 
                 table_data = TableData(
                     name=sheetname,

@@ -1,0 +1,218 @@
+"""Generate docs/CONFIGURATION.md from kb.config.Settings.
+
+Usage:
+    uv run python scripts/export_config_docs.py          # rewrite docs/CONFIGURATION.md
+    uv run python scripts/export_config_docs.py --check  # exit 1 if the file is out of date
+
+Every setting must appear in exactly one group below, so a new variable cannot be
+added to Settings without also being documented. The unit test
+tests/unit/test_config_docs.py runs --check.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+from uuid import UUID
+
+from kb.config import Settings
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "docs" / "CONFIGURATION.md"
+
+# Settings that must be set; they have no usable default.
+REQUIRED = {"DATABASE_URL", "REDIS_URL", "JWT_SECRET", "EMBEDDING_DIM"}
+
+GROUPS: list[tuple[str, str, list[str]]] = [
+    ("Core", "Application-wide behaviour.", ["APP_ENV", "LOG_LEVEL", "DEFAULT_ORG_ID"]),
+    (
+        "Datastores",
+        "Where documents, chunks and conversations live, and the rate-limit store.",
+        ["DATABASE_URL", "REDIS_URL"],
+    ),
+    (
+        "Authentication and sessions",
+        "JWT validation, Google sign-in and guest sessions.",
+        [
+            "JWT_SECRET",
+            "JWT_ISSUER",
+            "JWT_AUDIENCE",
+            "JWT_LEEWAY_SECONDS",
+            "AUTH_SESSION_TTL_SECONDS",
+            "GOOGLE_CLIENT_ID",
+            "SHARED_ORG_ID",
+            "ADMIN_EMAILS",
+            "GUEST_AUTH_ENABLED",
+            "GUEST_RETENTION_HOURS",
+        ],
+    ),
+    (
+        "API security and limits",
+        "CORS, request and upload size limits, and rate limits.",
+        [
+            "CORS_ALLOW_ORIGINS",
+            "MAX_REQUEST_BYTES",
+            "MAX_UPLOAD_BYTES",
+            "INGEST_TIMEOUT_SECONDS",
+            "ALLOWED_UPLOAD_EXTENSIONS",
+            "TRUSTED_PROXY_COUNT",
+            "RATE_LIMIT_WINDOW_SECONDS",
+            "RATE_LIMIT_DEFAULT",
+            "RATE_LIMIT_QUERY",
+            "RATE_LIMIT_UPLOAD",
+            "RATE_LIMIT_IP",
+            "RATE_LIMIT_ON_ERROR",
+        ],
+    ),
+    (
+        "Query and streaming",
+        "Timeouts, streaming and conversation limits.",
+        [
+            "QUERY_TIMEOUT_SECONDS",
+            "SSE_KEEPALIVE_SECONDS",
+            "MAX_CONCURRENT_STREAMS_PER_USER",
+            "REWRITE_HISTORY_TURNS",
+            "MAX_MESSAGES_PER_CONVERSATION",
+        ],
+    ),
+    (
+        "Answer generation",
+        "Model choice, citation policy and refusal gating.",
+        [
+            "LLM_PROVIDER",
+            "LLM_MODEL",
+            "FAKE_LLM_MODE",
+            "ON_UNCITED",
+            "REFUSAL_MIN_SCORE",
+            "SNIPPET_MAX_CHARS",
+        ],
+    ),
+    (
+        "Ollama",
+        "Settings for the Ollama adapter (used when LLM_PROVIDER is ollama).",
+        [
+            "OLLAMA_BASE_URL",
+            "OLLAMA_NUM_CTX",
+            "OLLAMA_KEEP_ALIVE",
+            "OLLAMA_TIMEOUT_SECONDS",
+            "OLLAMA_MAX_TOKENS",
+        ],
+    ),
+    (
+        "Evaluation judge",
+        "The model that scores answers in `kb eval`.",
+        ["JUDGE_PROVIDER", "JUDGE_MODEL", "JUDGE_BASE_URL"],
+    ),
+    (
+        "Embeddings",
+        "The embedding model. EMBEDDING_DIM must match the model and the database column.",
+        ["EMBEDDING_PROVIDER", "EMBEDDING_MODEL", "EMBEDDING_DIM", "EMBEDDING_QUERY_PREFIX"],
+    ),
+    (
+        "Retrieval and reranking",
+        "Candidate counts, fusion and the context budget.",
+        [
+            "RERANKER_PROVIDER",
+            "RERANKER_MODEL",
+            "RERANK_ENABLED",
+            "RERANK_TOP_N",
+            "CONTEXT_BUDGET_TOKENS",
+            "RETRIEVAL_VECTOR_K",
+            "RETRIEVAL_FTS_K",
+            "RETRIEVAL_FUSED_K",
+            "RETRIEVAL_RRF_K",
+            "RETRIEVAL_HNSW_EF_SEARCH",
+        ],
+    ),
+    (
+        "Ingestion and OCR",
+        "Scanned-page detection and OCR language.",
+        ["OCR_LANG", "OCR_CHAR_THRESHOLD"],
+    ),
+]
+
+
+def _default(name: str, value: object) -> str:
+    if name in REQUIRED:
+        return "_required_"
+    if value is None:
+        return "unset"
+    if isinstance(value, bool):
+        return "`true`" if value else "`false`"
+    if isinstance(value, UUID):
+        return f"`{value}`"
+    if isinstance(value, str) and value == "":
+        return "_(empty)_"
+    return f"`{value}`"
+
+
+def check_grouping() -> None:
+    """Fail if a setting is missing from the groups, listed twice, or does not exist."""
+    fields = set(Settings.model_fields)
+    grouped = [name for _, _, names in GROUPS for name in names]
+    missing = sorted(fields - set(grouped))
+    unknown = sorted(set(grouped) - fields)
+    duplicated = sorted({n for n in grouped if grouped.count(n) > 1})
+    if missing or unknown or duplicated:
+        raise SystemExit(
+            f"docs grouping mismatch: missing={missing} unknown={unknown} duplicated={duplicated}"
+        )
+
+
+def render() -> str:
+    """Return the full CONFIGURATION.md text."""
+    check_grouping()
+    fields = Settings.model_fields
+    lines: list[str] = [
+        "# Configuration reference",
+        "",
+        "> Generated by `scripts/export_config_docs.py` from `kb.config.Settings`."
+        " Do not edit by hand.",
+        "",
+        "Every setting is read from environment variables or `.env` through `kb.config.Settings`"
+        " (pydantic-settings). Nothing else reads the environment.",
+        "",
+        "- Copy `.env.example` to `.env` to start. Every variable in `Settings` is listed there.",
+        "- Defaults below are the code defaults. `.env.example` sets the values used for local"
+        " development.",
+        "- Variables marked _required_ have no usable default; the app will not start"
+        " without them.",
+        "- Tests never read `DATABASE_URL`; they use `TEST_DATABASE_URL` (see `CONTRIBUTING.md`).",
+        "",
+    ]
+    for title, blurb, names in GROUPS:
+        lines += [
+            f"## {title}",
+            "",
+            blurb,
+            "",
+            "| Variable | Default | Description |",
+            "|---|---|---|",
+        ]
+        for name in names:
+            field = fields[name]
+            desc = (field.description or "").replace("|", "\\|").replace("\n", " ").strip()
+            lines.append(f"| `{name}` | {_default(name, field.default)} | {desc} |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--check", action="store_true", help="fail if the file is out of date")
+    args = parser.parse_args()
+
+    text = render()
+    current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
+    if args.check:
+        if current != text:
+            print(f"{OUT} is out of date. Run: uv run python scripts/export_config_docs.py")
+            return 1
+        print(f"{OUT} is up to date")
+        return 0
+    OUT.write_text(text, encoding="utf-8")
+    print(f"wrote {OUT} ({len(Settings.model_fields)} settings)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

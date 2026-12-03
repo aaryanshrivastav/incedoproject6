@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from kb.domain.documents import Block, BlockType, ParsedDocument
 from kb.ingestion.normalize import normalize_text
+from kb.ingestion.tables import serialize_rows
 from kb.ingestion.tokens import ApproxTokenCounter, TokenCounter
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
@@ -93,6 +94,20 @@ def _split_oversize_text(text: str, max_tokens: int, counter: TokenCounter) -> l
     return pieces
 
 
+def _trailing_words(text: str, budget_tokens: int, counter: TokenCounter) -> str:
+    """Return the longest run of trailing words of ``text`` that fits in ``budget_tokens``."""
+    words = text.split()
+    taken: list[str] = []
+    used = 0
+    for word in reversed(words):
+        word_tokens = counter.count_tokens(word)
+        if used + word_tokens > budget_tokens:
+            break
+        taken.append(word)
+        used += word_tokens
+    return " ".join(reversed(taken))
+
+
 def _get_overlap_prefix(text: str, overlap_tokens: int, counter: TokenCounter) -> str:
     """Extract up to overlap_tokens from the end of text to prepend to the next chunk."""
     if overlap_tokens <= 0 or not text:
@@ -107,7 +122,12 @@ def _get_overlap_prefix(text: str, overlap_tokens: int, counter: TokenCounter) -
     accum_tokens = 0
     for s in reversed(sentences):
         s_tok = counter.count_tokens(s)
-        if accum_tokens + s_tok > overlap_tokens and overlap_sentences:
+        if accum_tokens + s_tok > overlap_tokens:
+            if not overlap_sentences:
+                # The last sentence alone is longer than the overlap budget (text with no
+                # sentence punctuation, long lists, code): take only its trailing words, or the
+                # "overlap" would be the whole previous chunk and grow with every chunk.
+                return _trailing_words(s, overlap_tokens, counter)
             break
         overlap_sentences.insert(0, s)
         accum_tokens += s_tok
@@ -180,18 +200,7 @@ def chunk(
                     continue
 
                 # Serialize each row individually
-                serialized_rows: list[str] = []
-                for row in rows:
-                    parts: list[str] = []
-                    for c_idx, cell in enumerate(row):
-                        h = (
-                            headers[c_idx]
-                            if c_idx < len(headers) and headers[c_idx]
-                            else f"Col{c_idx + 1}"
-                        )
-                        parts.append(f"{h}: {cell}")
-                    if parts:
-                        serialized_rows.append(" | ".join(parts))
+                serialized_rows = serialize_rows(headers, rows)
 
                 curr_table_rows: list[str] = []
                 curr_table_tokens = 0
@@ -292,9 +301,12 @@ def chunk(
 
                     b_tokens = counter.count_tokens(b_text)
 
-                    if b_tokens > config.max_tokens:
+                    # A chunk may start with an overlap prefix, so a block must leave room for
+                    # it: otherwise prefix + block exceeds max_tokens and is cut off when embedded.
+                    piece_limit = max(1, config.max_tokens - config.overlap_tokens)
+                    if b_tokens > piece_limit:
                         # Split oversize block
-                        pieces = _split_oversize_text(b_text, config.max_tokens, counter)
+                        pieces = _split_oversize_text(b_text, piece_limit, counter)
                         for piece in pieces:
                             p_tok = counter.count_tokens(piece)
                             if curr_text_tokens + p_tok > config.target_tokens and curr_text_pieces:

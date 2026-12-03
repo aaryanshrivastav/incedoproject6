@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, cast, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import ARRAY, VARCHAR
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from kb.api.auth import AuthContext, get_auth_context
@@ -300,6 +300,12 @@ async def upload_hub_document(
                 code=ErrorCode.timeout,
                 status_code=504,
                 message="Document ingestion timed out.",
+            ) from exc
+        except DataError as exc:
+            raise ApiError(
+                code=ErrorCode.unprocessable_document,
+                status_code=422,
+                message="Document metadata is too long or invalid.",
             ) from exc
         except IntegrityError as exc:
             raise ApiError(

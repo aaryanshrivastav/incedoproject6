@@ -4,11 +4,11 @@ Two paths that meet only at the knowledge repository.
 
 ```
 ONLINE (latency-sensitive)
-Client (Streamlit) -> FastAPI gateway (auth, rate limit, SSE)
+Client (React web UI) -> FastAPI gateway (auth, rate limit, SSE)
   -> Input guard -> Rewrite -> Retrieve (hybrid + rerank) -> Generate (cited) -> Output guard
                                   |
                                   v
-                        KNOWLEDGE REPOSITORY (Supabase PostgreSQL 16 + pgvector)
+                        KNOWLEDGE REPOSITORY (Supabase PostgreSQL 16+ + pgvector)
                                   ^
                                   |
 OFFLINE (throughput-sensitive)
@@ -22,15 +22,15 @@ CROSS-CUTTING: prompt registry, automated evaluation, observability
 | Component | Responsibility | Module |
 |---|---|---|
 | Gateway | Auth (JWT), rate limiting, streaming, error envelope | `api/` |
-| Input guard | Injection screening, PII redaction, topic restriction | `guardrails/input.py` |
+| Input guard (planned, Phase 5) | Injection screening, PII redaction, topic restriction | `guardrails/input.py` |
 | Rewrite | Turn follow-ups into standalone queries using conversation history | `retrieval/rewrite.py` |
 | Retrieve | Filtered hybrid search (vector + full-text, RRF fusion), rerank | `retrieval/` |
 | Context assembly | Token budget, dedupe, ordering | `retrieval/context.py` |
 | Generate | Cited answer from versioned prompt, refusal path | `generation/` |
-| Output guard | Grounding check, PII scan, policy check | `guardrails/output.py` |
+| Output guard (planned, Phase 5) | Grounding check, PII scan, policy check | `guardrails/output.py` |
 | Ingestion | Parse, chunk, embed, upsert | `ingestion/` |
 | Evaluation | Golden set, retrieval and generation metrics, CI gate | `evaluation/` |
-| Observability | Traces, metrics, cost, alerts | `observability/` |
+| Observability (planned, Phase 6) | Traces, metrics, cost, alerts | `observability/` |
 
 ## Data model (first migration; see invariants I5, I8)
 
@@ -93,25 +93,27 @@ Retrieval is structured in `src/kb/retrieval/`:
 - Refusals have `refusal=true`, a typed `refusal_reason` (`no_context`, `low_relevance`, `model_declined`, `invalid_model_output`, `uncited_answer`), a clear human-readable explanation, and `citations=[]`.
 - Empty context and low-relevance score checks short-circuit before invoking the LLM.
 
-## API surface (target by Phase 4)
+## API surface
+
+The authoritative schema is served at `/openapi.json` (interactive docs at `/docs`). Routes, as generated from the application:
 
 ```
-GET    /health
-GET    /health/ready                         (Postgres, Redis and LLM probes)
-POST   /v1/auth/google                       (GIS ID token -> personal org/hub JWT, or shared org when SHARED_ORG_ID is set)
-POST   /v1/auth/guest                        (isolated per-session guest org/hub JWT; reader-only outside local/test)
-GET    /v1/me
-GET    /v1/hubs
-POST   /v1/hubs                              (admin)
-GET    /v1/hubs/{hub_id}/documents
-POST   /v1/hubs/{hub_id}/documents           (editor+, multipart)
-PATCH  /v1/documents/{id}                    (editor+; admin for scope=global)
-DELETE /v1/hubs/{hub_id}/documents/{id}      (editor+; admin for scope=global; soft delete, 204)
-POST   /v1/hubs/{hub_id}/query               (JSON or SSE)
-GET    /v1/hubs/{hub_id}/conversations
-GET    /v1/conversations/{id}
-POST   /v1/feedback
-POST   /v1/dev/token                         (local/test only)
+GET     /health
+GET     /health/ready                          readiness: Postgres, Redis and the model
+POST    /v1/auth/google                        Google ID token -> JWT (private org, or SHARED_ORG_ID)
+POST    /v1/auth/guest                         isolated guest session (see SECURITY.md)
+POST    /v1/dev/token                          local and test environments only
+GET     /v1/me
+GET     /v1/hubs
+POST    /v1/hubs                               admin
+GET     /v1/hubs/{hub_id}/documents
+POST    /v1/hubs/{hub_id}/documents            editor+, multipart upload
+PATCH   /v1/documents/{document_id}            editor+; admin for scope=global
+DELETE  /v1/hubs/{hub_id}/documents/{document_id}   editor+; admin for scope=global; soft delete
+POST    /v1/hubs/{hub_id}/query                JSON, or SSE when "stream": true
+GET     /v1/hubs/{hub_id}/conversations
+GET     /v1/conversations/{conversation_id}
+POST    /v1/feedback
 ```
 
 ## API: documents
@@ -129,6 +131,11 @@ A query turn is stored only after its answer exists: the conversation (when new)
 
 One physical index. Hubs are a logical layer (membership + scope + ACL). The schema supports many hubs from day one; the MVP uses one default hub. Multi-tenant isolation with hard guarantees would require per-tenant namespaces and is out of scope.
 
-### Known Limitations
+### Known limitations
 
-- **Unredacted conversation & feedback storage (until Phase 5):** User questions, assistant responses, and feedback comments are persisted unredacted in `messages` and `feedback` until Phase 5 input/output PII redaction is enabled.
+These are summarised for users in the README and, with the security model, in [SECURITY.md](../SECURITY.md).
+
+- **Unredacted conversation and feedback storage (until Phase 5):** questions, answers and feedback comments are stored unredacted in `messages` and `feedback` until PII redaction lands.
+- **Guest sessions on by default:** `GUEST_AUTH_ENABLED=true` creates an organization per guest session.
+- **Synchronous ingestion:** uploads are parsed and embedded inside the request, bounded by `INGEST_TIMEOUT_SECONDS`. Parsing runs off the event loop; asynchronous ingestion is planned for Phase 7.
+- **Prompt injection is mitigated, not eliminated:** delimiting and citation validation limit what retrieved text can do; output guardrails are planned for Phase 5.

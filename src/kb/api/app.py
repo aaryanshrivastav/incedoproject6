@@ -113,7 +113,7 @@ def create_app(
     )
 
     app = FastAPI(
-        title="Enterprise GenAI Knowledge Assistant",
+        title="KnowledgeHubris",
         version=__version__,
         lifespan=_lifespan,
     )

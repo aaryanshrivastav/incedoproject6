@@ -25,6 +25,12 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from kb.config import get_settings
 
+# Column widths for values that come from documents and so can be arbitrarily long. Code that
+# stores them clips to these lengths (audit M3); source_uri is an identity and is rejected instead.
+TITLE_MAX_LEN = 512
+SECTION_MAX_LEN = 512
+SOURCE_URI_MAX_LEN = 1024
+
 
 class Base(DeclarativeBase):
     """Base class for all database models."""
@@ -78,8 +84,8 @@ class DocumentModel(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=sa_text("gen_random_uuid()"))
     org_id: Mapped[UUID] = mapped_column(nullable=False)
-    source_uri: Mapped[str] = mapped_column(String(1024), nullable=False)
-    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    source_uri: Mapped[str] = mapped_column(String(SOURCE_URI_MAX_LEN), nullable=False)
+    title: Mapped[str] = mapped_column(String(TITLE_MAX_LEN), nullable=False)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
@@ -169,7 +175,7 @@ class ChunkModel(Base):
     )
     text: Mapped[str] = mapped_column(Text, nullable=False)
     page: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    section: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    section: Mapped[str | None] = mapped_column(String(SECTION_MAX_LEN), nullable=True)
     token_count: Mapped[int] = mapped_column(Integer, nullable=False)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     metadata_: Mapped[dict[str, Any]] = mapped_column(

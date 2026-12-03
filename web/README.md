@@ -1,6 +1,6 @@
 # KnowledgeHubris Web UI (`web/`)
 
-React 18 + TypeScript + Vite + Tailwind CSS v3 frontend for the Enterprise GenAI Knowledge Assistant.
+React 18 + TypeScript + Vite + Tailwind CSS v3 frontend for KnowledgeHubris.
 
 ## Setup
 
@@ -50,4 +50,4 @@ Pin Node 20 (see root `.nvmrc`).
 
 ## Deviations & Deferred Design Elements
 
-Controls and telemetry in the design mockups without backend support (document deletion, search/filter, export, confidence/cosine percentages, latency/token telemetry, `Entity Matrix`, `Citation Inspector`, `Query Ledger`, `Audit Logs`, SSO/email-password) are omitted. See `docs/ui-conversion.md` and `docs/ui-parity.md`.
+Controls and telemetry in the design mockups without backend support (document deletion, search/filter, export, confidence/cosine percentages, latency/token telemetry, `Entity Matrix`, `Citation Inspector`, `Query Ledger`, `Audit Logs`, SSO/email-password) are omitted. See `docs/ui/ui-conversion.md` and `docs/ui/ui-parity.md`.
