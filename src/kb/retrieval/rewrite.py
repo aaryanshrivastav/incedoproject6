@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict
 
+from kb.generation.context_prompt import escape_chunk_text
 from kb.generation.prompts import load_prompt
 from kb.llm.client import LLMClient
 
@@ -86,10 +87,12 @@ class QueryRewriter:
                 else re.sub(r"\s+", " ", turn.content).strip()
             )
             if body:
-                lines.append(f"{role_label}: {body}")
+                # History is replayed model/user text: defuse forged delimiters (I3).
+                lines.append(f"{role_label}: {escape_chunk_text(body)}")
 
         history_block = "\n".join(lines)
-        return f"<history>\n{history_block}\n</history>\n\nFollow-up question: {question.strip()}"
+        follow_up = escape_chunk_text(question.strip())
+        return f"<history>\n{history_block}\n</history>\n\nFollow-up question: {follow_up}"
 
     async def rewrite(
         self,

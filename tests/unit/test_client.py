@@ -24,6 +24,21 @@ async def test_llm_client_delegates_and_records_latency() -> None:
     assert fake_llm.history[0]["prompt"] == "test prompt"
 
 
+def test_model_name_is_exposed_publicly() -> None:
+    """LLMClient.model_name reports the adapter's model without touching private state."""
+    assert LLMClient(FakeLLM(model_name="stub-model")).model_name == "stub-model"
+
+
+def test_model_name_falls_back_when_adapter_has_none() -> None:
+    """An adapter without a model_name attribute reports 'unknown' (behaviour unchanged)."""
+
+    class _NoModelName:
+        pass
+
+    client = LLMClient(_NoModelName())  # type: ignore[arg-type]
+    assert client.model_name == "unknown"
+
+
 @pytest.mark.asyncio
 async def test_llm_client_streaming_delegation() -> None:
     """LLMClient delegates streaming to protocol."""

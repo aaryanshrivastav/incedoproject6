@@ -3,6 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
+from urllib.parse import urlparse
 from uuid import UUID
 
 import typer
@@ -12,16 +13,12 @@ from kb.config import get_settings
 from kb.db.repositories import DocumentRepository, HubRepository
 from kb.db.session import session_scope
 from kb.domain.models import DocumentScope
-from kb.domain.retrieval import AccessContext, ContextConfig, RerankConfig
-from kb.generation.generator import Generator
+from kb.domain.retrieval import AccessContext
 from kb.ingestion.pipeline import IngestionPipeline, IngestRequest
 from kb.llm.client import LLMClient
 from kb.llm.factory import build_embedder, build_llm, build_reranker
-from kb.rag.service import RagService
-from kb.retrieval.context import ContextAssembler
-from kb.retrieval.hybrid import HybridRetriever
-from kb.retrieval.rerank import RerankStage
-from kb.retrieval.retriever import Retriever
+from kb.logging_config import configure_logging
+from kb.rag.factory import build_rag_service
 
 app = typer.Typer(
     name="kb",
@@ -68,6 +65,13 @@ app.add_typer(auth_app, name="auth")
 @app.callback()
 def main() -> None:
     """Enterprise GenAI Knowledge Assistant."""
+    try:
+        level = get_settings().LOG_LEVEL
+    except Exception:
+        # Commands that need settings raise their own error. `kb version` must still run
+        # without a complete .env, so fall back to the default level here.
+        level = "INFO"
+    configure_logging(level)
 
 
 @app.command()
@@ -214,7 +218,11 @@ def list_docs(
 
             hub_id = None
             if hub is not None:
-                hub_model = await hub_repo.get_or_create(effective_org_id, hub)
+                # Look the hub up only: listing must never create one.
+                hub_model = await hub_repo.get_by_name(effective_org_id, hub)
+                if hub_model is None:
+                    typer.echo(f"No hub named {hub!r}.", err=True)
+                    raise typer.Exit(code=1)
                 hub_id = hub_model.id
 
             docs = await doc_repo.list(effective_org_id, hub_id=hub_id, status=status)
@@ -237,6 +245,51 @@ def list_docs(
                 )
 
     asyncio.run(_list())
+
+
+@docs_app.command(name="delete")
+def delete_doc(
+    document_id: UUID = typer.Argument(..., help="Document UUID (see `kb docs list`)"),
+    org_id: UUID | None = typer.Option(
+        None,
+        "--org-id",
+        help="Organization UUID (defaults to DEFAULT_ORG_ID)",
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt"),
+) -> None:
+    """Soft-delete a document: it stops being retrieved; rows and history are kept."""
+    from sqlalchemy import select
+
+    from kb.db.models import DocumentModel
+
+    settings = get_settings()
+    effective_org_id = org_id or settings.DEFAULT_ORG_ID
+
+    async def _delete() -> None:
+        async with session_scope() as session:
+            doc = (
+                await session.execute(
+                    select(DocumentModel).where(
+                        DocumentModel.id == document_id,
+                        DocumentModel.org_id == effective_org_id,
+                        DocumentModel.status.in_(("active", "failed")),
+                    )
+                )
+            ).scalar_one_or_none()
+            if doc is None:
+                typer.secho(
+                    f"No active or failed document {document_id} in org {effective_org_id}.",
+                    fg=typer.colors.RED,
+                    err=True,
+                )
+                raise typer.Exit(code=1)
+            if not yes and not typer.confirm(f"Delete '{doc.title}' (version {doc.version})?"):
+                typer.echo("Aborted.")
+                raise typer.Exit(code=1)
+            await DocumentRepository(session).soft_delete(doc.id)
+        typer.echo(f"Deleted document {document_id}.")
+
+    asyncio.run(_delete())
 
 
 @app.command(name="ask")
@@ -304,53 +357,28 @@ def ask(
 
             hub_id = hub_model.id
 
-        # 2. Build pipeline components
+        # 2. Build the pipeline through the shared factory (same settings as the API)
         from kb.db.session import get_session_factory
 
-        session_factory = get_session_factory()
-        embedder = build_embedder(settings)
-        reranker = build_reranker(settings)
-        llm_protocol = build_llm(settings)
-        llm_client = LLMClient(llm_protocol)
-
-        hybrid_retriever = HybridRetriever(session_factory, embedder)
-        rerank_stage = RerankStage(
-            reranker,
-            RerankConfig(
-                enabled=not no_rerank and settings.RERANK_ENABLED,
-                top_n=settings.RERANK_TOP_N,
-            ),
+        rag_service = build_rag_service(
+            settings,
+            session_factory=get_session_factory(),
+            embedder=build_embedder(settings),
+            reranker=build_reranker(settings),
+            llm_client=LLMClient(build_llm(settings)),
+            overrides={"rerank.enabled": settings.RERANK_ENABLED and not no_rerank},
         )
-        retriever = Retriever(hybrid_retriever, rerank_stage)
-        assembler = ContextAssembler(
-            config=ContextConfig(
-                budget_tokens=settings.CONTEXT_BUDGET_TOKENS,
-            ),
-        )
-        generator = Generator(
-            llm_client,
-            prompt_name="answer",
-            prompt_version="2.0.0",
-            on_uncited=settings.ON_UNCITED,
-            snippet_max_chars=settings.SNIPPET_MAX_CHARS,
-        )
-        rag_service = RagService(
-            retriever=retriever,
-            assembler=assembler,
-            generator=generator,
-            refusal_min_score=settings.REFUSAL_MIN_SCORE,
-        )
-
         access = AccessContext(
             org_id=effective_org_id,
             hub_id=hub_id,
             user_tags=tags_set,
         )
 
-        # 3. Optional context inspection before generation
+        # 3. One retrieval + generation run; the trace carries the assembled context
+        result, trace = await rag_service.ask_detailed(question, access)
+
         if show_context:
-            candidates = await retriever.retrieve(question, access)
-            bundle = await assembler.assemble(candidates)
+            bundle = trace.bundle
             summary_line = (
                 f"\n--- Assembled Context ({len(bundle.items)} chunks, "
                 f"{bundle.total_tokens} tokens) ---"
@@ -366,10 +394,7 @@ def ask(
                 )
                 typer.echo(f"    Text: {item.text[:120]}...\n")
 
-        # 4. Execute ask pipeline
-        result = await rag_service.ask(question, access)
-
-        # 5. Render output
+        # 4. Render output
         if json_output:
             typer.echo(result.model_dump_json(indent=2))
             return
@@ -395,6 +420,28 @@ def ask(
     asyncio.run(_ask())
 
 
+_LOCAL_DB_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _guard_eval_database(database_url: str, *, allow_remote: bool) -> None:
+    """Show which database host an eval command will use and refuse non-local hosts.
+
+    `kb eval setup` ingests a corpus and `kb eval run` queries it, so pointing them at a shared
+    or production database by accident is costly. Only the host is printed, never credentials.
+    """
+    host = urlparse(database_url).hostname or ""
+    typer.echo(f"Database host: {host or '<unknown>'}")
+    if host in _LOCAL_DB_HOSTS or allow_remote:
+        return
+    typer.secho(
+        f"Refusing to run against non-local database host '{host or '<unknown>'}'. "
+        "Point DATABASE_URL at a local database, or pass --allow-remote-db if this is intended.",
+        fg=typer.colors.RED,
+        err=True,
+    )
+    raise typer.Exit(code=1)
+
+
 @eval_app.command(name="setup")
 def eval_setup(
     plan: Path = typer.Option(
@@ -410,12 +457,18 @@ def eval_setup(
     org_id: UUID | None = typer.Option(
         None, "--org-id", help="Organization UUID (defaults to DEFAULT_ORG_ID)"
     ),
+    allow_remote_db: bool = typer.Option(
+        False,
+        "--allow-remote-db",
+        help="Allow a DATABASE_URL whose host is not localhost",
+    ),
 ) -> None:
     """Idempotently ingest evaluation corpus files according to a corpus plan."""
     from kb.db.session import get_session_factory
     from kb.evaluation.corpus_plan import load_corpus_plan
 
     settings = get_settings()
+    _guard_eval_database(settings.DATABASE_URL, allow_remote=allow_remote_db)
     effective_org_id = org_id or settings.DEFAULT_ORG_ID
     corpus_plan = load_corpus_plan(plan)
     assignments = corpus_plan.resolve_files(root)
@@ -932,6 +985,11 @@ def eval_run(
         "--root",
         help="Corpus root directory for preflight verification",
     ),
+    allow_remote_db: bool = typer.Option(
+        False,
+        "--allow-remote-db",
+        help="Allow a DATABASE_URL whose host is not localhost",
+    ),
 ) -> None:
     """Run evaluation suite over golden dataset and write report.json + report.md."""
     from kb.db.session import get_session_factory
@@ -945,6 +1003,7 @@ def eval_run(
     from kb.llm.factory import ConfigError, build_judge
 
     settings = get_settings()
+    _guard_eval_database(settings.DATABASE_URL, allow_remote=allow_remote_db)
     try:
         overrides = parse_set_overrides(set_overrides)
     except ValueError as exc:
@@ -964,22 +1023,13 @@ def eval_run(
         raise typer.Exit(code=1) from exc
 
     session_factory = get_session_factory()
-    hybrid = HybridRetriever(session_factory, embedder, config=ret_cfg)
-    rerank_stage = RerankStage(reranker, config=rerank_cfg)
-    retriever = Retriever(hybrid, rerank_stage)
-    assembler = ContextAssembler(config=ctx_cfg)
-    generator = Generator(
-        LLMClient(llm),
-        prompt_name="answer",
-        prompt_version="2.0.0",
-        on_uncited=settings.ON_UNCITED,
-        snippet_max_chars=settings.SNIPPET_MAX_CHARS,
-    )
-    rag_service = RagService(
-        retriever=retriever,
-        assembler=assembler,
-        generator=generator,
-        refusal_min_score=min_score,
+    rag_service = build_rag_service(
+        settings,
+        session_factory=session_factory,
+        embedder=embedder,
+        reranker=reranker,
+        llm_client=LLMClient(llm),
+        overrides=overrides,
     )
     judge_eval = NativeJudgeEvaluator(LLMClient(judge_llm)) if judge_llm is not None else None
     loaded_plan = load_corpus_plan(plan) if plan is not None and plan.exists() else None
@@ -1020,6 +1070,15 @@ def eval_run(
         typer.echo(f"  Config Hash : {report.config_hash[:12]}")
         for warn in report.warnings:
             typer.secho(f"  WARNING: {warn}", fg=typer.colors.YELLOW)
+        if report.failed_items:
+            for failure in report.failed_items:
+                typer.secho(
+                    f"  FAILED {failure.id}: {failure.error_type}: {failure.message}",
+                    fg=typer.colors.RED,
+                    err=True,
+                )
+            # The report is written, but a run with failed items must not look successful.
+            raise typer.Exit(code=1)
 
     try:
         asyncio.run(_run())
@@ -1205,3 +1264,31 @@ def auth_issue_token(
 
 if __name__ == "__main__":
     app()
+
+
+@auth_app.command(name="purge-guests")
+def auth_purge_guests(
+    older_than_hours: int | None = typer.Option(
+        None,
+        "--older-than-hours",
+        min=1,
+        help="Only purge guest workspaces older than this (default: GUEST_RETENTION_HOURS)",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Report counts without deleting"),
+) -> None:
+    """Delete expired anonymous guest workspaces (hubs, documents, chunks, conversations)."""
+    from datetime import UTC, datetime, timedelta
+
+    from kb.db.repositories import purge_guest_workspaces
+
+    settings = get_settings()
+    hours = older_than_hours or settings.GUEST_RETENTION_HOURS
+    cutoff = datetime.now(UTC) - timedelta(hours=hours)
+
+    async def _purge() -> tuple[int, int]:
+        async with session_scope() as session:
+            return await purge_guest_workspaces(session, cutoff, dry_run=dry_run)
+
+    hubs, docs = asyncio.run(_purge())
+    verb = "Would delete" if dry_run else "Deleted"
+    typer.echo(f"{verb} {hubs} guest hub(s) and {docs} document(s) older than {hours}h.")

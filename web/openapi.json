@@ -934,7 +934,7 @@
     },
     "/health/ready": {
       "get": {
-        "description": "Readiness probe verifying Postgres and Redis connectivity without leaking details.",
+        "description": "Readiness probe verifying Postgres, Redis and LLM connectivity without leaking details.",
         "operationId": "health_ready_health_ready_get",
         "responses": {
           "200": {
@@ -1473,6 +1473,55 @@
           }
         },
         "summary": "Upload Hub Document",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/v1/hubs/{hub_id}/documents/{document_id}": {
+      "delete": {
+        "description": "Soft-delete a document: it stops being retrievable and disappears from listings.\n\nThe document must be visible to the caller through the shared SQL access filter (same\nhub, org and ACL tags), otherwise the answer is the usual 404. Global-scope documents\nneed the admin role. Rows are kept (see ``DocumentRepository.soft_delete``).",
+        "operationId": "delete_hub_document_v1_hubs__hub_id__documents__document_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target hub UUID",
+            "in": "path",
+            "name": "hub_id",
+            "required": true,
+            "schema": {
+              "description": "Target hub UUID",
+              "format": "uuid",
+              "title": "Hub Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Hub Document",
         "tags": [
           "documents"
         ]

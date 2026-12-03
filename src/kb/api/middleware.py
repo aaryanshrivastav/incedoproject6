@@ -148,10 +148,16 @@ def register_middleware(app: FastAPI, settings: Settings) -> None:
     """Attach CORS, body limit, request ID, security headers, and access logging middleware."""
     origins = [o.strip() for o in settings.CORS_ALLOW_ORIGINS.split(",") if o.strip()]
 
-    # Order: outermost runs first on request, last on response.
-    # 1. RequestContextAndSecurityMiddleware sets request_id & security headers
-    # 2. BodySizeLimitMiddleware enforces max payload size
-    # 3. CORSMiddleware handles preflight & origin headers
+    # Starlette wraps in reverse: the LAST middleware added is the OUTERMOST.
+    # Order, outermost first: CORS, request context and security headers, body-size limit.
+    # CORS must be outermost so early rejections (413 from the body limit) still carry
+    # Access-Control-* headers and the browser shows the real error, not a network error.
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=settings.MAX_REQUEST_BYTES,
+        max_upload_bytes=settings.MAX_UPLOAD_BYTES,
+    )
+    app.add_middleware(RequestContextAndSecurityMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
@@ -166,9 +172,3 @@ def register_middleware(app: FastAPI, settings: Settings) -> None:
             "X-RateLimit-Reset",
         ],
     )
-    app.add_middleware(
-        BodySizeLimitMiddleware,
-        max_bytes=settings.MAX_REQUEST_BYTES,
-        max_upload_bytes=settings.MAX_UPLOAD_BYTES,
-    )
-    app.add_middleware(RequestContextAndSecurityMiddleware)

@@ -1,0 +1,52 @@
+"""Unit tests for LOG_LEVEL being applied to the kb loggers (audit M10)."""
+
+import logging
+from collections.abc import Iterator
+
+import pytest
+
+from kb.logging_config import configure_logging
+
+
+@pytest.fixture
+def restore_kb_logger() -> Iterator[None]:
+    """Put the kb logger back the way it was, so other tests are not affected."""
+    logger = logging.getLogger("kb")
+    before = logger.level
+    yield
+    logger.setLevel(before)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"), [("debug", logging.DEBUG), (" warning ", logging.WARNING)]
+)
+def test_level_is_applied_case_and_space_insensitively(
+    name: str, expected: int, restore_kb_logger: None
+) -> None:
+    """LOG_LEVEL values are normalised, then applied to the kb logger hierarchy."""
+    configure_logging(name)
+    assert logging.getLogger("kb").level == expected
+    assert logging.getLogger("kb.retrieval.hybrid").getEffectiveLevel() == expected
+
+
+def test_unknown_level_fails_fast(restore_kb_logger: None) -> None:
+    """A typo in LOG_LEVEL is rejected with a message naming the valid levels."""
+    with pytest.raises(ValueError, match="LOG_LEVEL must be one of"):
+        configure_logging("VERBOSE")
+
+
+def test_create_app_applies_log_level(restore_kb_logger: None) -> None:
+    """Building the app applies LOG_LEVEL from settings."""
+    from kb.api.app import create_app
+    from kb.config import Settings
+    from kb.llm.fakes import FakeEmbedder
+
+    settings = Settings(
+        DATABASE_URL="postgresql+psycopg://u:p@localhost:5432/db",
+        REDIS_URL="redis://localhost:6379/0",
+        JWT_SECRET="test-secret-key-minimum-32-chars",
+        EMBEDDING_DIM=768,
+        LOG_LEVEL="ERROR",
+    )
+    create_app(settings, embedder=FakeEmbedder(dimension=768))
+    assert logging.getLogger("kb").level == logging.ERROR

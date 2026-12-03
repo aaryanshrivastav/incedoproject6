@@ -50,28 +50,29 @@ def calibrate_report(
     observed_scores = sorted(
         {round(r.top_score, 6) for r in report.items if r.top_score is not None}
     )
-    candidates = [0.0] + [s for s in observed_scores if s > 0.0]
+    # Scores can be negative (cross-encoder logits), so every observed score is a candidate.
+    # "No gating" is an explicit point below the lowest score, not the literal value 0.0.
+    candidates = list(observed_scores)
     if observed_scores:
+        candidates.insert(0, round(observed_scores[0] - 1.0, 6))
         candidates.append(round(observed_scores[-1] + 0.05, 6))
+    else:
+        candidates = [0.0]
 
     points: list[CalibrationPoint] = []
     for thresh in candidates:
-        # Simulate gating: item is refused if top_score is None or top_score < thresh
-        # (for thresh == 0.0, gating is disabled and only empty context refuses)
+        # Simulate the service gate: refuse if top_score is None or top_score < thresh,
+        # for any sign of threshold (the no-gating point sits below every observed score).
         if answerable:
             false_ref = sum(
-                1
-                for r in answerable
-                if r.top_score is None or (thresh > 0.0 and r.top_score < thresh)
+                1 for r in answerable if r.top_score is None or r.top_score < thresh
             ) / len(answerable)
         else:
             false_ref = 0.0
 
         if should_refuse:
             missed_ref = sum(
-                1
-                for r in should_refuse
-                if r.top_score is not None and (thresh == 0.0 or r.top_score >= thresh)
+                1 for r in should_refuse if r.top_score is not None and r.top_score >= thresh
             ) / len(should_refuse)
         else:
             missed_ref = 0.0

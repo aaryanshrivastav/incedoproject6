@@ -27,6 +27,20 @@ def _context_ids(bundle: ContextBundle) -> list[UUID]:
     return [item.chunk_id for item in bundle.items]
 
 
+def _declared_citations(parsed: dict[str, Any]) -> list[str]:
+    """Read the model's ``citations`` field defensively: it is untrusted and may be any type.
+
+    A list yields its non-null items as strings, a lone string is one reference, and anything
+    else (number, bool, object) yields none. Resolution against the context happens later.
+    """
+    raw = parsed.get("citations")
+    if isinstance(raw, str):
+        return [raw]
+    if isinstance(raw, list):
+        return [str(c) for c in raw if c is not None]
+    return []
+
+
 INVALID_OUTPUT_MESSAGE = "Failed to generate a valid structured response."
 UNCITED_MESSAGE = "Refused: insufficient citation grounding in reference documents."
 
@@ -175,7 +189,7 @@ class Generator:
         context_ids = _context_ids(bundle)
         context_block = render_context(bundle)
         user_prompt = f"{context_block}\n\nUser Question:\n{question}"
-        model_name = getattr(self.client._llm, "model_name", "unknown")
+        model_name = self.client.model_name
 
         extractor = AnswerStreamExtractor()
         raw_parts: list[str] = []
@@ -278,7 +292,7 @@ class Generator:
 
         # 4. Extract and validate citations
         raw_answer = str(parsed.get("answer") or "")
-        raw_citations = [str(c) for c in (parsed.get("citations") or [])]
+        raw_citations = _declared_citations(parsed)
         sanitized_answer, valid_ids, invalid_ids = extract_and_validate_citations(
             raw_answer, raw_citations, label_map
         )
@@ -315,7 +329,7 @@ class Generator:
                         )
 
                     retry_raw_answer = str(retry_parsed.get("answer") or "")
-                    retry_raw_citations = [str(c) for c in (retry_parsed.get("citations") or [])]
+                    retry_raw_citations = _declared_citations(retry_parsed)
                     sanitized_answer, valid_ids, invalid_ids = extract_and_validate_citations(
                         retry_raw_answer, retry_raw_citations, label_map
                     )

@@ -9,6 +9,7 @@ export interface DocumentsTableProps {
   items: DocumentItem[];
   canEdit: boolean;
   onEditAccess: (doc: DocumentItem) => void;
+  onDelete: (doc: DocumentItem) => void;
   hasPrevious: boolean;
   hasNext: boolean;
   onPrevious: () => void;
@@ -25,6 +26,7 @@ export function DocumentsTable({
   items,
   canEdit,
   onEditAccess,
+  onDelete,
   hasPrevious,
   hasNext,
   onPrevious,
@@ -92,9 +94,14 @@ export function DocumentsTable({
       header: "Actions",
       align: "right",
       render: (doc) => (
-        <Button variant="secondary" size="sm" onClick={() => onEditAccess(doc)}>
-          Edit access
-        </Button>
+        <div className="flex items-center justify-end gap-2">
+          <Button variant="secondary" size="sm" onClick={() => onEditAccess(doc)}>
+            Edit access
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => onDelete(doc)}>
+            Delete
+          </Button>
+        </div>
       ),
     });
   }

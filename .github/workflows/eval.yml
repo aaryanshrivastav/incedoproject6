@@ -107,10 +107,10 @@ jobs:
         run: uv sync --all-groups
 
       - name: Setup evaluation corpus
-        run: uv run kb eval setup --plan eval/golden/corpus_plan.json --root data/raw/sample
+        run: uv run kb eval setup --plan eval/golden/corpus_plan.json --root data/raw/sample --allow-remote-db
 
       - name: Run evaluation suite
-        run: uv run kb eval run --golden eval/golden/golden.jsonl --out eval/reports
+        run: uv run kb eval run --golden eval/golden/golden.jsonl --out eval/reports --allow-remote-db
 
       - name: Run regression gate
         run: |

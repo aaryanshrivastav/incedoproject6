@@ -24,6 +24,7 @@ from kb.evaluation.metrics.behavior import BehaviorObservation, compute_behavior
 from kb.evaluation.metrics.judge import ItemJudgeResults, JudgeMetric
 from kb.evaluation.metrics.retrieval import compute_item_retrieval_metrics
 from kb.evaluation.resolve import resolve_item
+from kb.rag.factory import pipeline_configs
 from kb.rag.service import RagService
 
 
@@ -59,6 +60,15 @@ class ItemEvalRecord(BaseModel):
     judge: ItemJudgeResults | None = None
 
 
+class FailedItem(BaseModel):
+    """A golden item whose evaluation raised, recorded instead of aborting the whole run."""
+
+    id: str
+    type: GoldenType
+    error_type: str
+    message: str
+
+
 class EvalReport(BaseModel):
     """Complete evaluation run report saved as report.json and rendered to report.md."""
 
@@ -77,6 +87,9 @@ class EvalReport(BaseModel):
     per_type_metrics: dict[str, dict[str, float | int | None]] = Field(default_factory=dict)
     invalid_metrics: list[str] = Field(default_factory=list)
     items: list[ItemEvalRecord] = Field(default_factory=list)
+    # Items that raised during evaluation. They are excluded from every metric, so a report
+    # with any failed item cannot pass the gate or be promoted to a baseline.
+    failed_items: list[FailedItem] = Field(default_factory=list)
 
 
 def parse_set_overrides(set_args: list[str]) -> dict[str, Any]:
@@ -110,22 +123,7 @@ def apply_config_overrides(
     overrides: dict[str, Any],
 ) -> tuple[RetrievalConfig, RerankConfig, ContextConfig, float]:
     """Build in-memory RetrievalConfig, RerankConfig, ContextConfig, and refusal_min_score."""
-    ret = RetrievalConfig(
-        vector_k=int(overrides.get("retrieval.vector_k", settings.RETRIEVAL_VECTOR_K)),
-        fts_k=int(overrides.get("retrieval.fts_k", settings.RETRIEVAL_FTS_K)),
-        fused_k=int(overrides.get("retrieval.fused_k", settings.RETRIEVAL_FUSED_K)),
-        rrf_k=settings.RETRIEVAL_RRF_K,
-        hnsw_ef_search=settings.RETRIEVAL_HNSW_EF_SEARCH,
-    )
-    rerank = RerankConfig(
-        enabled=bool(overrides.get("rerank.enabled", settings.RERANK_ENABLED)),
-        top_n=int(overrides.get("rerank.top_n", settings.RERANK_TOP_N)),
-    )
-    ctx = ContextConfig(
-        budget_tokens=int(overrides.get("context.budget_tokens", settings.CONTEXT_BUDGET_TOKENS)),
-    )
-    min_score = float(overrides.get("refusal.min_score", settings.REFUSAL_MIN_SCORE))
-    return ret, rerank, ctx, min_score
+    return pipeline_configs(settings, overrides)
 
 
 def compute_eval_config_hash(
@@ -347,7 +345,37 @@ async def run_evaluation(
             )
             return rec, obs
 
-    pairs = await asyncio.gather(*[_eval_one(item) for item in items])
+    async def _eval_one_safe(
+        item: GoldenItem,
+    ) -> tuple[ItemEvalRecord, BehaviorObservation] | FailedItem:
+        """Isolate one item's failure so a single timeout cannot discard the whole run."""
+        try:
+            return await _eval_one(item)
+        except Exception as exc:  # noqa: BLE001 - recorded in the report, never swallowed
+            return FailedItem(
+                id=item.id,
+                type=item.type,
+                error_type=type(exc).__name__,
+                message=str(exc)[:300],
+            )
+
+    outcomes = await asyncio.gather(*[_eval_one_safe(item) for item in items])
+    pairs = [o for o in outcomes if not isinstance(o, FailedItem)]
+    failed_items = sorted(
+        (o for o in outcomes if isinstance(o, FailedItem)), key=lambda failure: failure.id
+    )
+    if not pairs:
+        first = failed_items[0]
+        raise ValueError(
+            f"All {len(items)} items failed to evaluate. First error ({first.id}): "
+            f"{first.error_type}: {first.message}"
+        )
+    if failed_items:
+        warnings.append(
+            f"{len(failed_items)} of {len(items)} items FAILED and are excluded from every "
+            f"metric ({', '.join(f.id for f in failed_items)}). This report cannot pass the "
+            "gate or be promoted to a baseline."
+        )
     pairs_sorted = sorted(pairs, key=lambda pair: pair[0].id)
     records = [p[0] for p in pairs_sorted]
     observations = [p[1] for p in pairs_sorted]
@@ -465,6 +493,7 @@ async def run_evaluation(
         per_type_metrics=per_type,
         invalid_metrics=invalid_metrics,
         items=records,
+        failed_items=failed_items,
     )
 
     report_dir = out_dir / f"{ts_str}-{cfg_hash[:8]}"
@@ -494,6 +523,12 @@ def render_report_markdown(report: EvalReport) -> str:
         lines.append("## Warnings")
         for w in report.warnings:
             lines.append(f"- **WARNING**: {w}")
+        lines.append("")
+
+    if report.failed_items:
+        lines.append(f"## Failed Items ({len(report.failed_items)})")
+        for f in report.failed_items:
+            lines.append(f"- `{f.id}` ({f.type.value}): `{f.error_type}`: {f.message}")
         lines.append("")
 
     lines.extend(

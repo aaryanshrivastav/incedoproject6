@@ -85,6 +85,10 @@ async def _scoped_session(
             raise
 
 
+# Formats a directory ingest collects. Only formats with a parser belong here (".txt" has none).
+DIRECTORY_SUFFIXES: frozenset[str] = frozenset({".pdf", ".docx", ".html", ".htm", ".csv", ".xlsx"})
+
+
 class IngestionPipeline:
     """Orchestrates parsing, normalization, chunking, caching, embedding, and atomic storage."""
 
@@ -117,6 +121,48 @@ class IngestionPipeline:
                 pass
         return resolved.as_uri()
 
+    async def _fail(
+        self,
+        request: IngestRequest,
+        source_uri: str,
+        title: str,
+        reason: str,
+        message: str | None = None,
+    ) -> IngestResult:
+        """Record a failed document and return the FAILED result: the one failure path.
+
+        Every failure (parse, empty, embedding) persists the failed document in its own
+        transaction AND links it to the requested hub, so it shows in that hub's failed list.
+
+        Args:
+            request: The ingest request being processed.
+            source_uri: Canonical source URI of the file.
+            title: Title to store for the failed document.
+            reason: Failure reason stored on the document.
+            message: Detail returned on the result when it should be richer than ``reason``.
+        """
+        async with _scoped_session(self.session_factory) as session:
+            hub = await HubRepository(session).get_or_create(request.org_id, request.hub_name)
+            doc_repo = DocumentRepository(session)
+            failed_doc = await doc_repo.record_failure(
+                org_id=request.org_id,
+                source_uri=source_uri,
+                title=title,
+                scope=request.scope.value,
+                acl_tags=request.acl_tags,
+                reason=reason,
+            )
+            await doc_repo.add_to_hub(failed_doc.id, hub.id)
+
+        return IngestResult(
+            status=IngestStatus.FAILED,
+            source_uri=source_uri,
+            document_id=failed_doc.id,
+            version=failed_doc.version,
+            chunks_created=0,
+            reason=message if message is not None else reason,
+        )
+
     async def ingest_file(self, path: Path, request: IngestRequest) -> IngestResult:
         """Ingest a single document file idempotently into the knowledge repository."""
         source_uri = (
@@ -130,51 +176,14 @@ class IngestionPipeline:
             parser = get_parser(path)
             parsed = parser.parse(path)
         except ParseError as pe:
-            # Record failed document in its own transaction (Invariant: failure is persisted)
-            async with _scoped_session(self.session_factory) as session:
-                hub_repo = HubRepository(session)
-                doc_repo = DocumentRepository(session)
-                hub = await hub_repo.get_or_create(request.org_id, request.hub_name)
-                failed_doc = await doc_repo.record_failure(
-                    org_id=request.org_id,
-                    source_uri=source_uri,
-                    title=path.name,
-                    scope=request.scope.value,
-                    acl_tags=request.acl_tags,
-                    reason=pe.reason.value,
-                )
-                await doc_repo.add_to_hub(failed_doc.id, hub.id)
-
-            return IngestResult(
-                status=IngestStatus.FAILED,
-                source_uri=source_uri,
-                document_id=failed_doc.id,
-                version=failed_doc.version,
-                chunks_created=0,
-                reason=pe.reason.value,
-            )
+            return await self._fail(request, source_uri, path.name, pe.reason.value)
         except Exception as e:
-            async with _scoped_session(self.session_factory) as session:
-                hub_repo = HubRepository(session)
-                doc_repo = DocumentRepository(session)
-                hub = await hub_repo.get_or_create(request.org_id, request.hub_name)
-                failed_doc = await doc_repo.record_failure(
-                    org_id=request.org_id,
-                    source_uri=source_uri,
-                    title=path.name,
-                    scope=request.scope.value,
-                    acl_tags=request.acl_tags,
-                    reason=FailureReason.PARSE_ERROR.value,
-                )
-                await doc_repo.add_to_hub(failed_doc.id, hub.id)
-
-            return IngestResult(
-                status=IngestStatus.FAILED,
-                source_uri=source_uri,
-                document_id=failed_doc.id,
-                version=failed_doc.version,
-                chunks_created=0,
-                reason=f"parse_error: {e}",
+            return await self._fail(
+                request,
+                source_uri,
+                path.name,
+                FailureReason.PARSE_ERROR.value,
+                f"parse_error: {e}",
             )
 
         doc_hash = document_content_hash(parsed)
@@ -226,24 +235,7 @@ class IngestionPipeline:
         # 4. Generate Chunk Drafts
         chunk_drafts = chunk(parsed, self.chunk_config, self.token_counter)
         if not chunk_drafts:
-            async with _scoped_session(self.session_factory) as session:
-                doc_repo = DocumentRepository(session)
-                failed_doc = await doc_repo.record_failure(
-                    org_id=request.org_id,
-                    source_uri=source_uri,
-                    title=parsed.title,
-                    scope=request.scope.value,
-                    acl_tags=request.acl_tags,
-                    reason=FailureReason.EMPTY.value,
-                )
-            return IngestResult(
-                status=IngestStatus.FAILED,
-                source_uri=source_uri,
-                document_id=failed_doc.id,
-                version=failed_doc.version,
-                chunks_created=0,
-                reason=FailureReason.EMPTY.value,
-            )
+            return await self._fail(request, source_uri, parsed.title, FailureReason.EMPTY.value)
 
         # 5. Embedding with Hash-Based Reuse (Happens BEFORE the write transaction opens)
         all_chunk_hashes = [d.content_hash for d in chunk_drafts]
@@ -279,48 +271,20 @@ class IngestionPipeline:
                 try:
                     vectors = await self.embedder.embed(batch)
                 except Exception as e:
-                    async with _scoped_session(self.session_factory) as session:
-                        doc_repo = DocumentRepository(session)
-                        failed_doc = await doc_repo.record_failure(
-                            org_id=request.org_id,
-                            source_uri=source_uri,
-                            title=parsed.title,
-                            scope=request.scope.value,
-                            acl_tags=request.acl_tags,
-                            reason="embed_error",
-                        )
-                    return IngestResult(
-                        status=IngestStatus.FAILED,
-                        source_uri=source_uri,
-                        document_id=failed_doc.id,
-                        version=failed_doc.version,
-                        chunks_created=0,
-                        reason=f"embed_error: {e}",
+                    return await self._fail(
+                        request, source_uri, parsed.title, "embed_error", f"embed_error: {e}"
                     )
 
                 # Validate vector dimension (Invariant: correct vector size)
                 for h, vec in zip(batch_hashes, vectors, strict=True):
                     if len(vec) != self.embedder.dimension:
-                        async with _scoped_session(self.session_factory) as session:
-                            doc_repo = DocumentRepository(session)
-                            failed_doc = await doc_repo.record_failure(
-                                org_id=request.org_id,
-                                source_uri=source_uri,
-                                title=parsed.title,
-                                scope=request.scope.value,
-                                acl_tags=request.acl_tags,
-                                reason="embed_error",
-                            )
-                        return IngestResult(
-                            status=IngestStatus.FAILED,
-                            source_uri=source_uri,
-                            document_id=failed_doc.id,
-                            version=failed_doc.version,
-                            chunks_created=0,
-                            reason=(
-                                f"embed_error: vector dimension {len(vec)} "
-                                f"!= expected {self.embedder.dimension}"
-                            ),
+                        return await self._fail(
+                            request,
+                            source_uri,
+                            parsed.title,
+                            "embed_error",
+                            f"embed_error: vector dimension {len(vec)} "
+                            f"!= expected {self.embedder.dimension}",
                         )
                     newly_computed_embeddings[h] = vec
 
@@ -353,13 +317,15 @@ class IngestionPipeline:
 
             hub = await hub_repo.get_or_create(request.org_id, request.hub_name)
 
+            # Versions count every row for the source, whatever its status: a source whose
+            # earlier versions were superseded or soft-deleted must not restart at 1
+            # (that violates uq_documents_org_source_version).
+            new_version = await doc_repo.next_version(request.org_id, source_uri)
             if active_doc is not None:
-                new_version = await doc_repo.next_version(request.org_id, source_uri)
                 await doc_repo.mark_superseded(active_doc.id)
                 await chunk_repo.deactivate_for_document(active_doc.id)
                 status = IngestStatus.UPDATED
             else:
-                new_version = 1
                 status = IngestStatus.CREATED
 
             new_doc = await doc_repo.create(
@@ -397,9 +363,8 @@ class IngestionPipeline:
         if path.is_file():
             files_to_process.append(path)
         else:
-            supported_suffixes = {".pdf", ".docx", ".html", ".htm", ".csv", ".xlsx", ".txt"}
             for p in sorted(path.rglob("*")):
-                if p.is_file() and p.suffix.lower() in supported_suffixes:
+                if p.is_file() and p.suffix.lower() in DIRECTORY_SUFFIXES:
                     files_to_process.append(p)
 
         created = 0

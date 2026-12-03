@@ -48,7 +48,11 @@ class RagService:
         self.refusal_min_score = refusal_min_score
 
         if self.refusal_min_score == 0.0:
-            logger.warning("REFUSAL_MIN_SCORE is 0.0: relevance-based refusal gating is disabled.")
+            logger.warning(
+                "REFUSAL_MIN_SCORE is 0.0: candidates scoring below 0.0 are still refused. "
+                "Gating is only off when the threshold is below the lowest score you need to keep "
+                "(cross-encoder logits can be negative; see docs/EXPERIMENTS_D4_D5.md)."
+            )
 
     def _precheck(self, bundle: ContextBundle) -> AnswerResult | None:
         """Return a refusal when the context cannot support an answer, else None.
@@ -64,7 +68,7 @@ class RagService:
             when relevance gating is on (``refusal_min_score`` > 0) and the best score is
             missing or below it, otherwise None.
         """
-        model_name = getattr(self.generator.client._llm, "model_name", "unknown")
+        model_name = self.generator.client.model_name
 
         if not bundle.items:
             logger.info("Pre-check refusal: no eligible context found for query.")

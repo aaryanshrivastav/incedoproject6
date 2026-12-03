@@ -20,6 +20,7 @@ from kb.api.app import create_app
 from kb.api.auth import get_auth_context, issue_hs256_token
 from kb.api.deps import HubAccess, hub_access
 from kb.config import Settings
+from kb.llm.fakes import FakeLLM
 from tests.integration.helpers import create_test_hub
 
 _TEST_SECRET = "test-secret-key-minimum-32-chars-long"
@@ -471,7 +472,9 @@ async def test_production_config_validation_and_health_ready(
     )
     sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
     redis_client = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
-    app_prod = create_app(prod_settings, session_factory=sf, redis_client=redis_client)
+    app_prod = create_app(
+        prod_settings, session_factory=sf, redis_client=redis_client, llm=FakeLLM()
+    )
 
     try:
         async with httpx.AsyncClient(
@@ -482,11 +485,16 @@ async def test_production_config_validation_and_health_ready(
 
             r_ready = await client.get("/health/ready")
             assert r_ready.status_code == 200
-            assert r_ready.json() == {"status": "ok", "checks": {"postgres": "ok", "redis": "ok"}}
+            assert r_ready.json() == {
+                "status": "ok",
+                "checks": {"postgres": "ok", "redis": "ok", "llm": "ok"},
+            }
 
         # /health/ready fails closed when Redis is unreachable, with no internals
         bad_redis = aioredis.from_url("redis://localhost:6399/0", decode_responses=True)
-        app_bad_redis = create_app(prod_settings, session_factory=sf, redis_client=bad_redis)
+        app_bad_redis = create_app(
+            prod_settings, session_factory=sf, redis_client=bad_redis, llm=FakeLLM()
+        )
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app_bad_redis), base_url="http://test"
         ) as c_bad:
@@ -494,7 +502,7 @@ async def test_production_config_validation_and_health_ready(
             assert r_fail.status_code == 503
             assert r_fail.json() == {
                 "status": "fail",
-                "checks": {"postgres": "ok", "redis": "fail"},
+                "checks": {"postgres": "ok", "redis": "fail", "llm": "ok"},
             }
         await bad_redis.aclose()
     finally:

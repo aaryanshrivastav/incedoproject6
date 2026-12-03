@@ -19,21 +19,13 @@ from sqlalchemy.ext.asyncio import (
 from kb.config import get_settings
 
 
-@lru_cache(maxsize=1)
-def get_engine() -> AsyncEngine:
-    """Return cached asynchronous SQLAlchemy engine."""
-    settings = get_settings()
-    return create_async_engine(
-        settings.DATABASE_URL,
-        echo=False,
-        pool_pre_ping=True,
-    )
+def create_engine(database_url: str) -> AsyncEngine:
+    """Create an asynchronous engine: the one place engine options are chosen."""
+    return create_async_engine(database_url, echo=False, pool_pre_ping=True)
 
 
-@lru_cache(maxsize=1)
-def get_session_factory() -> async_sessionmaker[AsyncSession]:
-    """Return cached asynchronous session factory."""
-    engine = get_engine()
+def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    """Create the session factory used everywhere (explicit flush/commit, no expiry)."""
     return async_sessionmaker(
         bind=engine,
         class_=AsyncSession,
@@ -41,6 +33,18 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
         autocommit=False,
         autoflush=False,
     )
+
+
+@lru_cache(maxsize=1)
+def get_engine() -> AsyncEngine:
+    """Return the cached engine for ``DATABASE_URL`` (CLI and scripts)."""
+    return create_engine(get_settings().DATABASE_URL)
+
+
+@lru_cache(maxsize=1)
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """Return the cached session factory bound to the cached engine."""
+    return create_session_factory(get_engine())
 
 
 @asynccontextmanager

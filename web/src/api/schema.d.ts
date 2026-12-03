@@ -33,7 +33,7 @@ export interface paths {
         };
         /**
          * Health Ready
-         * @description Readiness probe verifying Postgres and Redis connectivity without leaking details.
+         * @description Readiness probe verifying Postgres, Redis and LLM connectivity without leaking details.
          */
         get: operations["health_ready_health_ready_get"];
         put?: never;
@@ -227,6 +227,30 @@ export interface paths {
          */
         post: operations["upload_hub_document_v1_hubs__hub_id__documents_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hubs/{hub_id}/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Hub Document
+         * @description Soft-delete a document: it stops being retrievable and disappears from listings.
+         *
+         *     The document must be visible to the caller through the shared SQL access filter (same
+         *     hub, org and ACL tags), otherwise the answer is the usual 404. Global-scope documents
+         *     need the admin role. Rows are kept (see ``DocumentRepository.soft_delete``).
+         */
+        delete: operations["delete_hub_document_v1_hubs__hub_id__documents__document_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1072,6 +1096,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DocumentUploadResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_hub_document_v1_hubs__hub_id__documents__document_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+                /** @description Target hub UUID */
+                hub_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

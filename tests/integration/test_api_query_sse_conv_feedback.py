@@ -958,6 +958,16 @@ async def test_authorization_matrix_all_routes(db_session: AsyncSession) -> None
                     "other_org": 404,
                     "no_hub": 404,
                 },
+                # Keep DELETE last: the editor's 204 removes the document the other routes use,
+                # so the admin that follows sees the same 404 as any caller without access.
+                ("DELETE", "/v1/hubs/{hub_id}/documents/{document_id}"): {
+                    "anon": 401,
+                    "reader": 403,
+                    "editor": 204,
+                    "admin": 404,
+                    "other_org": 404,
+                    "no_hub": 404,
+                },
             }
 
             # Verify every registered route is covered by the matrix

@@ -18,7 +18,7 @@ async def health() -> dict[str, str]:
 
 @router.get("/health/ready")
 async def health_ready(request: Request) -> JSONResponse:
-    """Readiness probe verifying Postgres and Redis connectivity without leaking details."""
+    """Readiness probe verifying Postgres, Redis and LLM connectivity without leaking details."""
     pg_ok = False
     redis_ok = False
 
@@ -37,12 +37,18 @@ async def health_ready(request: Request) -> JSONResponse:
     except Exception:
         redis_ok = False
 
-    all_ok = pg_ok and redis_ok
+    try:
+        llm_ok = await request.app.state.llm_client.health_check()
+    except Exception:
+        llm_ok = False
+
+    all_ok = pg_ok and redis_ok and llm_ok
     payload = {
         "status": "ok" if all_ok else "fail",
         "checks": {
             "postgres": "ok" if pg_ok else "fail",
             "redis": "ok" if redis_ok else "fail",
+            "llm": "ok" if llm_ok else "fail",
         },
     }
     return JSONResponse(status_code=200 if all_ok else 503, content=payload)

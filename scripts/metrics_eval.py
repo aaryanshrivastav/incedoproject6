@@ -14,18 +14,12 @@ from sqlalchemy import select
 from kb.config import get_settings
 from kb.db.models import ChunkModel, DocumentModel
 from kb.db.session import get_session_factory
-from kb.domain.retrieval import ContextConfig, RerankConfig, RetrievalConfig
 from kb.evaluation.metrics.ingestion import compute_chunk_token_stats, compute_latency_stats
 from kb.evaluation.metrics.ocr import evaluate_ocr_samples
 from kb.evaluation.runner import run_evaluation
-from kb.generation.generator import Generator
 from kb.llm.client import LLMClient
 from kb.llm.factory import build_embedder, build_llm, build_reranker
-from kb.rag.service import RagService
-from kb.retrieval.context import ContextAssembler
-from kb.retrieval.hybrid import HybridRetriever
-from kb.retrieval.rerank import RerankStage
-from kb.retrieval.retriever import Retriever
+from kb.rag.factory import build_rag_service, pipeline_configs
 
 
 async def main() -> None:
@@ -76,24 +70,20 @@ async def main() -> None:
     golden_path = Path("eval/golden/golden.jsonl")
     out_dir = Path("eval/reports/ablations")
 
-    configs = [
-        ("no_rerank", RerankConfig(enabled=False, top_n=8), ContextConfig()),
-        ("rerank", RerankConfig(enabled=True, top_n=8), ContextConfig()),
-    ]
+    configs = [("no_rerank", False), ("rerank", True)]
 
     print("\n=== 3. Retrieval & Rerank Ablation Sweep ===")
-    for label, rerank_cfg, ctx_cfg in configs:
-        ret_cfg = RetrievalConfig(
-            vector_k=settings.RETRIEVAL_VECTOR_K,
-            fts_k=settings.RETRIEVAL_FTS_K,
-            fused_k=settings.RETRIEVAL_FUSED_K,
-            rrf_k=settings.RETRIEVAL_RRF_K,
+    for label, rerank_on in configs:
+        overrides = {"rerank.enabled": rerank_on, "rerank.top_n": 8}
+        ret_cfg, rerank_cfg, ctx_cfg, min_score = pipeline_configs(settings, overrides)
+        svc = build_rag_service(
+            settings,
+            session_factory=sf,
+            embedder=embedder,
+            reranker=reranker,
+            llm_client=LLMClient(llm),
+            overrides=overrides,
         )
-        hybrid = HybridRetriever(sf, embedder, config=ret_cfg)
-        retriever = Retriever(hybrid, RerankStage(reranker, config=rerank_cfg))
-        assembler = ContextAssembler(config=ctx_cfg)
-        gen = Generator(LLMClient(llm), on_uncited=settings.ON_UNCITED)
-        svc = RagService(retriever, assembler, gen, refusal_min_score=settings.REFUSAL_MIN_SCORE)
 
         t0 = time.perf_counter()
         report, rdir = await run_evaluation(
@@ -105,7 +95,7 @@ async def main() -> None:
             retrieval_cfg=ret_cfg,
             rerank_cfg=rerank_cfg,
             context_cfg=ctx_cfg,
-            refusal_min_score=settings.REFUSAL_MIN_SCORE,
+            refusal_min_score=min_score,
             models={
                 "llm": settings.LLM_MODEL,
                 "embedder": settings.EMBEDDING_MODEL,

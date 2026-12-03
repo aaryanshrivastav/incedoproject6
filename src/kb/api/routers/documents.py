@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, cast, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import ARRAY, VARCHAR
@@ -448,3 +448,41 @@ async def patch_document_metadata(
         chunk_count=int(chunk_cnt),
         include_acl_tags=True,
     )
+
+
+@router.delete(
+    "/hubs/{hub_id}/documents/{document_id}",
+    status_code=204,
+    response_class=Response,
+)
+async def delete_hub_document(
+    document_id: UUID,
+    ha: HubAccess = Depends(hub_access(min_role="editor")),  # noqa: B008
+    session: AsyncSession = Depends(get_db_session),  # noqa: B008
+) -> Response:
+    """Soft-delete a document: it stops being retrievable and disappears from listings.
+
+    The document must be visible to the caller through the shared SQL access filter (same
+    hub, org and ACL tags), otherwise the answer is the usual 404. Global-scope documents
+    need the admin role. Rows are kept (see ``DocumentRepository.soft_delete``).
+    """
+    stmt = select(DocumentModel).where(
+        DocumentModel.id == document_id,
+        DocumentModel.status.in_(("active", "failed")),
+        *eligible_document_conditions(ha.access, status=None),
+    )
+    doc = (await session.execute(stmt)).scalar_one_or_none()
+    if doc is None:
+        raise ApiError(code=ErrorCode.not_found, status_code=404, message="Document not found.")
+
+    if doc.scope == DocumentScope.GLOBAL.value and not ha.auth.has_role("admin"):
+        raise ApiError(
+            code=ErrorCode.forbidden,
+            status_code=403,
+            message="Admin role is required to delete a global document.",
+        )
+
+    await DocumentRepository(session).soft_delete(doc.id)
+    await session.commit()
+    logger.info("document soft-deleted: id=%s org=%s", doc.id, ha.access.org_id)
+    return Response(status_code=204)

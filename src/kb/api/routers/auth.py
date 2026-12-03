@@ -12,13 +12,22 @@ from kb.api.errors import ApiError, ErrorCode
 from kb.api.google_auth import GoogleTokenVerifier
 from kb.api.ratelimit import rate_limit
 from kb.config import Settings
-from kb.db.repositories import HubRepository
+from kb.db.repositories import GUEST_HUB_NAME, HubRepository
 
 router = APIRouter(
     prefix="/v1/auth",
     tags=["auth"],
     dependencies=[Depends(rate_limit("ip"))],
 )
+
+
+def _guest_role(settings: Settings) -> str:
+    """Guests may upload only in local/test; anywhere else they are read-only (audit M14).
+
+    An anonymous caller must not be able to trigger parsing, OCR and embedding on a shared
+    deployment, so outside ``APP_ENV`` local/test a guest can query but not ingest.
+    """
+    return "editor" if settings.APP_ENV.strip().lower() in ("local", "test") else "reader"
 
 
 class GoogleSignInRequest(BaseModel):
@@ -59,16 +68,28 @@ async def sign_in_with_google(
     verifier: GoogleTokenVerifier = request.app.state.google_verifier
     identity = await verifier.verify(body.id_token)
 
-    org_id = uuid5(NAMESPACE_URL, f"kb:google:{identity.sub}")
-    hub = await HubRepository(session).get_or_create(org_id, "Personal")
+    shared_org = settings.shared_org_uuid
+    if shared_org is not None:
+        # Shared-org mode: everyone joins one organization and sees its hubs. The role comes
+        # from the ADMIN_EMAILS allowlist (the email is verified by the Google verifier);
+        # everyone else is a reader, so nobody can upload into shared hubs by signing in.
+        org_id = shared_org
+        hub_ids = await HubRepository(session).list_ids_for_org(org_id)
+        is_admin = identity.email is not None and identity.email.lower() in settings.admin_email_set
+        roles = ["admin"] if is_admin else ["reader"]
+    else:
+        org_id = uuid5(NAMESPACE_URL, f"kb:google:{identity.sub}")
+        hub = await HubRepository(session).get_or_create(org_id, "Personal")
+        hub_ids = [hub.id]
+        roles = ["editor"]
     await session.commit()
 
     token = issue_hs256_token(
         settings=settings,
         user_id=f"google:{identity.sub}",
         org_id=org_id,
-        hubs=[hub.id],
-        roles=["editor"],
+        hubs=hub_ids,
+        roles=roles,
         tags=[],
         ttl_seconds=settings.AUTH_SESSION_TTL_SECONDS,
     )
@@ -98,7 +119,7 @@ async def sign_in_as_guest(
 
     guest_id = uuid4()
     org_id = uuid4()
-    hub = await HubRepository(session).get_or_create(org_id, "Personal")
+    hub = await HubRepository(session).get_or_create(org_id, GUEST_HUB_NAME)
     await session.commit()
 
     token = issue_hs256_token(
@@ -106,7 +127,7 @@ async def sign_in_as_guest(
         user_id=f"guest:{guest_id}",
         org_id=org_id,
         hubs=[hub.id],
-        roles=["editor"],
+        roles=[_guest_role(settings)],
         tags=[],
         ttl_seconds=settings.AUTH_SESSION_TTL_SECONDS,
     )

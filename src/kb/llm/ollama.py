@@ -86,6 +86,22 @@ class OllamaLLM(LLMProtocol):
         """Return model identifier."""
         return self.model
 
+    async def health_check(self) -> bool:
+        """Return True when the Ollama daemon answers ``GET /api/version``.
+
+        Used by the readiness probe. It never raises and uses a short timeout, so a dead
+        daemon cannot make ``/health/ready`` hang.
+        """
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(min(self.timeout_seconds, 3.0)),
+                transport=self._transport,
+            ) as http:
+                resp = await http.get(f"{self.base_url}/api/version")
+            return resp.is_success
+        except httpx.HTTPError:
+            return False
+
     async def _post_json(self, url: str, payload: dict[str, object]) -> dict[str, Any]:
         """POST a JSON body to Ollama and return the decoded JSON reply.
 

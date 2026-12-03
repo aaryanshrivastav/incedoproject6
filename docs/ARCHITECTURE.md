@@ -97,15 +97,16 @@ Retrieval is structured in `src/kb/retrieval/`:
 
 ```
 GET    /health
-GET    /health/ready
-POST   /v1/auth/google                       (GIS ID token -> personal org/hub JWT)
-POST   /v1/auth/guest                        (isolated per-session guest org/hub JWT)
+GET    /health/ready                         (Postgres, Redis and LLM probes)
+POST   /v1/auth/google                       (GIS ID token -> personal org/hub JWT, or shared org when SHARED_ORG_ID is set)
+POST   /v1/auth/guest                        (isolated per-session guest org/hub JWT; reader-only outside local/test)
 GET    /v1/me
 GET    /v1/hubs
 POST   /v1/hubs                              (admin)
 GET    /v1/hubs/{hub_id}/documents
 POST   /v1/hubs/{hub_id}/documents           (editor+, multipart)
 PATCH  /v1/documents/{id}                    (editor+; admin for scope=global)
+DELETE /v1/hubs/{hub_id}/documents/{id}      (editor+; admin for scope=global; soft delete, 204)
 POST   /v1/hubs/{hub_id}/query               (JSON or SSE)
 GET    /v1/hubs/{hub_id}/conversations
 GET    /v1/conversations/{id}
@@ -118,6 +119,7 @@ POST   /v1/dev/token                         (local/test only)
 - **Listing (`GET /v1/hubs/{hub_id}/documents`)**: Uses `eligible_document_conditions(access)` from `src/kb/retrieval/filters.py` (sharing the exact same SQL predicate as `eligible_chunk_conditions(access)`). Supports `status`, `limit` (1–100), and keyset `cursor`. Exposes `source_name` (basename only), `restricted`, and `acl_tags` (for `editor`/`admin` only).
 - **Upload (`POST /v1/hubs/{hub_id}/documents`)**: Multipart upload (`editor+`, `upload` rate-limit bucket). Enforces `scope=global` (`admin` only) and `acl_tags` subset-of-caller-tags (unless `admin`). Sanitizes filenames, rejects disallowed extensions (`415`), streams to a per-request temp dir capped at `MAX_UPLOAD_BYTES` (`413`), stores canonical `upload://{hub_id}/{filename}`, and runs `IngestionPipeline` under `INGEST_TIMEOUT_SECONDS` (`504`).
 - **Metadata Update (`PATCH /v1/documents/{id}`)**: Updates `scope` and/or `acl_tags` in place without re-embedding or incrementing version (`editor+`; `admin` for `scope=global`). Returns `404` if the document is ineligible or not in any hub accessible to the caller.
+- **Delete (`DELETE /v1/hubs/{hub_id}/documents/{id}`)**: Soft delete (D-057). The document must pass the shared SQL access filter for the URL's hub, otherwise the uniform `404`. The row becomes `superseded` and its chunks inactive, so retrieval and listings exclude it; rows are kept so stored citations stay resolvable. Re-uploading the source creates the next version. `kb docs delete <id>` does the same from the CLI.
 
 ## API: query persistence
 

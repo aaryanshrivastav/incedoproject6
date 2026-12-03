@@ -28,6 +28,25 @@ class LLMClient:
         """Initialize client with a concrete LLMProtocol implementation."""
         self._llm = llm
 
+    @property
+    def model_name(self) -> str:
+        """Return the underlying model identifier, or "unknown" if the adapter has none."""
+        return str(getattr(self._llm, "model_name", "unknown"))
+
+    async def health_check(self) -> bool:
+        """Return whether the backing model service is reachable.
+
+        Adapters that expose an async ``health_check()`` are probed; adapters without one
+        (fakes, in-process models) count as ready. Never raises.
+        """
+        probe = getattr(self._llm, "health_check", None)
+        if probe is None:
+            return True
+        try:
+            return bool(await probe())
+        except Exception:
+            return False
+
     async def _before_call(self, prompt: str, system_prompt: str | None) -> None:
         """Hook point for input guardrails, request redaction, and trace creation."""
         # Future phases attach input guardrails and trace initialization here.

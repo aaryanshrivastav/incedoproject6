@@ -8,12 +8,7 @@ from typing import Any
 
 import redis.asyncio as aioredis
 from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import (
-    AsyncEngine,
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
-)
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from kb import __version__
 from kb.api.auth import JwtVerifier, TokenVerifier
@@ -22,16 +17,13 @@ from kb.api.google_auth import GoogleTokenVerifier, JwksGoogleVerifier
 from kb.api.middleware import register_middleware
 from kb.api.routers import auth, conversations, dev, documents, health, query, v1
 from kb.config import Settings, get_settings
+from kb.db.session import create_engine, create_session_factory
 from kb.domain.protocols import EmbedderProtocol, LLMProtocol, RerankerProtocol
-from kb.domain.retrieval import ContextConfig, RerankConfig, RetrievalConfig
-from kb.generation.generator import Generator
 from kb.llm.client import LLMClient
 from kb.llm.factory import build_embedder, build_llm, build_reranker
+from kb.logging_config import configure_logging
+from kb.rag.factory import build_rag_service
 from kb.rag.service import RagService
-from kb.retrieval.context import ContextAssembler
-from kb.retrieval.hybrid import HybridRetriever
-from kb.retrieval.rerank import RerankStage
-from kb.retrieval.retriever import Retriever
 from kb.retrieval.rewrite import QueryRewriter
 
 
@@ -55,6 +47,7 @@ def create_app(
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     cfg = settings if settings is not None else get_settings()
+    configure_logging(cfg.LOG_LEVEL)
 
     owns_engine = session_factory is None
     owns_redis = redis_client is None
@@ -63,14 +56,8 @@ def create_app(
     actual_redis = redis_client
 
     if actual_sf is None:
-        engine = create_async_engine(cfg.DATABASE_URL, echo=False, pool_pre_ping=True)
-        actual_sf = async_sessionmaker(
-            bind=engine,
-            class_=AsyncSession,
-            expire_on_commit=False,
-            autocommit=False,
-            autoflush=False,
-        )
+        engine = create_engine(cfg.DATABASE_URL)
+        actual_sf = create_session_factory(engine)
 
     if actual_redis is None:
         actual_redis = aioredis.from_url(cfg.REDIS_URL, decode_responses=True)
@@ -111,40 +98,12 @@ def create_app(
     if rag_service is not None:
         actual_rag_service = rag_service
     else:
-        hybrid = HybridRetriever(
-            actual_sf,
-            actual_embedder,
-            config=RetrievalConfig(
-                vector_k=cfg.RETRIEVAL_VECTOR_K,
-                fts_k=cfg.RETRIEVAL_FTS_K,
-                fused_k=cfg.RETRIEVAL_FUSED_K,
-                rrf_k=cfg.RETRIEVAL_RRF_K,
-                hnsw_ef_search=cfg.RETRIEVAL_HNSW_EF_SEARCH,
-            ),
-        )
-        rerank_stage = RerankStage(
-            actual_reranker,
-            config=RerankConfig(
-                enabled=cfg.RERANK_ENABLED,
-                top_n=cfg.RERANK_TOP_N,
-            ),
-        )
-        retriever = Retriever(hybrid, rerank_stage)
-        assembler = ContextAssembler(
-            config=ContextConfig(
-                budget_tokens=cfg.CONTEXT_BUDGET_TOKENS,
-            ),
-        )
-        generator = Generator(
-            llm_client,
-            on_uncited=cfg.ON_UNCITED,
-            snippet_max_chars=cfg.SNIPPET_MAX_CHARS,
-        )
-        actual_rag_service = RagService(
-            retriever=retriever,
-            assembler=assembler,
-            generator=generator,
-            refusal_min_score=cfg.REFUSAL_MIN_SCORE,
+        actual_rag_service = build_rag_service(
+            cfg,
+            session_factory=actual_sf,
+            embedder=actual_embedder,
+            reranker=actual_reranker,
+            llm_client=llm_client,
         )
 
     actual_rewriter = (
@@ -168,6 +127,7 @@ def create_app(
     )
     app.state.embedder = actual_embedder
     app.state.rag_service = actual_rag_service
+    app.state.llm_client = llm_client
     app.state.query_rewriter = actual_rewriter
 
     register_exception_handlers(app)

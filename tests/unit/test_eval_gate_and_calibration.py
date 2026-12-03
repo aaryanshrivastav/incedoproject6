@@ -12,6 +12,7 @@ from kb.evaluation.gate import evaluate_gate, save_baseline
 from kb.evaluation.golden import golden_file_hash
 from kb.evaluation.runner import (
     EvalReport,
+    FailedItem,
     ItemEvalRecord,
     MetricSummary,
     compute_eval_config_hash,
@@ -239,6 +240,72 @@ def test_calibrate_recommends_threshold_and_writes_calibration_md(tmp_path: Path
     assert res.recommended_balanced_accuracy == pytest.approx(1.0)
     assert (rdir / "calibration.md").exists()
     assert {p.name for p in rdir.iterdir()} == {"report.json", "calibration.md"}
+
+
+def test_calibrate_handles_negative_cross_encoder_scores(tmp_path: Path) -> None:
+    """Signed scores (cross-encoder logits) must yield a real threshold, not 'disabled' at 0.0.
+
+    Answerable: -0.5, -0.2, 1.0. Refusal-expected: -3.0, -1.0.
+    Threshold -0.5 answers every answerable item and refuses both refusal items (balanced acc 1.0).
+    The previous sweep skipped negative candidates, so it could only return 0.0 (false refusal
+    2/3, infeasible) and recommended nothing.
+    """
+
+    def rec(i: str, refuse: bool, score: float) -> ItemEvalRecord:
+        return ItemEvalRecord(
+            id=i,
+            type=GoldenType.unanswerable if refuse else GoldenType.factual,
+            question=i,
+            expected_refusal=refuse,
+            refused=False,
+            answer="a",
+            top_score=score,
+        )
+
+    items = [
+        rec("q-0001", False, -0.5),
+        rec("q-0002", False, -0.2),
+        rec("q-0003", False, 1.0),
+        rec("q-0004", True, -3.0),
+        rec("q-0005", True, -1.0),
+    ]
+    report = EvalReport(
+        timestamp="2026-11-26T00:00:00Z",
+        git_commit="abc",
+        config_hash="cfg",
+        golden_hash="gld",
+        config={"rerank": {"enabled": True}},
+        item_count=len(items),
+        items=items,
+    )
+    rdir = tmp_path / "neg_rep"
+    rdir.mkdir()
+    (rdir / "report.json").write_text(report.model_dump_json(indent=2), encoding="utf-8")
+
+    res = calibrate_report(rdir, max_false_refusal_rate=0.10)
+    assert res.recommended_threshold == pytest.approx(-0.5)
+    assert res.recommended_balanced_accuracy == pytest.approx(1.0)
+
+
+def test_failed_items_block_the_gate_and_baseline_promotion(tmp_path: Path) -> None:
+    """A report with failed items has metrics over only part of the set, so it must not pass."""
+    rdir = _make_report(tmp_path, config_hash="failed-items")
+    report = EvalReport.model_validate_json((rdir / "report.json").read_text(encoding="utf-8"))
+    report.failed_items = [
+        FailedItem(id="q-0002", type=GoldenType.factual, error_type="ReadTimeout", message="t")
+    ]
+    (rdir / "report.json").write_text(report.model_dump_json(indent=2), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="failed item"):
+        save_baseline(rdir, name="x", baselines_dir=tmp_path / "baselines")
+
+    res = evaluate_gate(
+        report_path=rdir,
+        baseline_path=tmp_path / "missing.json",
+        thresholds_path=Path("eval/thresholds.json"),
+    )
+    assert res.passed is False
+    assert any("failed to evaluate" in hf and "q-0002" in hf for hf in res.hard_failures)
 
 
 def test_config_hash_sensitivity(tmp_path: Path) -> None:

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  api,
   ApiError,
   apiFetch,
   clearStoredToken,
@@ -11,6 +12,7 @@ import {
 import { ChatComposer } from "../features/chat/ChatComposer";
 import { FeedbackActions } from "../features/chat/FeedbackActions";
 import { MarkdownAnswer } from "../features/chat/MarkdownAnswer";
+import { DeleteDocumentDialog } from "../features/knowledge/DeleteDocumentDialog";
 import { DocumentsTable } from "../features/knowledge/DocumentsTable";
 
 afterEach(() => {
@@ -107,6 +109,7 @@ describe("XSS safety and no invented scores", () => {
         ]}
         canEdit={false}
         onEditAccess={() => undefined}
+        onDelete={() => undefined}
         hasPrevious={false}
         hasNext={false}
         onPrevious={() => undefined}
@@ -165,5 +168,71 @@ describe("Feedback rollback and 429 countdown", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Send question" })).toBeEnabled();
+  });
+});
+
+describe("Document delete", () => {
+  const doc = {
+    id: "doc-9",
+    title: "Old policy",
+    source_name: "old.pdf",
+    scope: "hub",
+    version: 1,
+    status: "active",
+    restricted: false,
+    chunk_count: 2,
+    created_at: "2026-11-30T00:00:00Z",
+    updated_at: "2026-11-30T00:00:00Z",
+  };
+
+  it("apiFetch returns undefined for a 204 reply and deleteDocument calls the hub route", async () => {
+    setStoredToken("tok-1");
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(api.deleteDocument("hub-1", "doc-9")).resolves.toBeUndefined();
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/v1/hubs/hub-1/documents/doc-9");
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("DELETE");
+  });
+
+  it("shows the Delete button only to editors", () => {
+    const props = {
+      items: [doc],
+      onEditAccess: () => undefined,
+      onDelete: () => undefined,
+      hasPrevious: false,
+      hasNext: false,
+      onPrevious: () => undefined,
+      onNext: () => undefined,
+    };
+    const { rerender } = render(<DocumentsTable {...props} canEdit={false} />);
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    rerender(<DocumentsTable {...props} canEdit />);
+    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+  });
+
+  it("confirm deletes then refreshes; an API error is shown and nothing is refreshed", async () => {
+    setStoredToken("tok-1");
+    const onDeleted = vi.fn();
+    const onClose = vi.fn();
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { code: "not_found", message: "Document not found." } }), {
+          status: 404,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    render(
+      <DeleteDocumentDialog hubId="hub-1" document={doc} onClose={onClose} onDeleted={onDeleted} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Document not found.");
+    expect(onDeleted).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

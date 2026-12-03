@@ -105,6 +105,25 @@ class Settings(BaseSettings):
     GUEST_AUTH_ENABLED: bool = Field(
         default=True, description="Allow anonymous per-session guest workspaces"
     )
+    SHARED_ORG_ID: str = Field(
+        default="",
+        description=(
+            "Organization UUID that Google sign-in joins instead of a private personal org. "
+            "Empty keeps one private org per user. Set it to DEFAULT_ORG_ID to expose "
+            "CLI-ingested content to signed-in users"
+        ),
+    )
+    ADMIN_EMAILS: str = Field(
+        default="",
+        description=(
+            "Comma-separated verified Google emails that get the admin role in the shared org"
+        ),
+    )
+    GUEST_RETENTION_HOURS: int = Field(
+        default=24,
+        ge=1,
+        description="Guest workspaces older than this are removed by `kb auth purge-guests`",
+    )
     CORS_ALLOW_ORIGINS: str = Field(
         default="http://localhost:5173",
         description="Comma-separated allowed CORS origins",
@@ -207,6 +226,25 @@ class Settings(BaseSettings):
         if v <= 0:
             raise ValueError("EMBEDDING_DIM is required and must be greater than 0")
         return v
+
+    @field_validator("SHARED_ORG_ID")
+    @classmethod
+    def validate_shared_org_id(cls, v: str) -> str:
+        """Allow empty (disabled) or a valid UUID."""
+        norm = v.strip()
+        if norm:
+            UUID(norm)
+        return norm
+
+    @property
+    def shared_org_uuid(self) -> UUID | None:
+        """The shared organization UUID, or None when Google users get private orgs."""
+        return UUID(self.SHARED_ORG_ID) if self.SHARED_ORG_ID else None
+
+    @property
+    def admin_email_set(self) -> frozenset[str]:
+        """Lower-cased admin allowlist from ADMIN_EMAILS."""
+        return frozenset(e.strip().lower() for e in self.ADMIN_EMAILS.split(",") if e.strip())
 
     @field_validator("RATE_LIMIT_ON_ERROR")
     @classmethod

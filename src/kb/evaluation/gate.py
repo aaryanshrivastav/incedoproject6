@@ -68,6 +68,11 @@ def save_baseline(
         raise ValueError(
             f"Cannot promote report with invalid judge metrics: {report.invalid_metrics}"
         )
+    if report.failed_items:
+        raise ValueError(
+            f"Cannot promote report with {len(report.failed_items)} failed item(s): "
+            f"{[f.id for f in report.failed_items]}"
+        )
 
     baseline = BaselineRecord(
         name=name,
@@ -115,6 +120,12 @@ def evaluate_gate(
 
     if report.exploratory:
         hard_failures.append("HARD GATE FAILED: exploratory reports cannot pass the gate.")
+
+    if report.failed_items:
+        hard_failures.append(
+            f"HARD GATE FAILED: {len(report.failed_items)} item(s) failed to evaluate "
+            f"({', '.join(f.id for f in report.failed_items)}); metrics cover only the rest."
+        )
 
     # 2. Load baseline & compare hashes
     if not baseline_path.exists():

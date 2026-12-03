@@ -9,6 +9,7 @@ import { Skeleton } from "../components/ui/Skeleton";
 import { APP_NAME } from "../config";
 import { useAuth } from "../features/auth/AuthContext";
 import { CreateHubDialog } from "../features/knowledge/CreateHubDialog";
+import { DeleteDocumentDialog } from "../features/knowledge/DeleteDocumentDialog";
 import { DocumentsTable } from "../features/knowledge/DocumentsTable";
 import { EditAccessDrawer } from "../features/knowledge/EditAccessDrawer";
 import { EmptyHubState } from "../features/knowledge/EmptyHubState";
@@ -24,6 +25,7 @@ export function KnowledgePage() {
   const [cursorStack, setCursorStack] = useState<string[]>([]);
   const [currentCursor, setCurrentCursor] = useState<string | null>(null);
   const [editingDoc, setEditingDoc] = useState<DocumentItem | null>(null);
+  const [deletingDoc, setDeletingDoc] = useState<DocumentItem | null>(null);
   const [createHubOpen, setCreateHubOpen] = useState(false);
 
   const canEdit = hasRole("editor");
@@ -135,6 +137,7 @@ export function KnowledgePage() {
             items={docs}
             canEdit={canEdit}
             onEditAccess={setEditingDoc}
+            onDelete={setDeletingDoc}
             hasPrevious={cursorStack.length > 0}
             hasNext={Boolean(nextCursor)}
             onPrevious={() => {
@@ -151,6 +154,15 @@ export function KnowledgePage() {
           />
         )}
       </div>
+
+      {effectiveHubId && (
+        <DeleteDocumentDialog
+          hubId={effectiveHubId}
+          document={deletingDoc}
+          onClose={() => setDeletingDoc(null)}
+          onDeleted={refreshDocs}
+        />
+      )}
 
       <CreateHubDialog
         open={createHubOpen}

@@ -16,7 +16,7 @@ Cross-cutting: prompt registry, evaluation, observability.
 
 Phases 0–4 are `audit passed`. **Phase 5 (Guardrails) is next and not started.** Phases 6 (observability, prompt registry/A-B) and 7 (hardening, caching, load test, docs) follow. `src/kb/guardrails/` and `src/kb/observability/` are currently empty stubs. Exit criteria live in `docs/PHASES.md` (don't edit them or the invariants unless asked). Status fields change only via `/phase-closeout`.
 
-**Pre-test remediation is in progress** before Phase 5: a repository audit (commit b7a608c) produced 45 fixes arranged in lanes A–G. See the "KnowledgeHubris pre-test audit" and "KnowledgeHubris fix dependency graph" artifacts (https://claude.ai/artifact/MKLQwEwiK6MvSg7BFsbaYB and https://claude.ai/artifact/7rcWp9anYLVzrjFCpJZLS2). Working agreement for this effort: one node at a time in dependency order, report after each node and wait for approval, mark the node green in both artifacts once approved, **no commits** until the owner says so. Done and approved so far: B1–B6, C-1 to C-9 (Lane C complete).
+**Pre-test remediation is in progress** before Phase 5: a repository audit (commit b7a608c) produced 45 fixes arranged in lanes A–G. See the "KnowledgeHubris pre-test audit" and "KnowledgeHubris fix dependency graph" artifacts (https://claude.ai/artifact/MKLQwEwiK6MvSg7BFsbaYB and https://claude.ai/artifact/7rcWp9anYLVzrjFCpJZLS2). Working agreement for this effort: one node at a time in dependency order, report after each node and wait for approval, mark the node green in both artifacts once approved, **no commits** until the owner says so. Done and approved so far: Lanes A–D (D4/D5 human), B1–B6, C-1 to C-9. Lane E: E-a and E-b approved; E-f to E-i implemented, awaiting approval.
 
 ## Working rules (from AGENTS.md and `.agents/rules/`)
 
@@ -26,7 +26,7 @@ Phases 0–4 are `audit passed`. **Phase 5 (Guardrails) is next and not started.
 4. Every change ships with tests. Report real command output only; never claim a pass you didn't run.
 5. End each task with three lists: what changed, what was verified (commands), what is unverified/deferred.
 6. Commit format: `<phase>.<step>: <imperative summary>` (e.g. `5.1: input guard ...`); body lists tests and commands. No force-push or history rewrites. Don't commit `eval/reports/` (baselines in `eval/baselines/` only, as deliberate separate commits).
-7. Record design choices in `docs/DECISIONS.md` (next ID: D-047). `docs/DESIGN.md` is UI reference only.
+7. Record design choices in `docs/DECISIONS.md` (next ID: D-059). `docs/DESIGN.md` is UI reference only.
 8. Audits (`/audit-phase N`) write only to `docs/audits/`, never source. Other workflows: `/phase-kickoff N`, `/fix-audit-findings N`, `/phase-closeout N`. Skills in `.agents/skills/` cover ACL filtering, cited generation, guardrails red-team, ingestion, eval harness, phase audit.
 
 ## Invariants that bite most often
@@ -44,8 +44,8 @@ Phases 0–4 are `audit passed`. **Phase 5 (Guardrails) is next and not started.
 - **$0 budget, fully local models** (D-006–D-009): Ollama (`llama3.2:3b` generation, `qwen2.5:3b` judge), `BAAI/bge-base-en-v1.5` embeddings (`EMBEDDING_DIM=768`), local cross-encoder/BM25 reranker, Tesseract OCR (native Tesseract 5.5 on this Windows machine; a WSL copy also exists but is unused). Don't introduce paid/hosted providers without a decision entry.
 - Hardware: CPU only (i5-1335U, ~16 GB RAM, no GPU). A full-context answer takes 30–110 s. Ollama requests always send JSON mode (so **prompts must ask for JSON**, or the model rambles), `OLLAMA_NUM_CTX` (8192 here, ~3.1 GB for llama3.2:3b), `OLLAMA_KEEP_ALIVE`, `OLLAMA_TIMEOUT_SECONDS` (per-socket-read timeout) and `OLLAMA_MAX_TOKENS` (default output cap, 1024). Both `generate()` and `stream()` are async httpx calls, so cancelling them stops Ollama. `stream()` yields text chunks and may end with one `TokenUsage` item (D-046); any consumer must handle both. `QUERY_TIMEOUT_SECONDS` (240 here) is one end-to-end budget for rewrite + retrieval + generation (D-044).
 - Datastore is **cloud Supabase** (`DATABASE_URL` in `.env`); `docker compose up -d` starts Redis and a local test Postgres (`kb-postgres`, pgvector, `localhost:5433`, user/password/db `kb`). Requires pgvector ≥ 0.8.0 (iterative scan, D-020).
-- **Integration tests TRUNCATE every table in `DATABASE_URL`**, which is Supabase in `.env`. Until the test-database guard (node A1) lands, never run `pytest` or `make check` unfiltered. Run fast checks with `-m "not integration and not live"`, and run integration tests against the local container by overriding the variable for that command only, e.g. `DATABASE_URL=postgresql+psycopg://kb:kb@localhost:5433/kb APP_ENV=test uv run pytest tests/integration/<file> -q`.
-- Tests default to fakes in `src/kb/llm/fakes.py`. Opt-in markers: `integration`, `live`, `requires_tesseract`, `eval_fixture`. Security behavior needs negative tests (`tests/adversarial/`).
+- **Tests never touch `DATABASE_URL`** (D-049, node A1). `tests/conftest.py` pins the process to `TEST_DATABASE_URL`, which defaults to the local `kb-postgres` container (`localhost:5433`) and must be `localhost`/`127.0.0.1`/`::1`, otherwise pytest refuses to start (exit 2 or 4). So plain `uv run pytest` and `make check` are safe even though `.env` holds Supabase; they need `docker compose up -d` first (the integration fixtures fail loudly if the container is down). The guard lives in `tests/db_guard.py`; do not bypass it. Integration tests TRUNCATE tables and the migration test downgrades to base, which is why this matters.
+- Tests default to fakes in `src/kb/llm/fakes.py`. Opt-in markers: `integration`, `live`, `requires_tesseract`, `eval_fixture`. Security behavior needs negative tests in `tests/adversarial/` (delimiter and history injection, citation forgery, access probes through the real API, RLS client roles); `tests/e2e/` holds the upload-to-answer path. The `db_session` fixture lives in `tests/conftest.py` so all of these share it. Adversarial/e2e tests that need Postgres carry `@pytest.mark.integration`; the rest run in the fast unit run.
 - Never read or print `.env` contents.
 - Platform is Windows (PowerShell); README commands use `uv run`.
 
@@ -54,11 +54,11 @@ Phases 0–4 are `audit passed`. **Phase 5 (Guardrails) is next and not started.
 ```
 uv sync
 docker compose up -d                       # Redis + local test Postgres (kb-postgres, :5433)
-uv run alembic upgrade head                # migrations 001-003 (runs against DATABASE_URL)
-uv run pytest -q -m "not integration and not live"   # safe unit run; plain pytest wipes DATABASE_URL (see above)
+uv run alembic upgrade head                # migrations 001-004 (runs against DATABASE_URL: Supabase; see A3)
+uv run pytest -q -m "not integration and not live"   # fast unit run, no containers needed
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src                            # strict
-make check                                 # lint + typecheck + FULL test run: unsafe until A1 lands
+make check                                 # lint + typecheck + full test run (local test DB only; needs docker compose up -d)
 uv run kb --help                           # ingest, ask, eval
 uv run kb ask "<q>" --hub <id> --user-tag <t> [--show-context] [--json]
 uv run kb eval setup|run|baseline set|gate|calibrate
@@ -82,7 +82,7 @@ src/kb/rag/service.py   end-to-end answer orchestration
 src/kb/llm/             client wrapper, ollama, sentence_transformers, bm25_reranker, fakes, factory
 src/kb/evaluation/      metrics/, golden, generate, runner, gate, calibrate, access_oracle
 src/kb/api/             app, auth, google_auth, deps, errors, middleware, ratelimit, routers/, schemas
-migrations/versions/    001 initial, 002 secure alembic_version, 003 conversations/feedback
+migrations/versions/    001 initial, 002 secure alembic_version, 003 conversations/feedback, 004 RLS on all tables
 eval/                   golden/, baselines/, thresholds.json, reports/ (not committed)
 web/                    React 18 + Vite + TS strict + Tailwind 3 (features/, components/ui/, pages/)
 docs/DESIGN.md UI design reference only (Stitch mock-ups live in the cloud, not in the repo)
@@ -102,4 +102,4 @@ docs/DESIGN.md UI design reference only (Stitch mock-ups live in the cloud, not 
 - Upload is synchronous with size/time caps; async queue deferred to Phase 7.
 - `README.md` still says the UI is Streamlit and Phase 4 is "not started"; both are stale (React UI shipped, Phase 4 passed). Correct it only when a prompt covers docs.
 - Eval thresholds in `eval/thresholds.json` are provisional pending a calibrated baseline (D-029).
-- Known defects still open (see the audit artifact): the Ollama "stream" is not incremental (H1), UUID citations make the model fail to cite (H3), the default BM25 reranker discards semantic ranking (H6), no document delete (M2), and the Supabase tables have row level security off (C1). `.env` sets `OLLAMA_NUM_CTX=8192` and `QUERY_TIMEOUT_SECONDS=240`; the other Ollama settings use their defaults.
+- Known defects still open (see the audit artifact): the default BM25 reranker discards semantic ranking (H6; BM25 kept as default by D-053, cross-encoder measured and not adopted), no document delete (M2), and migration 004 (RLS) is written and tested but not yet applied to Supabase (A3, owner action: `uv run alembic upgrade head` against `.env`'s DATABASE_URL, then verify `pg_tables.rowsecurity`). `.env` sets `OLLAMA_NUM_CTX=8192` and `QUERY_TIMEOUT_SECONDS=240`; the other Ollama settings use their defaults.

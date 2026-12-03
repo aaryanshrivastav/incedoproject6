@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +18,9 @@ from kb.db.models import (
     MessageModel,
 )
 from kb.domain.models import NewChunk
+
+GUEST_HUB_NAME = "Guest"
+"""Name of the single hub created for an anonymous guest session; it marks guest orgs."""
 
 
 class HubRepository:
@@ -33,6 +36,11 @@ class HubRepository:
         res = await self.session.execute(stmt)
         return res.scalar_one_or_none()
 
+    async def list_ids_for_org(self, org_id: UUID) -> list[UUID]:
+        """Return every hub id in an org, oldest first."""
+        stmt = select(HubModel.id).where(HubModel.org_id == org_id).order_by(HubModel.created_at)
+        return list((await self.session.execute(stmt)).scalars().all())
+
     async def get_or_create(self, org_id: UUID, name: str) -> HubModel:
         """Retrieve an existing hub by name within an org or create a new one."""
         stmt = select(HubModel).where(HubModel.org_id == org_id, HubModel.name == name)
@@ -43,6 +51,49 @@ class HubRepository:
             self.session.add(hub)
             await self.session.flush()
         return hub
+
+
+async def purge_guest_workspaces(
+    session: AsyncSession, older_than: datetime, *, dry_run: bool = False
+) -> tuple[int, int]:
+    """Delete guest workspaces created before ``older_than``.
+
+    A guest org is one whose hub is named ``GUEST_HUB_NAME`` (guest sessions get a fresh org
+    with exactly that hub). Its documents (and their chunks, via cascade) are deleted, then
+    its hubs (and their conversations, messages and feedback, via cascade). The caller owns
+    the transaction.
+
+    Returns:
+        ``(hubs_deleted, documents_deleted)``; counts only, nothing is deleted on ``dry_run``.
+    """
+    org_ids = list(
+        (
+            await session.execute(
+                select(HubModel.org_id).where(
+                    HubModel.name == GUEST_HUB_NAME, HubModel.created_at < older_than
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not org_ids:
+        return 0, 0
+
+    doc_count = (
+        await session.execute(
+            select(func.count()).select_from(DocumentModel).where(DocumentModel.org_id.in_(org_ids))
+        )
+    ).scalar_one()
+    hub_count = (
+        await session.execute(
+            select(func.count()).select_from(HubModel).where(HubModel.org_id.in_(org_ids))
+        )
+    ).scalar_one()
+    if not dry_run:
+        await session.execute(delete(DocumentModel).where(DocumentModel.org_id.in_(org_ids)))
+        await session.execute(delete(HubModel).where(HubModel.org_id.in_(org_ids)))
+    return int(hub_count), int(doc_count)
 
 
 class DocumentRepository:
@@ -105,6 +156,19 @@ class DocumentRepository:
             update(DocumentModel).where(DocumentModel.id == document_id).values(status="superseded")
         )
         await self.session.execute(stmt)
+        await self.session.flush()
+
+    async def soft_delete(self, document_id: UUID) -> None:
+        """Remove a document from retrieval without deleting any rows.
+
+        The document becomes ``superseded`` and its chunks inactive, so the SQL access filter
+        (I1) excludes it from every query. Rows stay, so stored conversations that cited its
+        chunks keep their history, and re-uploading the same source creates a new version.
+        """
+        await self.mark_superseded(document_id)
+        await self.session.execute(
+            update(ChunkModel).where(ChunkModel.document_id == document_id).values(is_active=False)
+        )
         await self.session.flush()
 
     async def record_failure(

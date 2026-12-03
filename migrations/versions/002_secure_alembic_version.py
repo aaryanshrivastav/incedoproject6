@@ -19,7 +19,25 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     """Enable RLS on alembic_version and revoke privileges from public/client roles."""
-    op.execute("REVOKE ALL ON TABLE public.alembic_version FROM PUBLIC, anon, authenticated;")
+    op.execute("REVOKE ALL ON TABLE public.alembic_version FROM PUBLIC;")
+    # anon/authenticated exist on Supabase but not on a plain Postgres (CI, local test DB).
+    op.execute(
+        """
+        DO $$
+        DECLARE
+            client_role text;
+        BEGIN
+            FOREACH client_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = client_role) THEN
+                    EXECUTE format(
+                        'REVOKE ALL ON TABLE public.alembic_version FROM %I', client_role
+                    );
+                END IF;
+            END LOOP;
+        END
+        $$;
+        """
+    )
     op.execute("ALTER TABLE public.alembic_version ENABLE ROW LEVEL SECURITY;")
 
 

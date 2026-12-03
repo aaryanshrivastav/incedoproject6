@@ -347,6 +347,142 @@ async def test_broken_retriever_triggers_oracle_access_leak_and_fails_gate(
     assert any("access_leaks" in hf for hf in gate_res.hard_failures)
 
 
+def _restricted_item(item_id: str, question: str) -> GoldenItem:
+    return GoldenItem(
+        id=item_id,
+        question=question,
+        reference_answer="",
+        type=GoldenType.access_restricted,
+        source_uris=["res.pdf"],
+        evidence_spans=["Confidential $99M figure."],
+        restriction_kind=RestrictionKind.acl_tag,
+        user_tags=[],
+        tags=["acl:finance"],
+        provenance=Provenance.manifest,
+        reviewed=True,
+    )
+
+
+class _FlakyRetriever(Retriever):
+    """Raises for any question containing 'boom' (e.g. an Ollama timeout), else finds nothing."""
+
+    def __init__(self) -> None:
+        pass
+
+    async def retrieve(self, query: str, access: AccessContext) -> list[ScoredChunk]:
+        if "boom" in query:
+            raise RuntimeError("simulated Ollama ReadTimeout")
+        return []
+
+
+async def _flaky_service_and_factory(
+    db_session: AsyncSession,
+) -> tuple[RagService, async_sessionmaker[AsyncSession], str]:
+    org_id = uuid4()
+    hub = await create_test_hub(db_session, org_id, "default")
+    doc = await create_test_document(
+        db_session,
+        org_id,
+        title="Restricted",
+        source_uri="res.pdf",
+        acl_tags=["finance"],
+        hub_id=hub.id,
+    )
+    await create_test_chunk(db_session, doc.id, text="Confidential $99M figure.", ordinal=0)
+    await db_session.commit()
+    refusal = json.dumps(
+        {"answer": "Refused.", "citations": [], "refusal": True, "refusal_reason": "no"}
+    )
+    svc = RagService(
+        _FlakyRetriever(),
+        ContextAssembler(config=ContextConfig(budget_tokens=3000)),
+        Generator(LLMClient(FakeLLM(responses=[refusal]))),
+    )
+    return (
+        svc,
+        async_sessionmaker(bind=db_session.bind, expire_on_commit=False),
+        str(org_id),
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_one_failing_item_is_recorded_and_does_not_abort_the_run(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """One item raising must not discard the run: it is listed, excluded, and blocks the gate."""
+    svc, session_factory, org = await _flaky_service_and_factory(db_session)
+    golden_path = tmp_path / "golden_flaky.jsonl"
+    write_golden(
+        golden_path,
+        [
+            _restricted_item("q-0001", "Confidential figure?"),
+            _restricted_item("q-0002", "boom Confidential figure?"),
+        ],
+    )
+
+    report, report_dir = await run_evaluation(
+        golden_path=golden_path,
+        out_dir=tmp_path / "reports",
+        session_factory=session_factory,
+        rag_service=svc,
+        settings=_test_settings(org),
+        retrieval_cfg=RetrievalConfig(),
+        rerank_cfg=RerankConfig(),
+        context_cfg=ContextConfig(),
+        refusal_min_score=0.0,
+        models={"llm": "fake", "embedder": "fake", "reranker": "fake", "judge": "none"},
+        include_unreviewed=False,
+        run_preflight=False,
+    )
+
+    assert report.item_count == 1
+    assert [r.id for r in report.items] == ["q-0001"]
+    assert [(f.id, f.error_type) for f in report.failed_items] == [("q-0002", "RuntimeError")]
+    assert "simulated Ollama ReadTimeout" in report.failed_items[0].message
+    assert any("FAILED" in w and "q-0002" in w for w in report.warnings)
+    assert "Failed Items (1)" in (report_dir / "report.md").read_text(encoding="utf-8")
+
+    gate_res = evaluate_gate(
+        report_path=report_dir,
+        baseline_path=tmp_path / "nonexistent.json",
+        thresholds_path=Path("eval/thresholds.json"),
+    )
+    assert gate_res.passed is False
+    assert any("failed to evaluate" in hf for hf in gate_res.hard_failures)
+    with pytest.raises(ValueError, match="failed item"):
+        save_baseline(report_dir, name="flaky", baselines_dir=tmp_path / "baselines")
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_run_raises_when_every_item_fails(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """If nothing evaluates there is no report worth writing: raise with the first error."""
+    svc, session_factory, org = await _flaky_service_and_factory(db_session)
+    golden_path = tmp_path / "golden_all_fail.jsonl"
+    write_golden(golden_path, [_restricted_item("q-0001", "boom Confidential figure?")])
+
+    with pytest.raises(ValueError, match="All 1 items failed to evaluate"):
+        await run_evaluation(
+            golden_path=golden_path,
+            out_dir=tmp_path / "reports",
+            session_factory=session_factory,
+            rag_service=svc,
+            settings=_test_settings(org),
+            retrieval_cfg=RetrievalConfig(),
+            rerank_cfg=RerankConfig(),
+            context_cfg=ContextConfig(),
+            refusal_min_score=0.0,
+            models={"llm": "fake", "embedder": "fake", "reranker": "fake", "judge": "none"},
+            include_unreviewed=False,
+            run_preflight=False,
+        )
+
+
 @pytest.mark.live
 @pytest.mark.asyncio
 async def test_live_eval_run_with_real_providers(
