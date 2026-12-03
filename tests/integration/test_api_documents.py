@@ -617,3 +617,90 @@ async def test_patch_metadata_visibility_listing_pagination_and_consistency(
             assert UUID(gamma_id) not in {c.document_id for c in after_ret}
     finally:
         await redis_client.aclose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_patch_metadata_uses_the_shared_access_predicate_and_hides_everything_else(
+    db_session: AsyncSession,
+) -> None:
+    """PATCH reaches only documents the caller could also retrieve through one of their hubs.
+
+    Every document the caller may not touch answers the same 404 as a missing one (I1, L2).
+    """
+    from tests.integration.helpers import create_test_document
+
+    org_id, other_org = uuid4(), uuid4()
+    hub_a = await create_test_hub(db_session, org_id, "patch-hub-a")
+    hub_b = await create_test_hub(db_session, org_id, "patch-hub-b")
+    foreign_hub = await create_test_hub(db_session, other_org, "patch-foreign")
+    ok = await create_test_document(db_session, org_id, title="ok", hub_id=hub_a.id)
+    other_hub = await create_test_document(db_session, org_id, title="other", hub_id=hub_b.id)
+    secret = await create_test_document(
+        db_session, org_id, title="secret", acl_tags=["secret"], hub_id=hub_a.id
+    )
+    global_outside = await create_test_document(
+        db_session, org_id, title="glob", scope="global", hub_id=hub_b.id
+    )
+    deleted = await create_test_document(
+        db_session, org_id, title="gone", status="superseded", hub_id=hub_a.id
+    )
+    foreign = await create_test_document(
+        db_session, other_org, title="foreign", hub_id=foreign_hub.id
+    )
+    await db_session.commit()
+
+    settings = _make_settings()
+    sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    redis_client = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
+    await redis_client.flushdb()
+    app = create_app(settings, session_factory=sf, redis_client=redis_client)
+
+    def _tok(user: str, roles: list[str], hubs: list[UUID], tags: list[str] | None = None) -> str:
+        return issue_hs256_token(
+            settings=settings,
+            user_id=user,
+            org_id=org_id,
+            hubs=hubs,
+            tags=tags or [],
+            roles=roles,
+        )
+
+    editor = {"Authorization": f"Bearer {_tok('ed', ['editor'], [hub_a.id])}"}
+    reader = {"Authorization": f"Bearer {_tok('rd', ['reader'], [hub_a.id])}"}
+    no_hubs = {"Authorization": f"Bearer {_tok('nh', ['editor'], [])}"}
+    admin_untagged = {"Authorization": f"Bearer {_tok('ad', ['admin'], [])}"}
+    body = {"acl_tags": []}
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        ) as client:
+
+            async def patch(doc_id: UUID, headers: dict[str, str]) -> httpx.Response:
+                return await client.patch(f"/v1/documents/{doc_id}", json=body, headers=headers)
+
+            assert (await patch(ok.id, editor)).status_code == 200
+            missing = await patch(uuid4(), editor)
+            assert missing.status_code == 404
+            for hidden in (other_hub, secret, global_outside, deleted, foreign):
+                resp = await patch(hidden.id, editor)
+                assert resp.status_code == 404, hidden.title
+                assert resp.json()["error"] == {
+                    **missing.json()["error"],
+                    "request_id": resp.json()["error"]["request_id"],
+                }, hidden.title
+
+            # No hub membership at all: nothing is reachable.
+            assert (await patch(ok.id, no_hubs)).status_code == 404
+            # A reader sees the document (it is eligible) but may not edit it.
+            assert (await patch(ok.id, reader)).status_code == 403
+            # An admin reaches any hub of their org, but still not another org's documents
+            # or documents whose ACL tags they lack.
+            assert (await patch(other_hub.id, admin_untagged)).status_code == 200
+            assert (await patch(secret.id, admin_untagged)).status_code == 404
+            assert (await patch(foreign.id, admin_untagged)).status_code == 404
+            assert (await patch(deleted.id, admin_untagged)).status_code == 404
+    finally:
+        await redis_client.aclose()

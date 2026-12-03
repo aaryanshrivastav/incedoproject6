@@ -30,7 +30,6 @@ def _make_retrieved_chunk(
     content_hash: str | None = None,
     fused_score: float = 0.5,
     vector_sim: float | None = 0.8,
-    parent_chunk_id: UUID | None = None,
 ) -> RetrievedChunk:
     cid = chunk_id or uuid4()
     did = document_id or uuid4()
@@ -43,7 +42,6 @@ def _make_retrieved_chunk(
         text=text,
         ordinal=ordinal,
         content_hash=chash,
-        parent_chunk_id=parent_chunk_id,
         fused_score=fused_score,
         vector_similarity=vector_sim,
     )
@@ -321,23 +319,12 @@ async def test_top_score_calculation() -> None:
     assert un_bundle.top_score == 0.88
 
 
-@pytest.mark.asyncio
-async def test_parent_pointer_is_inert_and_chunk_is_left_untouched() -> None:
-    """Chunks with a parent_chunk_id are never substituted: parent expansion was removed."""
-    assembler = ContextAssembler(config=ContextConfig())
-    parent_id = uuid4()
-    child = ScoredChunk(
-        **_make_retrieved_chunk(
-            text="child leaf text",
-            parent_chunk_id=parent_id,
-        ).model_dump(),
-        rerank_score=0.8,
-        final_score=0.8,
-    )
-    bundle = await assembler.assemble([child])
-    assert len(bundle.items) == 1
-    assert bundle.items[0].text == "child leaf text"
-    assert bundle.items[0].chunk_id == child.chunk_id
+def test_retrieved_chunk_carries_no_parent_pointer() -> None:
+    """Retrieval results have no parent_chunk_id: parent expansion was removed (audit X2)."""
+    chunk = _make_retrieved_chunk(text="child leaf text")
+
+    assert "parent_chunk_id" not in RetrievedChunk.model_fields
+    assert "parent_chunk_id" not in chunk.model_dump()
 
 
 def test_build_reranker_factory() -> None:

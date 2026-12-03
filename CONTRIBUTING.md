@@ -21,7 +21,7 @@ If you have found a security issue, do **not** open a public issue. Follow [SECU
 Follow the [Quickstart in the README](README.md#quickstart). For a development environment you also need:
 
 - `make`, or the equivalent commands in the Makefile.
-- Node.js 20 (the version in `.nvmrc`) for the web UI.
+- Node.js 22 (the version in `.nvmrc`) for the web UI.
 - Tesseract OCR, if you change the OCR path. Tests that need it are marked `requires_tesseract`.
 
 Windows users: the commands in this repository work in PowerShell. The Makefile needs GNU make, or you can run the commands it lists directly.

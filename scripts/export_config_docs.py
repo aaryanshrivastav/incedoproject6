@@ -60,6 +60,9 @@ GROUPS: list[tuple[str, str, list[str]]] = [
             "RATE_LIMIT_QUERY",
             "RATE_LIMIT_UPLOAD",
             "RATE_LIMIT_IP",
+            "RATE_LIMIT_GUEST_SIGNIN",
+            "RATE_LIMIT_GUEST_QUERY",
+            "MAX_INFLIGHT_ANSWERS",
             "RATE_LIMIT_ON_ERROR",
         ],
     ),
@@ -125,8 +128,15 @@ GROUPS: list[tuple[str, str, list[str]]] = [
     ),
     (
         "Ingestion and OCR",
-        "Scanned-page detection and OCR language.",
-        ["OCR_LANG", "OCR_CHAR_THRESHOLD"],
+        "Scanned-page detection, OCR resolution and page caps.",
+        [
+            "OCR_LANG",
+            "OCR_CHAR_THRESHOLD",
+            "OCR_DPI",
+            "OCR_MAX_PAGES",
+            "OCR_MIN_IMAGE_COVERAGE",
+            "PDF_MAX_PAGES",
+        ],
     ),
 ]
 

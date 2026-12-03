@@ -40,6 +40,20 @@ def build_or_query_text(query: str) -> str:
     return " | ".join(seen)
 
 
+def _payload(row: Any) -> dict[str, Any]:
+    """Return the chunk fields shared by vector and full-text rows, read by column name."""
+    return {
+        "document_id": row.document_id,
+        "document_title": row.document_title,
+        "source_uri": row.source_uri,
+        "text": row.text,
+        "page": row.page,
+        "section": row.section,
+        "ordinal": row.ordinal,
+        "content_hash": row.content_hash,
+    }
+
+
 class HybridRetriever:
     """Retrieves access-filtered candidate chunks by fusing vector and full-text search."""
 
@@ -122,7 +136,6 @@ class HybridRetriever:
                     ChunkModel.section.label("section"),
                     ChunkModel.ordinal.label("ordinal"),
                     ChunkModel.content_hash.label("content_hash"),
-                    ChunkModel.parent_chunk_id.label("parent_chunk_id"),
                     dist_expr,
                 )
                 .join(DocumentModel, ChunkModel.document_id == DocumentModel.id)
@@ -161,7 +174,6 @@ class HybridRetriever:
                         ChunkModel.section.label("section"),
                         ChunkModel.ordinal.label("ordinal"),
                         ChunkModel.content_hash.label("content_hash"),
-                        ChunkModel.parent_chunk_id.label("parent_chunk_id"),
                         rank_expr,
                     )
                     .join(DocumentModel, ChunkModel.document_id == DocumentModel.id)
@@ -172,22 +184,7 @@ class HybridRetriever:
                     .order_by(rank_expr.desc())
                     .limit(self.config.fts_k)
                 )
-                fts_rows = [
-                    (
-                        row.chunk_id,
-                        row.document_id,
-                        row.document_title,
-                        row.source_uri,
-                        row.text,
-                        row.page,
-                        row.section,
-                        row.ordinal,
-                        row.content_hash,
-                        row.parent_chunk_id,
-                        float(row.rank_score),
-                    )
-                    for row in (await session.execute(fts_stmt)).all()
-                ]
+                fts_rows = list((await session.execute(fts_stmt)).all())
 
         # 5. Build candidate maps and calculate Reciprocal Rank Fusion (RRF)
         vector_ranks: dict[UUID, int] = {}
@@ -202,34 +199,14 @@ class HybridRetriever:
             # Cosine distance to similarity: 1 - distance
             vector_sims[cid] = max(0.0, 1.0 - float(row.distance))
             if cid not in payloads:
-                payloads[cid] = {
-                    "document_id": row.document_id,
-                    "document_title": row.document_title,
-                    "source_uri": row.source_uri,
-                    "text": row.text,
-                    "page": row.page,
-                    "section": row.section,
-                    "ordinal": row.ordinal,
-                    "content_hash": row.content_hash,
-                    "parent_chunk_id": row.parent_chunk_id,
-                }
+                payloads[cid] = _payload(row)
 
-        for rank_idx, fts_item in enumerate(fts_rows, start=1):
-            cid = fts_item[0]
+        for rank_idx, fts_row in enumerate(fts_rows, start=1):
+            cid = fts_row.chunk_id
             fts_ranks[cid] = rank_idx
-            fts_scores[cid] = fts_item[10]
+            fts_scores[cid] = float(fts_row.rank_score)
             if cid not in payloads:
-                payloads[cid] = {
-                    "document_id": fts_item[1],
-                    "document_title": fts_item[2],
-                    "source_uri": fts_item[3],
-                    "text": fts_item[4],
-                    "page": fts_item[5],
-                    "section": fts_item[6],
-                    "ordinal": fts_item[7],
-                    "content_hash": fts_item[8],
-                    "parent_chunk_id": fts_item[9],
-                }
+                payloads[cid] = _payload(fts_row)
 
         all_ids = set(vector_ranks.keys()) | set(fts_ranks.keys())
         rrf_k = self.config.rrf_k
@@ -267,7 +244,6 @@ class HybridRetriever:
                     section=data["section"],
                     ordinal=int(data["ordinal"]),
                     content_hash=str(data["content_hash"]),
-                    parent_chunk_id=data["parent_chunk_id"],
                     vector_similarity=vector_sims.get(cid),
                     fts_rank_score=fts_scores.get(cid),
                     vector_rank=vector_ranks.get(cid),

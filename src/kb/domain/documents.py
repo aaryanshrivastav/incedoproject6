@@ -50,6 +50,11 @@ class ParsedDocument(BaseModel):
     title: str = Field(description="Document title inferred or parsed from source")
     blocks: list[Block] = Field(default_factory=list, description="Ordered document blocks")
     page_count: int = Field(default=1, ge=1, description="Total number of pages")
+    pages_ingested: int | None = Field(
+        default=None,
+        ge=0,
+        description="Pages actually indexed (PDF only; fewer than page_count means partial)",
+    )
     used_ocr: bool = Field(default=False, description="Whether OCR was triggered on any page")
     metadata: dict[str, Any] = Field(
         default_factory=dict, description="Arbitrary extracted metadata"
@@ -73,3 +78,7 @@ class ParseError(Exception):
         super().__init__(f"[{reason.value}] {message}")
         self.reason = reason
         self.message = message
+
+
+class ParseCancelledError(Exception):
+    """Raised by a parser that noticed its cancel flag was set (the caller gave up)."""

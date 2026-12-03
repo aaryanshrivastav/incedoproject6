@@ -463,6 +463,10 @@ export interface components {
             created_at: string;
             /** Id */
             id: string;
+            /** Pages Ingested */
+            pages_ingested?: number | null;
+            /** Pages Total */
+            pages_total?: number | null;
             /** Restricted */
             restricted: boolean;
             /** Scope */
@@ -515,6 +519,10 @@ export interface components {
             chunks_created: number;
             /** Document Id */
             document_id?: string | null;
+            /** Pages Ingested */
+            pages_ingested?: number | null;
+            /** Pages Total */
+            pages_total?: number | null;
             /** Reason */
             reason?: string | null;
             /** Status */

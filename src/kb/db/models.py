@@ -63,6 +63,25 @@ class HubModel(Base):
     )
 
 
+class UserModel(Base):
+    """Sign-in bookkeeping (audit H1). Never read for authorization: identity comes from the JWT."""
+
+    __tablename__ = "users"
+    __table_args__ = (Index("ix_users_org_id", "org_id"),)
+
+    user_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    org_id: Mapped[UUID] = mapped_column(nullable=False)
+    is_guest: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa_text("false")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("now()"), nullable=False
+    )
+    last_sign_in_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("now()"), nullable=False
+    )
+
+
 class DocumentModel(Base):
     """Document metadata, versioning, status, and hub scope."""
 
@@ -90,6 +109,9 @@ class DocumentModel(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Partial PDF ingest (audit M6): NULL means unknown; partial when the two differ.
+    pages_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pages_ingested: Mapped[int | None] = mapped_column(Integer, nullable=True)
     scope: Mapped[str] = mapped_column(String(32), nullable=False, default="hub")
     owner_hub_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("hubs.id", ondelete="SET NULL"),

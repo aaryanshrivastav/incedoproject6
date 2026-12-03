@@ -65,6 +65,14 @@ def test_build_rag_service_applies_retrieval_settings_to_the_retriever() -> None
     assert service.refusal_min_score == 0.25
 
 
+def test_unset_threshold_reaches_the_service_as_none() -> None:
+    """Gating off stays None all the way to RagService; it is not turned into 0.0."""
+    settings = Settings(RETRIEVAL_VECTOR_K=11, REFUSAL_MIN_SCORE=None)  # type: ignore[arg-type]
+
+    assert pipeline_configs(settings)[3] is None
+    assert pipeline_configs(settings, {"refusal.min_score": -1.0})[3] == -1.0
+
+
 def test_session_factory_options_are_set_in_one_place() -> None:
     engine = create_engine("postgresql+psycopg://kb:kb@localhost:5433/kb")
     factory = create_session_factory(engine)

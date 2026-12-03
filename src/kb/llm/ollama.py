@@ -11,7 +11,13 @@ from typing import Any
 
 import httpx
 
-from kb.domain.protocols import LLMProtocol, LLMResponse, TokenUsage
+from kb.domain.protocols import (
+    LLMProtocol,
+    LLMResponse,
+    LLMTimeoutError,
+    LLMUnavailableError,
+    TokenUsage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +116,8 @@ class OllamaLLM(LLMProtocol):
         connection and Ollama stops generating instead of finishing a discarded answer.
 
         Raises:
-            RuntimeError: On a connection failure, a non-2xx reply, or a non-JSON body.
+            LLMTimeoutError: When no reply arrives within the socket timeout.
+            LLMUnavailableError: On a connection failure, a non-2xx reply, or a non-JSON body.
         """
         try:
             async with httpx.AsyncClient(
@@ -120,13 +127,18 @@ class OllamaLLM(LLMProtocol):
                 resp = await http.post(url, json=payload)
                 resp.raise_for_status()
                 data = resp.json()
+        except httpx.TimeoutException as e:
+            logger.error("Ollama call timed out at %s: %s", url, _describe(e))
+            raise LLMTimeoutError(f"Ollama timed out at {self.base_url}: {_describe(e)}") from e
         except httpx.HTTPError as e:
             logger.error("Failed to connect to Ollama at %s: %s", url, _describe(e))
-            raise RuntimeError(f"Ollama connection error at {self.base_url}: {_describe(e)}") from e
+            raise LLMUnavailableError(
+                f"Ollama connection error at {self.base_url}: {_describe(e)}"
+            ) from e
         except ValueError as e:
-            raise RuntimeError("Ollama returned a non-JSON response.") from e
+            raise LLMUnavailableError("Ollama returned a non-JSON response.") from e
         if not isinstance(data, dict):
-            raise RuntimeError("Ollama returned an unexpected response shape.")
+            raise LLMUnavailableError("Ollama returned an unexpected response shape.")
         return data
 
     def _build_payload(
@@ -236,10 +248,14 @@ class OllamaLLM(LLMProtocol):
                         try:
                             chunk_data = json.loads(line_str)
                         except json.JSONDecodeError as e:
-                            raise RuntimeError("Ollama returned a malformed stream line.") from e
+                            raise LLMUnavailableError(
+                                "Ollama returned a malformed stream line."
+                            ) from e
                         error = chunk_data.get("error")
                         if error:
-                            raise RuntimeError(f"Ollama reported an error while streaming: {error}")
+                            raise LLMUnavailableError(
+                                f"Ollama reported an error while streaming: {error}"
+                            )
                         chunk_text = chunk_data.get("response", "")
                         if chunk_text:
                             yield chunk_text
@@ -247,8 +263,13 @@ class OllamaLLM(LLMProtocol):
                             usage = _usage_from_final_line(chunk_data)
                             if usage is not None:
                                 yield usage
+        except httpx.TimeoutException as e:
+            logger.error("Ollama stream timed out at %s: %s", url, _describe(e))
+            raise LLMTimeoutError(
+                f"Ollama streaming timed out at {self.base_url}: {_describe(e)}"
+            ) from e
         except httpx.HTTPError as e:
             logger.error("Failed to stream from Ollama at %s: %s", url, _describe(e))
-            raise RuntimeError(
+            raise LLMUnavailableError(
                 f"Ollama streaming connection error at {self.base_url}: {_describe(e)}"
             ) from e

@@ -11,6 +11,9 @@ timings, never raw query text or document content.
 import logging
 
 VALID_LEVELS: tuple[str, ...] = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
+# Third-party HTTP clients log one INFO line per request (every Ollama call). Keep them at
+# WARNING so INFO stays readable; failures still show (audit L6).
+_NOISY_LOGGERS: tuple[str, ...] = ("httpx", "httpcore")
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 
@@ -24,3 +27,5 @@ def configure_logging(level: str) -> None:
         raise ValueError(f"LOG_LEVEL must be one of {', '.join(VALID_LEVELS)}, got {level!r}")
     logging.basicConfig(level=name, format=_LOG_FORMAT)
     logging.getLogger("kb").setLevel(name)
+    for noisy in _NOISY_LOGGERS:
+        logging.getLogger(noisy).setLevel(logging.WARNING)

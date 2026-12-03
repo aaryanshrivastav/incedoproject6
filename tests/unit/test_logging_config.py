@@ -11,10 +11,11 @@ from kb.logging_config import configure_logging
 @pytest.fixture
 def restore_kb_logger() -> Iterator[None]:
     """Put the kb logger back the way it was, so other tests are not affected."""
-    logger = logging.getLogger("kb")
-    before = logger.level
+    names = ("kb", "httpx", "httpcore")
+    before = {n: logging.getLogger(n).level for n in names}
     yield
-    logger.setLevel(before)
+    for n, lvl in before.items():
+        logging.getLogger(n).setLevel(lvl)
 
 
 @pytest.mark.parametrize(
@@ -50,3 +51,19 @@ def test_create_app_applies_log_level(restore_kb_logger: None) -> None:
     )
     create_app(settings, embedder=FakeEmbedder(dimension=768))
     assert logging.getLogger("kb").level == logging.ERROR
+
+
+@pytest.mark.parametrize("level", ["INFO", "DEBUG"])
+def test_httpx_and_httpcore_stay_at_warning_so_per_call_lines_do_not_appear(
+    level: str, restore_kb_logger: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An INFO-level app does not emit httpx's one-line-per-request logs (audit L6)."""
+    configure_logging(level)
+
+    assert logging.getLogger("httpx").level == logging.WARNING
+    assert logging.getLogger("httpcore").level == logging.WARNING
+    with caplog.at_level(logging.DEBUG):
+        logging.getLogger("httpx").info('HTTP Request: POST http://localhost:11434 "200 OK"')
+        logging.getLogger("kb.llm").info("kb info still appears")
+    assert "HTTP Request" not in caplog.text
+    assert "kb info still appears" in caplog.text

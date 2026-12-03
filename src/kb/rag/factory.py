@@ -25,7 +25,7 @@ from kb.retrieval.retriever import Retriever
 def pipeline_configs(
     settings: Settings,
     overrides: dict[str, Any] | None = None,
-) -> tuple[RetrievalConfig, RerankConfig, ContextConfig, float]:
+) -> tuple[RetrievalConfig, RerankConfig, ContextConfig, float | None]:
     """Build retrieval, rerank and context configs plus the refusal threshold from Settings.
 
     Args:
@@ -35,7 +35,8 @@ def pipeline_configs(
             ``context.budget_tokens`` and ``refusal.min_score`` (used by eval and `kb ask`).
 
     Returns:
-        ``(RetrievalConfig, RerankConfig, ContextConfig, refusal_min_score)``.
+        ``(RetrievalConfig, RerankConfig, ContextConfig, refusal_min_score)``, where the
+        threshold is ``None`` when refusal gating is off.
     """
     o = overrides or {}
     retrieval = RetrievalConfig(
@@ -52,7 +53,8 @@ def pipeline_configs(
     context = ContextConfig(
         budget_tokens=int(o.get("context.budget_tokens", settings.CONTEXT_BUDGET_TOKENS)),
     )
-    min_score = float(o.get("refusal.min_score", settings.REFUSAL_MIN_SCORE))
+    raw_min_score = o.get("refusal.min_score", settings.REFUSAL_MIN_SCORE)
+    min_score = None if raw_min_score is None else float(raw_min_score)
     return retrieval, rerank, context, min_score
 
 

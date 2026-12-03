@@ -76,24 +76,108 @@ def _set_required_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EMBEDDING_DIM", "768")
 
 
-def test_ollama_settings_defaults_preserve_current_behaviour(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Defaults keep today's behaviour: 120 s timeout, 4096 context, 5 minute keep-alive."""
+_BUDGET_VARS = (
+    "OLLAMA_NUM_CTX",
+    "OLLAMA_KEEP_ALIVE",
+    "OLLAMA_TIMEOUT_SECONDS",
+    "OLLAMA_MAX_TOKENS",
+    "QUERY_TIMEOUT_SECONDS",
+    "CONTEXT_BUDGET_TOKENS",
+    "RERANK_TOP_N",
+)
+
+
+def test_defaults_fit_a_cpu_only_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shipped defaults are sized for CPU inference and fit together (audit C1, M2; D-064)."""
     _set_required_env(monkeypatch)
-    for key in (
-        "OLLAMA_NUM_CTX",
-        "OLLAMA_KEEP_ALIVE",
-        "OLLAMA_TIMEOUT_SECONDS",
-        "OLLAMA_MAX_TOKENS",
-    ):
+    for key in _BUDGET_VARS:
         monkeypatch.delenv(key, raising=False)
 
     settings = Settings(_env_file=None)
-    assert settings.OLLAMA_NUM_CTX == 4096
+    assert settings.OLLAMA_NUM_CTX == 8192
     assert settings.OLLAMA_KEEP_ALIVE == "5m"
-    assert settings.OLLAMA_TIMEOUT_SECONDS == 120
+    assert settings.OLLAMA_TIMEOUT_SECONDS == 300
     assert settings.OLLAMA_MAX_TOKENS == 1024
+    assert settings.QUERY_TIMEOUT_SECONDS == 300
+    assert settings.CONTEXT_BUDGET_TOKENS == 1500
+    assert settings.RERANK_TOP_N == 5
+
+
+def test_refusal_min_score_unset_or_empty_means_gating_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No REFUSAL_MIN_SCORE (or an empty one, as in .env.example) means gating is off (M1)."""
+    _set_required_env(monkeypatch)
+    monkeypatch.delenv("REFUSAL_MIN_SCORE", raising=False)
+    assert Settings(_env_file=None).REFUSAL_MIN_SCORE is None
+
+    monkeypatch.setenv("REFUSAL_MIN_SCORE", "")
+    assert Settings(_env_file=None).REFUSAL_MIN_SCORE is None
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("0.0", 0.0), ("0.25", 0.25), ("-1.5", -1.5)])
+def test_refusal_min_score_any_number_is_a_real_threshold(
+    raw: str, expected: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.0 and negative values load as numbers, so they gate instead of meaning off."""
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("REFUSAL_MIN_SCORE", raw)
+
+    assert Settings(_env_file=None).REFUSAL_MIN_SCORE == expected
+
+
+def test_socket_timeout_shorter_than_query_budget_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A socket timeout below the query budget would fire first and lose the 504; refuse it."""
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("OLLAMA_TIMEOUT_SECONDS", "120")
+    monkeypatch.setenv("QUERY_TIMEOUT_SECONDS", "240")
+
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(_env_file=None)
+
+    assert "OLLAMA_TIMEOUT_SECONDS" in str(exc_info.value)
+
+
+def test_context_that_cannot_fit_num_ctx_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Budget + prompt allowance + output cap above OLLAMA_NUM_CTX refuses to start."""
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("OLLAMA_NUM_CTX", "4096")
+    monkeypatch.setenv("CONTEXT_BUDGET_TOKENS", "3000")
+    monkeypatch.setenv("OLLAMA_MAX_TOKENS", "1024")
+
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(_env_file=None)
+
+    assert "OLLAMA_NUM_CTX" in str(exc_info.value)
+
+
+def test_tight_context_fit_logs_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A fit above about 85 percent of OLLAMA_NUM_CTX starts, but warns (chars/4 undercounts)."""
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("OLLAMA_NUM_CTX", "4096")
+    monkeypatch.setenv("CONTEXT_BUDGET_TOKENS", "2000")
+    monkeypatch.setenv("OLLAMA_MAX_TOKENS", "600")
+
+    with caplog.at_level("WARNING", logger="kb.config"):
+        Settings(_env_file=None)
+
+    assert any("OLLAMA_NUM_CTX" in r.getMessage() for r in caplog.records)
+
+
+def test_default_fit_logs_no_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The shipped defaults leave room, so no fit warning is logged."""
+    _set_required_env(monkeypatch)
+    for key in _BUDGET_VARS:
+        monkeypatch.delenv(key, raising=False)
+
+    with caplog.at_level("WARNING", logger="kb.config"):
+        Settings(_env_file=None)
+
+    assert not [r for r in caplog.records if r.name == "kb.config"]
 
 
 def test_ollama_settings_load_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -102,6 +186,7 @@ def test_ollama_settings_load_from_environment(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("OLLAMA_NUM_CTX", "8192")
     monkeypatch.setenv("OLLAMA_KEEP_ALIVE", "30m")
     monkeypatch.setenv("OLLAMA_TIMEOUT_SECONDS", "240")
+    monkeypatch.setenv("QUERY_TIMEOUT_SECONDS", "240")
     monkeypatch.setenv("OLLAMA_MAX_TOKENS", "2048")
 
     settings = Settings(_env_file=None)

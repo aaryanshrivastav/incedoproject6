@@ -20,7 +20,7 @@ from kb.api.auth import issue_hs256_token
 from kb.config import Settings
 from kb.db.models import ConversationModel, FeedbackModel, MessageModel
 from kb.domain.models import DocumentScope
-from kb.domain.protocols import LLMResponse, TokenUsage
+from kb.domain.protocols import LLMResponse, LLMTimeoutError, LLMUnavailableError, TokenUsage
 from kb.domain.retrieval import (
     AccessContext,
     ContextConfig,
@@ -437,6 +437,77 @@ async def test_query_json_followup_rewrite_isolation_and_restricted_refusal(
             assert asst_msgs[-1].prompt_version == "2.0.0"
             assert "standalone_question" in asst_msgs[-1].meta
             assert "original_question" in asst_msgs[-1].meta
+    finally:
+        await redis_client.aclose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [
+        (LLMTimeoutError("ReadTimeout at http://10.0.0.5:11434"), 504, "timeout"),
+        (LLMUnavailableError("connection error at http://10.0.0.5:11434"), 502, "upstream_error"),
+    ],
+    ids=["timeout", "unavailable"],
+)
+async def test_model_failure_maps_to_504_or_502_and_stores_nothing(
+    db_session: AsyncSession, error: Exception, status: int, code: str
+) -> None:
+    """A model timeout is a 504 and an upstream failure a 502, in JSON and SSE (audit C1).
+
+    The question is not stored (D-045) and the exception text never reaches the client.
+    """
+    org_id = uuid4()
+    hub1 = await create_test_hub(db_session, org_id, "fail-hub")
+    await db_session.commit()
+
+    sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    embedder = FakeEmbedder(dimension=768)
+    await _seed_docs(sf, embedder, org_id, "fail-hub", "unused-hub")
+
+    settings = _make_settings()
+    redis_client = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
+    await redis_client.flushdb()
+    llm = _ScriptedApiLLM()
+    llm.generate_error = error
+    app, _spy = _build_test_app(settings, sf, redis_client, embedder, llm)
+    tok = issue_hs256_token(
+        settings=settings, user_id="fail-user", org_id=org_id, hubs=[hub1.id], roles=["reader"]
+    )
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        ) as client:
+            r_json = await client.post(
+                f"/v1/hubs/{hub1.id}/query",
+                json={"question": "parental leave policy"},
+                headers=headers,
+            )
+            assert r_json.status_code == status
+            assert r_json.json()["error"]["code"] == code
+            assert "10.0.0.5" not in r_json.text
+
+            r_sse = await client.post(
+                f"/v1/hubs/{hub1.id}/query",
+                json={"question": "parental leave policy", "stream": True},
+                headers=headers,
+            )
+            assert r_sse.status_code == 200
+            events = [e for e in _parse_sse_events(r_sse.text) if e[0] != ":"]
+            assert events[-1][0] == "error"
+            assert json.loads(events[-1][1])["code"] == code
+            assert "10.0.0.5" not in r_sse.text
+
+        stored = await db_session.scalar(
+            select(func.count())
+            .select_from(ConversationModel)
+            .where(ConversationModel.hub_id == hub1.id)
+        )
+        assert stored == 0
     finally:
         await redis_client.aclose()
 
@@ -1091,7 +1162,11 @@ async def test_rewrite_time_counts_against_the_query_budget(
             assert r_slow.status_code == 504
             assert r_slow.json()["error"]["code"] == "timeout"
             r_slow_sse = await client.post(url, json={**follow_up, "stream": True}, headers=headers)
-            assert r_slow_sse.status_code == 504
+            # The stream opens before the rewrite (audit L4), so the timeout is an SSE event.
+            assert r_slow_sse.status_code == 200
+            slow_events = [e for e in _parse_sse_events(r_slow_sse.text) if e[0] != ":"]
+            assert [e[0] for e in slow_events] == ["error"]
+            assert json.loads(slow_events[-1][1])["code"] == "timeout"
     finally:
         await redis_client.aclose()
 
@@ -1252,5 +1327,63 @@ async def test_turn_pair_keeps_its_order_and_sse_conversation_exists_after_final
                 assert rows[0].created_at < rows[1].created_at
                 assert rows[0].content == f"parental leave policy {i}"
                 assert rows[1].citations is not None
+    finally:
+        await redis_client.aclose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_sse_keepalives_flow_during_a_slow_rewrite_and_failed_rewrite_stores_nothing(
+    db_session: AsyncSession,
+) -> None:
+    """Keep-alives precede meta while the rewrite runs; a failed turn stores nothing."""
+    org_id = uuid4()
+    hub1 = await create_test_hub(db_session, org_id, "early-hub")
+    await db_session.commit()
+
+    sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    embedder = FakeEmbedder(dimension=768)
+    await _seed_docs(sf, embedder, org_id, "early-hub", "unused-hub")
+
+    settings = _make_settings(SSE_KEEPALIVE_SECONDS=1, QUERY_TIMEOUT_SECONDS=5)
+    redis_client = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
+    await redis_client.flushdb()
+    llm = _ScriptedApiLLM()
+    app, _spy = _build_test_app(settings, sf, redis_client, embedder, llm)
+    user = "early-user"
+    tok = issue_hs256_token(
+        settings=settings, user_id=user, org_id=org_id, hubs=[hub1.id], roles=["reader"]
+    )
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        ) as client:
+            url = f"/v1/hubs/{hub1.id}/query"
+            r1 = await client.post(url, json={"question": "parental leave policy"}, headers=headers)
+            conv_id = UUID(r1.json()["conversation_id"])
+            follow_up = {"question": "and for 2023?", "conversation_id": str(conv_id)}
+
+            # A 2.5 s rewrite: keep-alives arrive first, then the normal meta/token/final.
+            llm.rewrite_delay = 2.5
+            ok = await client.post(url, json={**follow_up, "stream": True}, headers=headers)
+            assert ok.status_code == 200
+            kinds = [e[0] for e in _parse_sse_events(ok.text)]
+            assert kinds[0] == ":"
+            assert kinds.index("meta") > kinds.index(":")
+            assert kinds[-1] == "final"
+            assert len(await _turn_rows(db_session, conv_id)) == 4
+
+            # A model failure during the turn (the rewriter itself falls back to the raw
+            # question): an error event, and no new rows (D-045).
+            llm.generate_error = RuntimeError("LLM down")
+            bad = await client.post(url, json={**follow_up, "stream": True}, headers=headers)
+            assert bad.status_code == 200
+            bad_events = [e for e in _parse_sse_events(bad.text) if e[0] != ":"]
+            assert bad_events[-1][0] == "error"
+            assert "final" not in [e[0] for e in bad_events]
+            assert len(await _turn_rows(db_session, conv_id)) == 4
     finally:
         await redis_client.aclose()

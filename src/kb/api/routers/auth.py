@@ -10,9 +10,9 @@ from kb.api.auth import issue_hs256_token
 from kb.api.deps import get_db_session
 from kb.api.errors import ApiError, ErrorCode
 from kb.api.google_auth import GoogleTokenVerifier
-from kb.api.ratelimit import rate_limit
+from kb.api.ratelimit import GUEST_USER_PREFIX, rate_limit
 from kb.config import Settings
-from kb.db.repositories import GUEST_HUB_NAME, HubRepository
+from kb.db.repositories import GUEST_HUB_NAME, HubRepository, UserRepository
 
 router = APIRouter(
     prefix="/v1/auth",
@@ -82,6 +82,8 @@ async def sign_in_with_google(
         hub = await HubRepository(session).get_or_create(org_id, "Personal")
         hub_ids = [hub.id]
         roles = ["editor"]
+    # Bookkeeping only (audit H1): the token below, not this row, is the identity.
+    await UserRepository(session).record_sign_in(f"google:{identity.sub}", org_id, is_guest=False)
     await session.commit()
 
     token = issue_hs256_token(
@@ -103,6 +105,7 @@ async def sign_in_with_google(
     "/guest",
     response_model=AuthTokenResponse,
     summary="Start an isolated anonymous guest session",
+    dependencies=[Depends(rate_limit("guest_signin"))],
 )
 async def sign_in_as_guest(
     request: Request,
@@ -120,11 +123,14 @@ async def sign_in_as_guest(
     guest_id = uuid4()
     org_id = uuid4()
     hub = await HubRepository(session).get_or_create(org_id, GUEST_HUB_NAME)
+    await UserRepository(session).record_sign_in(
+        f"{GUEST_USER_PREFIX}{guest_id}", org_id, is_guest=True
+    )
     await session.commit()
 
     token = issue_hs256_token(
         settings=settings,
-        user_id=f"guest:{guest_id}",
+        user_id=f"{GUEST_USER_PREFIX}{guest_id}",
         org_id=org_id,
         hubs=[hub.id],
         roles=[_guest_role(settings)],

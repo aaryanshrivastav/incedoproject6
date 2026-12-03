@@ -1,6 +1,8 @@
 """End-to-end document ingestion pipeline with idempotent versioning and caching."""
 
 import asyncio
+import logging
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from enum import StrEnum
@@ -19,8 +21,11 @@ from kb.domain.models import DocumentScope, NewChunk
 from kb.domain.protocols import EmbedderProtocol
 from kb.ingestion.chunkers.recursive import ChunkingConfig, chunk
 from kb.ingestion.normalize import document_content_hash
+from kb.ingestion.parsers.pdf import PDFParser
 from kb.ingestion.parsers.registry import get_parser
 from kb.ingestion.tokens import TokenCounter, counter_for, embedder_input_limit
+
+logger = logging.getLogger(__name__)
 
 
 class IngestStatus(StrEnum):
@@ -57,6 +62,8 @@ class IngestResult(BaseModel):
     version: int = 0
     chunks_created: int = 0
     reason: str | None = None
+    pages_total: int | None = None
+    pages_ingested: int | None = None
 
 
 class IngestSummary(BaseModel):
@@ -95,12 +102,22 @@ DIRECTORY_SUFFIXES: frozenset[str] = frozenset({".pdf", ".docx", ".html", ".htm"
 async def parse_document(path: Path) -> ParsedDocument:
     """Select the parser for ``path`` and run it in a worker thread (audit H7).
 
-    Parsing is CPU and I/O heavy (pdfplumber, 300 DPI Tesseract OCR). Run inline in an async
-    function it blocks the event loop, so health checks, queries and SSE keep-alives stall until
-    it finishes. ``ParseError`` and other exceptions propagate unchanged.
+    Parsing is CPU and I/O heavy (pdfplumber, Tesseract OCR). Run inline in an async function
+    it blocks the event loop, so health checks, queries and SSE keep-alives stall until it
+    finishes. ``ParseError`` and other exceptions propagate unchanged.
+
+    A thread cannot be killed, so when this coroutine is cancelled (an upload timeout) a
+    cancel flag is set; the PDF parser checks it between pages and stops (audit M5).
     """
     parser = get_parser(path)
-    return await asyncio.to_thread(parser.parse, path)
+    if not isinstance(parser, PDFParser):
+        return await asyncio.to_thread(parser.parse, path)
+    cancel = threading.Event()
+    try:
+        return await asyncio.to_thread(parser.parse, path, cancel)
+    except asyncio.CancelledError:
+        cancel.set()
+        raise
 
 
 class IngestionPipeline:
@@ -210,13 +227,14 @@ class IngestionPipeline:
         except ParseError as pe:
             return await self._fail(request, source_uri, path.name, pe.reason.value)
         except Exception as e:
-            return await self._fail(
-                request,
-                source_uri,
-                path.name,
-                FailureReason.PARSE_ERROR.value,
-                f"parse_error: {e}",
+            # The exception text can hold file paths or document content, so it never reaches
+            # the result (and from there an API response); only the class name is logged
+            # (audit L3, I4). The traceback is available at DEBUG for debugging.
+            logger.warning(
+                "Parser failed with %s for a %s file", type(e).__name__, path.suffix or "?"
             )
+            logger.debug("Parser failure detail", exc_info=True)
+            return await self._fail(request, source_uri, path.name, FailureReason.PARSE_ERROR.value)
 
         doc_hash = document_content_hash(parsed)
 
@@ -321,6 +339,9 @@ class IngestionPipeline:
                     newly_computed_embeddings[h] = vec
 
         # Assemble NewChunk domain objects
+        # Page counts are recorded for PDFs only (the parser sets pages_ingested); NULL means
+        # unknown. Fewer pages ingested than the file has marks a partial document (audit M6).
+        pages_total = parsed.page_count if parsed.pages_ingested is not None else None
         new_chunks: list[NewChunk] = []
         for draft in chunk_drafts:
             vec = (
@@ -370,6 +391,8 @@ class IngestionPipeline:
                     acl_tags=request.acl_tags,
                     version=new_version,
                     owner_hub_id=hub.id,
+                    pages_total=pages_total,
+                    pages_ingested=parsed.pages_ingested,
                 )
 
                 await doc_repo.add_to_hub(new_doc.id, hub.id)
@@ -391,6 +414,8 @@ class IngestionPipeline:
             document_id=new_doc.id,
             version=new_version,
             chunks_created=len(new_chunks),
+            pages_total=pages_total,
+            pages_ingested=parsed.pages_ingested,
         )
 
     async def ingest_path(self, path: Path, request: IngestRequest) -> IngestSummary:

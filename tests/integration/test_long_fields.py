@@ -181,3 +181,60 @@ async def test_upload_with_long_title_succeeds_and_data_errors_are_422_not_500(
             assert "INSERT" not in bad.text
     finally:
         await redis_client.aclose()
+
+
+async def test_unexpected_parser_error_returns_reason_code_only_and_logs_class_name(
+    db_session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The 422 for a parser crash carries no exception text or path (audit L3, I4)."""
+    settings = Settings(
+        DATABASE_URL="postgresql+psycopg://kb:kb@localhost:5433/kb",
+        REDIS_URL="redis://localhost:6379/0",
+        JWT_SECRET="test-secret-key-minimum-32-chars-long",
+        EMBEDDING_DIM=768,
+        APP_ENV="test",
+    )
+    org = uuid4()
+    hub = await create_test_hub(db_session, org, "leak")
+    await db_session.commit()
+    sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    redis_client = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
+    await redis_client.flushdb()
+    app = create_app(
+        settings,
+        session_factory=sf,
+        redis_client=redis_client,
+        embedder=FakeEmbedder(dimension=768),
+        llm=FakeLLM(),
+        reranker=FakeReranker(),
+    )
+    token = issue_hs256_token(
+        settings=settings, user_id="e", org_id=org, hubs=[hub.id], roles=["editor"]
+    )
+    secret_path = r"C:\Users\someone\AppData\Local\Temp\tmpabc123.html"
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://t"
+        ) as client:
+            with (
+                caplog.at_level("INFO"),
+                patch(
+                    "kb.ingestion.pipeline.get_parser",
+                    side_effect=RuntimeError(f"cannot open {secret_path}"),
+                ),
+            ):
+                resp = await client.post(
+                    f"/v1/hubs/{hub.id}/documents",
+                    files={"file": ("a.html", b"<html><body>x</body></html>", "text/html")},
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+    finally:
+        await redis_client.aclose()
+
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "unprocessable_document"
+    assert resp.json()["error"]["message"] == "Document could not be processed: parse_error"
+    assert "tmpabc123" not in resp.text
+    assert "RuntimeError" in caplog.text
+    assert "tmpabc123" not in caplog.text

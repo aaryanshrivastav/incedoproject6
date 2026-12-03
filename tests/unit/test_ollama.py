@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from kb.config import Settings
+from kb.domain.protocols import LLMTimeoutError, LLMUnavailableError
 from kb.llm.factory import build_judge, build_llm
 from kb.llm.ollama import OllamaLLM
 
@@ -137,6 +138,44 @@ async def test_timeout_error_message_names_the_error_type() -> None:
         await llm.generate("hello")
 
 
+async def test_generate_read_timeout_raises_llm_timeout_error() -> None:
+    """A socket timeout becomes LLMTimeoutError, which the API maps to 504 (audit C1)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("", request=request)
+
+    llm = OllamaLLM(model="m", transport=httpx.MockTransport(handler))
+    with pytest.raises(LLMTimeoutError):
+        await llm.generate("hello")
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        lambda r: httpx.Response(500, content=b"boom"),
+        lambda r: httpx.Response(200, content=b"<html>"),
+        lambda r: httpx.Response(200, json=["not", "a", "dict"]),
+    ],
+    ids=["http-500", "non-json", "wrong-shape"],
+)
+async def test_generate_upstream_failures_raise_llm_unavailable_error(handler: Any) -> None:
+    """Non-2xx, non-JSON and wrong-shape replies become LLMUnavailableError (mapped to 502)."""
+    llm = OllamaLLM(model="m", transport=httpx.MockTransport(handler))
+    with pytest.raises(LLMUnavailableError):
+        await llm.generate("hello")
+
+
+async def test_generate_connection_failure_raises_llm_unavailable_error() -> None:
+    """A refused connection is an upstream failure, not a timeout."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    llm = OllamaLLM(model="m", transport=httpx.MockTransport(handler))
+    with pytest.raises(LLMUnavailableError):
+        await llm.generate("hello")
+
+
 async def test_generate_non_json_body_raises_runtime_error() -> None:
     """A 200 reply that is not JSON raises a clear RuntimeError."""
     llm = OllamaLLM(
@@ -199,6 +238,8 @@ def _ollama_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("OLLAMA_NUM_CTX", "8192")
     monkeypatch.setenv("OLLAMA_KEEP_ALIVE", "30m")
     monkeypatch.setenv("OLLAMA_TIMEOUT_SECONDS", "240")
+    # The socket timeout must not be shorter than the query budget (D-064).
+    monkeypatch.setenv("QUERY_TIMEOUT_SECONDS", "240")
     monkeypatch.setenv("OLLAMA_MAX_TOKENS", "512")
     return Settings(_env_file=None)
 

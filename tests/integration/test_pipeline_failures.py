@@ -82,7 +82,7 @@ async def _run_failure(scenario: str, tmp_path: Path, org_id: UUID) -> IngestRes
     ("scenario", "stored_reason", "result_prefix"),
     [
         ("corrupt_parse", "corrupt", "corrupt"),
-        ("unexpected_parse_error", "parse_error", "parse_error: boom"),
+        ("unexpected_parse_error", "parse_error", "parse_error"),
         ("empty_document", "empty", "empty"),
         ("no_chunks", "empty", "empty"),
         ("embed_error", "embed_error", "embed_error: embedding service down"),

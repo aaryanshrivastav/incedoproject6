@@ -230,3 +230,26 @@ def test_chunker_overlap_only_within_same_section() -> None:
     beta_chunks = [c for c in chunks if c.section == "Section Beta"]
     assert len(beta_chunks) == 1
     assert "section Alpha" not in beta_chunks[0].text
+
+
+def test_table_and_text_chunk_dicts_share_one_shape() -> None:
+    """Both chunk kinds come from the shared builders, so they carry the same keys (audit X4)."""
+    from kb.domain.documents import Block, BlockType, TableData
+    from kb.ingestion.chunkers.recursive import _table_chunk, _text_chunk
+
+    block = Block(
+        type=BlockType.TABLE,
+        text="t",
+        page=3,
+        section_path=["A", "B"],
+        table=TableData(name="tab", header=["h"], rows=[["v"]]),
+    )
+
+    table = _table_chunk("rows", block)
+    oversize = _table_chunk("big row", block, oversize=True)
+    text = _text_chunk("words", 3, 4, "A > B")
+
+    assert set(table) - {"is_text"} == set(text) - {"is_text"}
+    assert table["section"] == text["section"] == "A > B"
+    assert table["metadata"] == {"table_name": "tab"}
+    assert oversize["metadata"] == {"oversize": True, "table_name": "tab"}

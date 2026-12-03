@@ -39,20 +39,29 @@ class RagService:
         retriever: Retriever,
         assembler: ContextAssembler,
         generator: Generator,
-        refusal_min_score: float = 0.0,
+        refusal_min_score: float | None = None,
     ) -> None:
-        """Initialize RAG service with retrieval, assembly, and generation components."""
+        """Initialize RAG service with retrieval, assembly, and generation components.
+
+        Args:
+            retriever: Hybrid retrieval and rerank stage.
+            assembler: Context assembler.
+            generator: Cited answer generator.
+            refusal_min_score: Relevance threshold. ``None`` turns gating off; any number,
+                including 0.0 and negatives (cross-encoder logits), gates (audit M1, D-065).
+        """
         self.retriever = retriever
         self.assembler = assembler
         self.generator = generator
         self.refusal_min_score = refusal_min_score
 
-        if self.refusal_min_score == 0.0:
+        if refusal_min_score is None:
             logger.warning(
-                "REFUSAL_MIN_SCORE is 0.0: candidates scoring below 0.0 are still refused. "
-                "Gating is only off when the threshold is below the lowest score you need to keep "
-                "(cross-encoder logits can be negative; see docs/EXPERIMENTS_D4_D5.md)."
+                "Refusal gating is OFF (REFUSAL_MIN_SCORE is not set): every off-topic question "
+                "costs a full model call and weak evidence reaches the model."
             )
+        else:
+            logger.info("Refusal gating is ON: top score below %.4f is refused.", refusal_min_score)
 
     def _precheck(self, bundle: ContextBundle) -> AnswerResult | None:
         """Return a refusal when the context cannot support an answer, else None.
@@ -65,8 +74,8 @@ class RagService:
 
         Returns:
             A ``no_context`` refusal when the bundle is empty, a ``low_relevance`` refusal
-            when relevance gating is on (``refusal_min_score`` > 0) and the best score is
-            missing or below it, otherwise None.
+            when relevance gating is on (``refusal_min_score`` is not None) and the best score
+            is missing or below it, otherwise None.
         """
         model_name = self.generator.client.model_name
 
@@ -79,7 +88,7 @@ class RagService:
                 context_chunk_ids=[],
             )
 
-        if self.refusal_min_score > 0.0 and (
+        if self.refusal_min_score is not None and (
             bundle.top_score is None or bundle.top_score < self.refusal_min_score
         ):
             logger.info(

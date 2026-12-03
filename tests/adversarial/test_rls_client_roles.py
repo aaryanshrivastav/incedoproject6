@@ -45,14 +45,14 @@ async def test_every_public_table_has_row_level_security(db_session: AsyncSessio
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_every_model_table_exists_and_is_covered(db_session: AsyncSession) -> None:
-    """The seven application tables are all present (and therefore covered by the check above)."""
+    """The application tables are all present (and therefore covered by the check above)."""
     res = await db_session.execute(
         text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
     )
     present = {name for (name,) in res.all()}
 
     assert set(Base.metadata.tables) <= present
-    assert len(Base.metadata.tables) == 7
+    assert len(Base.metadata.tables) == 8
 
 
 @pytest.mark.integration
@@ -106,3 +106,71 @@ async def test_application_role_is_unaffected(db_session: AsyncSession) -> None:
     )
     res = await db_session.execute(text("SELECT count(*) FROM hubs WHERE name = 'rls-check'"))
     assert res.scalar_one() == 1
+
+
+def _migration_005() -> object:
+    """Load migration 005 by path (its file name starts with a digit, so it cannot be imported)."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path("migrations/versions/005_users_and_partial_pages.py")
+    spec = importlib.util.spec_from_file_location("migration_005", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_users_table_and_page_columns_exist_with_rls(db_session: AsyncSession) -> None:
+    """Migration 005 adds the guest bookkeeping table (RLS on) and the two nullable page columns."""
+    res = await db_session.execute(
+        text("SELECT rowsecurity FROM pg_tables WHERE schemaname='public' AND tablename='users'")
+    )
+    assert res.scalar_one() is True
+
+    cols = await db_session.execute(
+        text(
+            "SELECT column_name, is_nullable FROM information_schema.columns "
+            "WHERE table_name = 'documents' AND column_name IN ('pages_total', 'pages_ingested')"
+        )
+    )
+    assert dict(cols.all()) == {"pages_total": "YES", "pages_ingested": "YES"}
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_default_privileges_revoke_keeps_a_new_table_closed_to_client_roles(
+    db_session: AsyncSession,
+) -> None:
+    """A table created after the migration's default-privilege revoke is closed to anon (L8).
+
+    Plain Postgres has no Supabase roles, so the test creates them and mimics Supabase's
+    default grant, all inside one transaction that is rolled back. The control step proves the
+    simulated default grant really would have exposed the table.
+    """
+    for role in CLIENT_ROLES:
+        if not await _role_exists(db_session, role):
+            await db_session.execute(text(f"CREATE ROLE {role} NOLOGIN"))
+        await db_session.execute(
+            text(f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO {role}")
+        )
+
+    await db_session.execute(text("CREATE TABLE public.leak_control (id int)"))
+    exposed = await db_session.execute(
+        text("SELECT has_table_privilege('anon', 'public.leak_control', 'SELECT')")
+    )
+    assert exposed.scalar_one() is True, "control: simulated Supabase default grant not applied"
+
+    migration = _migration_005()
+    await db_session.execute(text("DROP TABLE public.leak_control"))
+    await db_session.execute(text(migration._REVOKE_DEFAULTS))  # type: ignore[attr-defined]
+    await db_session.execute(text("CREATE TABLE public.leak_after (id int)"))
+    for role in CLIENT_ROLES:
+        res = await db_session.execute(
+            text(f"SELECT has_table_privilege('{role}', 'public.leak_after', 'SELECT')")
+        )
+        assert res.scalar_one() is False, role
+
+    await db_session.rollback()

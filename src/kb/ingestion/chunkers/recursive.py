@@ -135,6 +135,39 @@ def _get_overlap_prefix(text: str, overlap_tokens: int, counter: TokenCounter) -
     return " ".join(overlap_sentences)
 
 
+def _section_label(section_path: list[str]) -> str | None:
+    """Join a heading path into the stored section label (None when there is no heading)."""
+    return " > ".join(section_path) if section_path else None
+
+
+def _table_chunk(text: str, block: Block, *, oversize: bool = False) -> dict[str, Any]:
+    """Build the working dict for a table chunk; ``oversize`` marks a single row over the cap."""
+    assert block.table is not None
+    metadata: dict[str, Any] = {"oversize": True} if oversize else {}
+    metadata["table_name"] = block.table.name
+    return {
+        "text": text,
+        "page": block.page,
+        "page_end": block.page,
+        "section": _section_label(block.section_path),
+        "metadata": metadata,
+    }
+
+
+def _text_chunk(
+    text: str, page: int | None, page_end: int | None, section: str | None
+) -> dict[str, Any]:
+    """Build the working dict for a text chunk (the dicts are finalized into ChunkDrafts)."""
+    return {
+        "text": text,
+        "page": page,
+        "page_end": page_end,
+        "section": section,
+        "metadata": {},
+        "is_text": True,
+    }
+
+
 def chunk(
     parsed: ParsedDocument,
     config: ChunkingConfig | None = None,
@@ -213,48 +246,18 @@ def chunk(
                         # Flush current accumulated rows first
                         if curr_table_rows:
                             tbl_text = "\n".join(curr_table_rows)
-                            group_chunks.append(
-                                {
-                                    "text": tbl_text,
-                                    "page": block.page,
-                                    "page_end": block.page,
-                                    "section": " > ".join(block.section_path)
-                                    if block.section_path
-                                    else None,
-                                    "metadata": {"table_name": block.table.name},
-                                }
-                            )
+                            group_chunks.append(_table_chunk(tbl_text, block))
                             curr_table_rows = []
                             curr_table_tokens = 0
 
                         # Emit oversize single row directly
-                        group_chunks.append(
-                            {
-                                "text": s_row,
-                                "page": block.page,
-                                "page_end": block.page,
-                                "section": " > ".join(block.section_path)
-                                if block.section_path
-                                else None,
-                                "metadata": {"oversize": True, "table_name": block.table.name},
-                            }
-                        )
+                        group_chunks.append(_table_chunk(s_row, block, oversize=True))
                         continue
 
                     # Normal row packing
                     if curr_table_tokens + row_tokens > config.max_tokens and curr_table_rows:
                         tbl_text = "\n".join(curr_table_rows)
-                        group_chunks.append(
-                            {
-                                "text": tbl_text,
-                                "page": block.page,
-                                "page_end": block.page,
-                                "section": " > ".join(block.section_path)
-                                if block.section_path
-                                else None,
-                                "metadata": {"table_name": block.table.name},
-                            }
-                        )
+                        group_chunks.append(_table_chunk(tbl_text, block))
                         curr_table_rows = [s_row]
                         curr_table_tokens = row_tokens
                     else:
@@ -263,17 +266,7 @@ def chunk(
 
                 if curr_table_rows:
                     tbl_text = "\n".join(curr_table_rows)
-                    group_chunks.append(
-                        {
-                            "text": tbl_text,
-                            "page": block.page,
-                            "page_end": block.page,
-                            "section": " > ".join(block.section_path)
-                            if block.section_path
-                            else None,
-                            "metadata": {"table_name": block.table.name},
-                        }
-                    )
+                    group_chunks.append(_table_chunk(tbl_text, block))
 
                 idx += 1
 
@@ -283,7 +276,7 @@ def chunk(
                 curr_text_tokens = 0
                 chunk_page_start: int | None = block.page
                 chunk_page_end: int | None = block.page
-                chunk_section = " > ".join(block.section_path) if block.section_path else None
+                chunk_section = _section_label(block.section_path)
 
                 while idx < len(group) and group[idx].type != BlockType.TABLE:
                     b = group[idx]
@@ -297,7 +290,7 @@ def chunk(
                     if b.page is not None:
                         chunk_page_end = b.page
                     if b.section_path:
-                        chunk_section = " > ".join(b.section_path)
+                        chunk_section = _section_label(b.section_path)
 
                     b_tokens = counter.count_tokens(b_text)
 
@@ -313,14 +306,12 @@ def chunk(
                                 # Finalize current text chunk
                                 full_chunk_text = "\n\n".join(curr_text_pieces)
                                 group_chunks.append(
-                                    {
-                                        "text": full_chunk_text,
-                                        "page": chunk_page_start,
-                                        "page_end": chunk_page_end,
-                                        "section": chunk_section,
-                                        "metadata": {},
-                                        "is_text": True,
-                                    }
+                                    _text_chunk(
+                                        full_chunk_text,
+                                        chunk_page_start,
+                                        chunk_page_end,
+                                        chunk_section,
+                                    )
                                 )
 
                                 # Prepare overlap prefix
@@ -342,14 +333,9 @@ def chunk(
                             # Finalize current text chunk
                             full_chunk_text = "\n\n".join(curr_text_pieces)
                             group_chunks.append(
-                                {
-                                    "text": full_chunk_text,
-                                    "page": chunk_page_start,
-                                    "page_end": chunk_page_end,
-                                    "section": chunk_section,
-                                    "metadata": {},
-                                    "is_text": True,
-                                }
+                                _text_chunk(
+                                    full_chunk_text, chunk_page_start, chunk_page_end, chunk_section
+                                )
                             )
 
                             # Prepare overlap prefix for consecutive text chunks
@@ -370,14 +356,9 @@ def chunk(
                 if curr_text_pieces:
                     full_chunk_text = "\n\n".join(curr_text_pieces)
                     group_chunks.append(
-                        {
-                            "text": full_chunk_text,
-                            "page": chunk_page_start,
-                            "page_end": chunk_page_end,
-                            "section": chunk_section,
-                            "metadata": {},
-                            "is_text": True,
-                        }
+                        _text_chunk(
+                            full_chunk_text, chunk_page_start, chunk_page_end, chunk_section
+                        )
                     )
 
         # 3. Trailing chunk merge logic within this section group

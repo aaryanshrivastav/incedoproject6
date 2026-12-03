@@ -87,6 +87,9 @@ class NativeJudgeEvaluator:
             meta, text = load_prompt(name, prompt_version)
             self._prompts[name] = text
             self._versions[name] = meta.version
+        # The retry instruction is a prompt file too (I9, D-066). It is deliberately not in
+        # `_versions`: those feed the eval config hash, and this one only fires on bad JSON.
+        _, self._json_retry_prompt = load_prompt("judge_retry_json", "1.0.0")
 
     @property
     def prompt_versions(self) -> dict[str, str]:
@@ -99,13 +102,10 @@ class NativeJudgeEvaluator:
         try:
             return parse_model_output(res.response.content)
         except ModelOutputParseError:
-            retry_prompt = (
-                f"{user_prompt}\n\n"
-                "IMPORTANT: Your previous output was not valid JSON. "
-                "Output ONLY a valid JSON object matching the schema."
-            )
             retry_res = await self.client.generate(
-                retry_prompt, system_prompt=system_prompt, temperature=0.0
+                f"{user_prompt}\n\n{self._json_retry_prompt}",
+                system_prompt=system_prompt,
+                temperature=0.0,
             )
             return parse_model_output(retry_res.response.content)
 

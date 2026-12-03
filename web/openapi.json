@@ -330,6 +330,28 @@
             "title": "Id",
             "type": "string"
           },
+          "pages_ingested": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages Ingested"
+          },
+          "pages_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages Total"
+          },
           "restricted": {
             "title": "Restricted",
             "type": "boolean"
@@ -461,6 +483,28 @@
               }
             ],
             "title": "Document Id"
+          },
+          "pages_ingested": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages Ingested"
+          },
+          "pages_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages Total"
           },
           "reason": {
             "anyOf": [

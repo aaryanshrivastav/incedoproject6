@@ -67,6 +67,7 @@ ignore = []
 
 [tool.ruff.lint.per-file-ignores]
 "src/kb/cli.py" = ["B008"]
+"src/kb/evaluation/cli.py" = ["B008"]
 "scripts/make_sample_corpus.py" = ["E501"]
 
 [tool.mypy]

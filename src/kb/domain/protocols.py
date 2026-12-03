@@ -6,6 +6,23 @@ from typing import Protocol, runtime_checkable
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class LLMError(RuntimeError):
+    """A model call failed. Adapters raise a subclass so the API can pick a status code.
+
+    It subclasses RuntimeError so existing ``except RuntimeError`` handlers keep working.
+    The message may contain transport detail (host, error type); it is for logs only and must
+    never be put into an API response.
+    """
+
+
+class LLMTimeoutError(LLMError):
+    """The model did not answer before the socket timeout. The API returns 504."""
+
+
+class LLMUnavailableError(LLMError):
+    """The model service refused, failed, or sent an unusable reply. The API returns 502."""
+
+
 class TokenUsage(BaseModel):
     """Token usage details for LLM execution."""
 

@@ -13,8 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, cast, func, or_, select, tuple_
-from sqlalchemy.dialects.postgresql import ARRAY, VARCHAR
+from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -26,6 +25,7 @@ from kb.config import Settings
 from kb.db.models import ChunkModel, DocumentModel, HubDocumentModel, HubModel
 from kb.db.repositories import DocumentRepository
 from kb.domain.models import DocumentScope
+from kb.domain.retrieval import AccessContext
 from kb.ingestion.pipeline import IngestionPipeline, IngestRequest, IngestStatus
 from kb.retrieval.filters import eligible_document_conditions
 
@@ -50,6 +50,9 @@ class DocumentItemResponse(BaseModel):
     restricted: bool
     acl_tags: list[str] | None = None
     chunk_count: int
+    # Set for PDFs only; the document is partial when pages_ingested < pages_total.
+    pages_total: int | None = None
+    pages_ingested: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -69,6 +72,8 @@ class DocumentUploadResponse(BaseModel):
     version: int
     chunks_created: int
     reason: str | None = None
+    pages_total: int | None = None
+    pages_ingested: int | None = None
 
 
 class DocumentPatchRequest(BaseModel):
@@ -145,6 +150,8 @@ def _to_doc_response(
         restricted=bool(doc.acl_tags),
         acl_tags=list(doc.acl_tags) if include_acl_tags else None,
         chunk_count=chunk_count,
+        pages_total=doc.pages_total,
+        pages_ingested=doc.pages_ingested,
         created_at=doc.created_at,
         updated_at=doc.updated_at,
     )
@@ -343,6 +350,8 @@ async def upload_hub_document(
         version=result.version,
         chunks_created=result.chunks_created,
         reason=result.reason,
+        pages_total=result.pages_total,
+        pages_ingested=result.pages_ingested,
     )
     return JSONResponse(status_code=http_status, content=body.model_dump(mode="json"))
 
@@ -361,49 +370,38 @@ async def patch_document_metadata(
     """Update document scope or ACL tags in place without re-embedding or new version."""
     is_admin = auth.has_role("admin")
 
-    # Document must be eligible for caller AND belong to at least one hub the caller can access
-    user_tags_param = cast(sorted(auth.user_tags), ARRAY(VARCHAR))
-    empty_tags_param = cast([], ARRAY(VARCHAR))
-    cond_acl = or_(
-        DocumentModel.acl_tags == empty_tags_param,
-        DocumentModel.acl_tags.op("&&")(user_tags_param),
-    )
-
+    # The route has no hub in its path, so the caller may act through any hub they belong to
+    # (an admin: any hub of their org). The document must pass the shared eligibility
+    # predicate (I1: org, active, hub/scope, ACL tags) for one of those hubs AND be linked to
+    # that hub, so a global document outside the caller's hubs cannot be edited.
     if is_admin:
-        hub_filter = (
-            select(1)
-            .select_from(HubDocumentModel)
-            .join(HubModel, HubModel.id == HubDocumentModel.hub_id)
-            .where(
-                and_(
-                    HubDocumentModel.document_id == DocumentModel.id,
-                    HubModel.org_id == auth.org_id,
-                )
-            )
-            .exists()
+        hub_ids: frozenset[UUID] = frozenset(
+            (await session.execute(select(HubModel.id).where(HubModel.org_id == auth.org_id)))
+            .scalars()
+            .all()
         )
     else:
-        if not auth.hub_ids:
-            raise ApiError(code=ErrorCode.not_found, status_code=404, message="Document not found.")
-        hub_filter = (
+        hub_ids = auth.hub_ids
+    if not hub_ids:
+        raise ApiError(code=ErrorCode.not_found, status_code=404, message="Document not found.")
+
+    per_hub = [
+        and_(
+            *eligible_document_conditions(
+                AccessContext(org_id=auth.org_id, hub_id=hub_id, user_tags=auth.user_tags),
+                status="active",
+            ),
             select(1)
             .select_from(HubDocumentModel)
             .where(
-                and_(
-                    HubDocumentModel.document_id == DocumentModel.id,
-                    HubDocumentModel.hub_id.in_(auth.hub_ids),
-                )
+                HubDocumentModel.hub_id == hub_id,
+                HubDocumentModel.document_id == DocumentModel.id,
             )
-            .exists()
+            .exists(),
         )
-
-    stmt = select(DocumentModel).where(
-        DocumentModel.id == document_id,
-        DocumentModel.org_id == auth.org_id,
-        DocumentModel.status == "active",
-        cond_acl,
-        hub_filter,
-    )
+        for hub_id in sorted(hub_ids, key=str)
+    ]
+    stmt = select(DocumentModel).where(DocumentModel.id == document_id, or_(*per_hub))
     doc = (await session.execute(stmt)).scalar_one_or_none()
     if doc is None:
         raise ApiError(code=ErrorCode.not_found, status_code=404, message="Document not found.")

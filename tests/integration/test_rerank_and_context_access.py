@@ -62,7 +62,6 @@ async def test_a_chunks_parent_pointer_never_pulls_in_another_chunk(
         text=child.text,
         ordinal=child.ordinal,
         content_hash=child.content_hash,
-        parent_chunk_id=parent.id,
         fused_score=0.8,
         rerank_score=0.8,
         final_score=0.8,

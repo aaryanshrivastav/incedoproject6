@@ -1,6 +1,6 @@
 # D4 / D5 experiments: encoder, reranker and refusal threshold
 
-Status: **D4 not adopted, D5 not set.** `RERANKER_PROVIDER=bm25` and `REFUSAL_MIN_SCORE=0.0` remain the defaults. Nothing in `.env.example` or `src/` was changed by these experiments.
+Status: **D4 not adopted, D5 not set.** `RERANKER_PROVIDER=bm25` and `REFUSAL_MIN_SCORE=0.0` remain the defaults. Nothing in `.env.example` or `src/` was changed by these experiments. *(Update 2026-12-04, D-063: D5 is now set. `REFUSAL_MIN_SCORE=0.78` for BM25, measured on a fresh 75-item run on the current retrieval code, replaces the 0.888 value calculated here.)*
 
 Scope: Lane D nodes D4 (choose reranker) and D5 (calibrate `REFUSAL_MIN_SCORE`) from the dependency graph. This document records the experiments, the numbers, and why the choice was made.
 
@@ -52,7 +52,7 @@ The threshold was chosen with the repo's own rule from `src/kb/evaluation/calibr
 Two things stand out:
 
 - The MiniLM threshold is unstable. It sits between one refusal item at 1.52 and one answerable item at 1.79, and the bootstrap range is very wide.
-- At the default `REFUSAL_MIN_SCORE=0.0`, MiniLM already refuses 7.3% of answerable items and misses 5% of refusal items. The 0.0 default is not "gating disabled" for cross-encoder logits, which can be negative. `kb eval calibrate` also skips negative thresholds, so it cannot recommend one for MiniLM.
+- At the default `REFUSAL_MIN_SCORE=0.0`, MiniLM already refuses 7.3% of answerable items and misses 5% of refusal items. The 0.0 default is not "gating disabled" for cross-encoder logits, which can be negative. `kb eval calibrate` also skips negative thresholds, so it cannot recommend one for MiniLM. *(Note 2026-12-04, D-065: the 0.0 behaviour in this bullet is replaced. The service now gates on any set value, `REFUSAL_MIN_SCORE` is empty by default meaning off, and `kb eval calibrate` handles negative thresholds since D-054.)*
 
 ## Experiment 4: end-to-end generation (`kb eval run`, 75 items)
 
@@ -81,7 +81,7 @@ What would change the decision: a refusal method that works with cross-encoder s
 
 - **Eval runner aborted on one bad item (fixed, D-054).** One Ollama `ReadTimeout` (120 s) killed an 88-minute, 75-item run with no report. The runner now records failed items, still writes the report, exits 1, and blocks the gate and baseline promotion.
 - **`kb eval calibrate` ignored negative thresholds (fixed, D-054).** It now sweeps every observed score and has an explicit no-gating point, so it can recommend a threshold for cross-encoder scores.
-- **The "gating is disabled" warning at 0.0 was wrong (fixed).** Scores below 0.0 are still refused; the message now says so.
+- **The "gating is disabled" warning at 0.0 was wrong (fixed).** Scores below 0.0 are still refused; the message now says so. *(Superseded 2026-12-04, D-065: the warning text above described the intent, but the service only gated for thresholds above 0.0. `REFUSAL_MIN_SCORE` is now `float | None`: empty means off, and any number, including 0.0 and negatives, gates.)*
 - **Eval commands accepted any database (fixed, D-054).** `kb eval setup` and `kb eval run` now refuse a non-local host unless `--allow-remote-db` is passed.
 - **Access-probe test fixture** (`tests/adversarial/test_access_probes.py`) hard-codes `redis://localhost:6379/0`, ignores `REDIS_URL`, and calls `flushdb()`, so it clears the shared Redis. It also asserts at least four chunks and gets three in the throwaway database. Not fixed.
 

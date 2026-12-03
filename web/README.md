@@ -9,7 +9,7 @@ cp .env.example .env
 npm ci
 ```
 
-Pin Node 20 (see root `.nvmrc`).
+Pin Node 22 (see root `.nvmrc`).
 
 ## Scripts
 

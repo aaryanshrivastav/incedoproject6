@@ -13,6 +13,9 @@ from kb.config import Settings
 
 logger = logging.getLogger(__name__)
 
+GUEST_USER_PREFIX = "guest:"
+"""User IDs of anonymous guest sessions start with this (see ``/v1/auth/guest``)."""
+
 # Atomic fixed-window counter: INCR key, set EXPIRE on first hit, return {count, ttl}
 _LUA_FIXED_WINDOW = """
 local current = redis.call('INCR', KEYS[1])
@@ -45,6 +48,8 @@ def _bucket_limit(settings: Settings, bucket: str) -> int:
         "query": settings.RATE_LIMIT_QUERY,
         "upload": settings.RATE_LIMIT_UPLOAD,
         "ip": settings.RATE_LIMIT_IP,
+        "guest_signin": settings.RATE_LIMIT_GUEST_SIGNIN,
+        "guest_query": settings.RATE_LIMIT_GUEST_QUERY,
     }
     return mapping.get(bucket, settings.RATE_LIMIT_DEFAULT)
 
@@ -101,6 +106,30 @@ async def _enforce_rate_limit(
 
 def rate_limit(bucket: str = "default") -> Callable[..., Coroutine[Any, Any, None]]:
     """Dependency factory enforcing fixed-window rate limits per IP or authenticated user."""
+    if bucket == "guest_signin":
+        # Stricter than "ip": every guest sign-in creates an org, a hub and a users row.
+        async def _guest_signin_dependency(request: Request) -> None:
+            settings: Settings = request.app.state.settings
+            ip = get_client_ip(request, settings.TRUSTED_PROXY_COUNT)
+            await _enforce_rate_limit(request, bucket="guest_signin", subject=ip)
+
+        return _guest_signin_dependency
+
+    if bucket == "guest_query":
+        # Keyed by IP, not user: a guest gets a new user ID by signing in again, so a per-user
+        # bucket never slows them down. Signed-in (non-guest) callers are not affected.
+        async def _guest_query_dependency(
+            request: Request,
+            auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+        ) -> None:
+            if not auth.user_id.startswith(GUEST_USER_PREFIX):
+                return
+            settings: Settings = request.app.state.settings
+            ip = get_client_ip(request, settings.TRUSTED_PROXY_COUNT)
+            await _enforce_rate_limit(request, bucket="guest_query", subject=ip)
+
+        return _guest_query_dependency
+
     if bucket == "ip":
 
         async def _ip_dependency(request: Request) -> None:

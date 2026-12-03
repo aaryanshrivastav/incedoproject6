@@ -2,7 +2,9 @@
 
 import csv
 import io
+from datetime import datetime, time
 from pathlib import Path
+from typing import Any
 
 import openpyxl
 
@@ -17,6 +19,19 @@ from kb.domain.documents import (
 from kb.ingestion.decode import decode_text
 from kb.ingestion.normalize import normalize_text
 from kb.ingestion.tables import serialize_table
+
+
+def _xlsx_cell_text(cell: Any) -> str:
+    """Text of one XLSX cell. A datetime at exactly midnight is a date, so print it as one.
+
+    Excel stores every date as a datetime; ``2024-01-05 00:00:00`` wastes tokens and reads as
+    a time of day that was never entered (audit L9, D-076). Other values print as before.
+    """
+    if cell is None:
+        return ""
+    if isinstance(cell, datetime) and cell.time() == time(0, 0):
+        return cell.date().isoformat()
+    return str(cell)
 
 
 class CSVParser:
@@ -128,9 +143,7 @@ class XLSXParser:
                 raw_rows: list[list[str]] = []
 
                 for row in sheet.iter_rows(values_only=True):
-                    row_cells = [
-                        normalize_text(str(cell)) if cell is not None else "" for cell in row
-                    ]
+                    row_cells = [normalize_text(_xlsx_cell_text(cell)) for cell in row]
                     if any(cell for cell in row_cells):
                         raw_rows.append(row_cells)
 

@@ -1,10 +1,20 @@
 """Application configuration single source of truth."""
 
+import logging
 from functools import lru_cache
 from uuid import UUID
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
+
+# Tokens reserved for the answer prompt's instructions (answer.v2.0.0 is about 700) plus the
+# question and context labels, on top of CONTEXT_BUDGET_TOKENS (D-064).
+PROMPT_OVERHEAD_TOKENS = 1000
+
+# A planned prompt above this share of OLLAMA_NUM_CTX logs a warning at startup.
+CONTEXT_FIT_WARN_RATIO = 0.85
 
 
 class Settings(BaseSettings):
@@ -47,9 +57,12 @@ class Settings(BaseSettings):
     )
 
     # Generation & Refusal settings (Phase 2.3)
-    REFUSAL_MIN_SCORE: float = Field(
-        default=0.0,
-        description="Minimum relevance score for answering (0.0 disables refusal gating)",
+    REFUSAL_MIN_SCORE: float | None = Field(
+        default=None,
+        description=(
+            "Minimum relevance score for answering. Empty or unset turns refusal gating off; "
+            "any number, including 0.0 and negatives (cross-encoder logits), gates"
+        ),
     )
     ON_UNCITED: str = Field(
         default="retry",
@@ -76,11 +89,11 @@ class Settings(BaseSettings):
     RERANKER_PROVIDER: str = Field(default="", description="Reranker provider name")
     RERANKER_MODEL: str = Field(default="", description="Reranker model identifier")
     RERANK_ENABLED: bool = Field(default=True, description="Enable reranker stage")
-    RERANK_TOP_N: int = Field(default=8, description="Chunks kept after reranking")
+    RERANK_TOP_N: int = Field(default=5, description="Chunks kept after reranking")
 
     # Context assembly settings
     CONTEXT_BUDGET_TOKENS: int = Field(
-        default=3000, description="Token budget for context assembly"
+        default=1500, description="Token budget for context assembly"
     )
 
     # Ingestion / OCR settings
@@ -90,6 +103,36 @@ class Settings(BaseSettings):
     OCR_CHAR_THRESHOLD: int = Field(
         default=25,
         description="Minimum character count per page before triggering OCR fallback",
+    )
+    OCR_DPI: int = Field(
+        default=200,
+        ge=72,
+        le=600,
+        description="Resolution in DPI used to render a page for OCR (higher is slower)",
+    )
+    OCR_MAX_PAGES: int = Field(
+        default=40,
+        ge=0,
+        description=(
+            "Most pages OCR'd in one document; a document needing more is indexed up to "
+            "that point and flagged partial"
+        ),
+    )
+    OCR_MIN_IMAGE_COVERAGE: float = Field(
+        default=0.3,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "A page is OCR'd only if its text layer is thin AND embedded images cover at "
+            "least this fraction of the page, so blank pages and small logos are skipped"
+        ),
+    )
+    PDF_MAX_PAGES: int = Field(
+        default=300,
+        ge=1,
+        description=(
+            "Most pages read from one PDF; the rest are skipped and the document is flagged partial"
+        ),
     )
 
     # Auth & API security settings (Phase 4.1)
@@ -151,6 +194,27 @@ class Settings(BaseSettings):
     RATE_LIMIT_QUERY: int = Field(default=20, ge=1, description="Query per-user limit")
     RATE_LIMIT_UPLOAD: int = Field(default=10, ge=1, description="Upload per-user limit")
     RATE_LIMIT_IP: int = Field(default=240, ge=1, description="Pre-auth per-IP limit")
+    RATE_LIMIT_GUEST_SIGNIN: int = Field(
+        default=10,
+        ge=1,
+        description="Guest sign-ins allowed per IP per window (each one creates an org and hub)",
+    )
+    RATE_LIMIT_GUEST_QUERY: int = Field(
+        default=10,
+        ge=1,
+        description=(
+            "Queries allowed per IP per window across all guest sessions from that IP "
+            "(a new guest session cannot reset it)"
+        ),
+    )
+    MAX_INFLIGHT_ANSWERS: int = Field(
+        default=2,
+        ge=1,
+        description=(
+            "Answers being generated at the same time across all users. Over this the API "
+            "replies 503 (busy) with Retry-After instead of queueing a slow model call"
+        ),
+    )
     RATE_LIMIT_ON_ERROR: str = Field(
         default="deny",
         description="Rate limiter behavior when Redis is unavailable: 'deny' or 'allow'",
@@ -164,7 +228,12 @@ class Settings(BaseSettings):
         default=200, ge=2, description="Maximum messages allowed in a single conversation"
     )
     QUERY_TIMEOUT_SECONDS: int = Field(
-        default=60, ge=1, description="Timeout in seconds for query/SSE generation"
+        default=300,
+        ge=1,
+        description=(
+            "End-to-end budget in seconds for a query (rewrite, retrieval and generation), "
+            "JSON or SSE. Must not exceed OLLAMA_TIMEOUT_SECONDS"
+        ),
     )
     SSE_KEEPALIVE_SECONDS: int = Field(
         default=15, ge=1, description="Interval in seconds between SSE keep-alive comments"
@@ -187,7 +256,7 @@ class Settings(BaseSettings):
         default="http://localhost:11434", description="Ollama API base URL"
     )
     OLLAMA_NUM_CTX: int = Field(
-        default=4096,
+        default=8192,
         ge=512,
         description="Context window (tokens) sent with every Ollama request",
     )
@@ -196,9 +265,12 @@ class Settings(BaseSettings):
         description="How long Ollama keeps the model loaded after a request",
     )
     OLLAMA_TIMEOUT_SECONDS: int = Field(
-        default=120,
+        default=300,
         ge=1,
-        description="Socket timeout (seconds) for Ollama HTTP calls",
+        description=(
+            "Socket timeout (seconds) for Ollama HTTP calls. A non-streamed call receives no "
+            "bytes until the answer is finished, so this must be at least QUERY_TIMEOUT_SECONDS"
+        ),
     )
     OLLAMA_MAX_TOKENS: int = Field(
         default=1024,
@@ -218,6 +290,14 @@ class Settings(BaseSettings):
             field_name = info.field_name or "Required field"
             raise ValueError(f"{field_name} is required and cannot be empty")
         return val
+
+    @field_validator("REFUSAL_MIN_SCORE", mode="before")
+    @classmethod
+    def blank_refusal_min_score_means_off(cls, v: object) -> object:
+        """Treat an empty REFUSAL_MIN_SCORE (as shipped in .env.example) as unset (gating off)."""
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
 
     @field_validator("EMBEDDING_DIM")
     @classmethod
@@ -254,6 +334,54 @@ class Settings(BaseSettings):
         if norm not in ("deny", "allow"):
             raise ValueError("RATE_LIMIT_ON_ERROR must be 'deny' or 'allow'")
         return norm
+
+    @model_validator(mode="after")
+    def validate_guest_retention(self) -> "Settings":
+        """Refuse a guest retention shorter than the session token lifetime (audit H1).
+
+        The purge could otherwise delete a guest workspace while its token is still valid.
+        """
+        if self.GUEST_RETENTION_HOURS * 3600 < self.AUTH_SESSION_TTL_SECONDS:
+            raise ValueError(
+                f"GUEST_RETENTION_HOURS ({self.GUEST_RETENTION_HOURS}h) must be at least "
+                f"AUTH_SESSION_TTL_SECONDS ({self.AUTH_SESSION_TTL_SECONDS}s), otherwise a "
+                "guest workspace could be purged while its session is still valid"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_model_budget(self) -> "Settings":
+        """Refuse model timeouts and context sizes that cannot work together (D-064).
+
+        The query budget must be the clock that fires first, so a slow answer returns a clean
+        504; a shorter socket timeout would fail the call mid-budget instead. The context
+        budget, a fixed allowance for the prompt and question, and the output cap must fit in
+        the model's context window, otherwise Ollama silently truncates the prompt. The context
+        is counted as characters divided by 4, which undercounts numbers and tables, so a fit
+        above ``CONTEXT_FIT_WARN_RATIO`` is logged as a warning.
+        """
+        if self.OLLAMA_TIMEOUT_SECONDS < self.QUERY_TIMEOUT_SECONDS:
+            raise ValueError(
+                f"OLLAMA_TIMEOUT_SECONDS ({self.OLLAMA_TIMEOUT_SECONDS}) must be at least "
+                f"QUERY_TIMEOUT_SECONDS ({self.QUERY_TIMEOUT_SECONDS}), so the query budget "
+                "ends first and a slow answer returns 504"
+            )
+        needed = self.CONTEXT_BUDGET_TOKENS + PROMPT_OVERHEAD_TOKENS + self.OLLAMA_MAX_TOKENS
+        if needed > self.OLLAMA_NUM_CTX:
+            raise ValueError(
+                f"OLLAMA_NUM_CTX ({self.OLLAMA_NUM_CTX}) is too small: CONTEXT_BUDGET_TOKENS "
+                f"({self.CONTEXT_BUDGET_TOKENS}) + prompt allowance ({PROMPT_OVERHEAD_TOKENS}) "
+                f"+ OLLAMA_MAX_TOKENS ({self.OLLAMA_MAX_TOKENS}) = {needed}. Raise "
+                "OLLAMA_NUM_CTX or lower the budget or the output cap"
+            )
+        if needed > CONTEXT_FIT_WARN_RATIO * self.OLLAMA_NUM_CTX:
+            logger.warning(
+                "Context fit is tight: %d of OLLAMA_NUM_CTX %d tokens planned; the context "
+                "estimate undercounts numbers and tables, so prompts may be truncated",
+                needed,
+                self.OLLAMA_NUM_CTX,
+            )
+        return self
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":

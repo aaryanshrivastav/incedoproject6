@@ -39,6 +39,7 @@ hubs(id, org_id, name, created_at)
 documents(id, org_id, source_uri, title, content_hash, version,
           status VARCHAR CHECK ('active','superseded','failed'),
           failure_reason TEXT NULL,
+          pages_total INT NULL, pages_ingested INT NULL,   -- partial PDF ingest; NULL = unknown
           scope VARCHAR CHECK ('hub','global'), owner_hub_id NULL, acl_tags TEXT[],
           created_at, updated_at)
 hub_documents(hub_id, document_id)                       -- many-to-many
@@ -49,6 +50,7 @@ conversations(id, hub_id, user_id, title NULL, created_at, updated_at)
 messages(id, conversation_id, role, content, citations JSONB,
          prompt_version, trace_id, meta JSONB, created_at)
 feedback(id, message_id, user_id, rating, comment, created_at)
+users(user_id, org_id, is_guest, created_at, last_sign_in_at)  -- sign-in bookkeeping, never authz
 ```
 
 Indexes:

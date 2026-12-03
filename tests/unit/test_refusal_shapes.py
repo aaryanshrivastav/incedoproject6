@@ -248,7 +248,7 @@ class _StubAssembler:
         return self.bundle
 
 
-def _service(fake: FakeLLM, bundle: ContextBundle, min_score: float = 0.0) -> RagService:
+def _service(fake: FakeLLM, bundle: ContextBundle, min_score: float | None = None) -> RagService:
     return RagService(
         retriever=_StubRetriever(),  # type: ignore[arg-type]
         assembler=_StubAssembler(bundle),  # type: ignore[arg-type]
@@ -324,13 +324,79 @@ async def test_precheck_score_exactly_at_threshold_passes_to_the_llm() -> None:
 
 
 async def test_precheck_gating_disabled_ignores_a_missing_top_score() -> None:
+    """With no threshold set (None) the gate is off: even a missing top score reaches the LLM."""
     item = _item()
     fake = FakeLLM()
-    service = _service(fake, _bundle([item], None), min_score=0.0)
+    service = _service(fake, _bundle([item], None), min_score=None)
 
     await service.ask_detailed("Q?", _access())
 
     assert len(fake.history) == 1
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_threshold_zero_is_a_real_gate_not_off(stream: bool) -> None:
+    """0.0 gates: a negative score (cross-encoder logit) or a missing one is refused (M1)."""
+    for score in (-0.5, None):
+        item = _item()
+        fake = FakeLLM()
+        service = _service(fake, _bundle([item], score), min_score=0.0)
+
+        if stream:
+            _, result = await _stream_final(service)
+        else:
+            result, _ = await service.ask_detailed("Q?", _access())
+
+        assert result.refusal_reason == RefusalReason.low_relevance
+        assert fake.history == []
+
+
+async def test_threshold_zero_passes_a_score_at_or_above_it() -> None:
+    fake = FakeLLM(responses=[_refusal_json("model says no")])
+    service = _service(fake, _bundle([_item(score=0.0)], 0.0), min_score=0.0)
+
+    await service.ask_detailed("Q?", _access())
+
+    assert len(fake.history) == 1
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(("top_score", "reaches_llm"), [(-0.5, True), (-2.0, False)])
+async def test_negative_threshold_gates_end_to_end(
+    stream: bool, top_score: float, reaches_llm: bool
+) -> None:
+    """A negative threshold (cross-encoder logits) works in both flows instead of being ignored."""
+    item = _item(score=top_score)
+    fake = FakeLLM(responses=[_refusal_json("model says no")])
+    service = _service(fake, _bundle([item], top_score), min_score=-1.0)
+
+    if stream:
+        _, result = await _stream_final(service)
+    else:
+        result, _ = await service.ask_detailed("Q?", _access())
+
+    assert (len(fake.history) == 1) is reaches_llm
+    if not reaches_llm:
+        assert result.refusal_reason == RefusalReason.low_relevance
+
+
+def test_startup_logs_gating_on_at_info(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("INFO", logger="kb.rag.service"):
+        _service(FakeLLM(), _bundle([], None), min_score=-1.5)
+
+    records = [r for r in caplog.records if r.name == "kb.rag.service"]
+    assert [r.levelname for r in records] == ["INFO"]
+    assert "-1.5" in records[0].getMessage()
+    assert "ON" in records[0].getMessage()
+
+
+def test_startup_logs_gating_off_as_warning(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("INFO", logger="kb.rag.service"):
+        _service(FakeLLM(), _bundle([], None), min_score=None)
+
+    records = [r for r in caplog.records if r.name == "kb.rag.service"]
+    assert [r.levelname for r in records] == ["WARNING"]
+    assert "OFF" in records[0].getMessage()
 
 
 @pytest.mark.parametrize("stream", [False, True])

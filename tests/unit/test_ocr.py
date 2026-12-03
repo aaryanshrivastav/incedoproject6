@@ -25,7 +25,8 @@ def test_scanned_pdf_triggers_ocr(tmp_path: Path) -> None:
     img.save(str(scanned_pdf), "PDF", resolution=300.0)
 
     # 3. Parse with PDFParser (zero selectable text triggers OCR)
-    parser = PDFParser(ocr_char_threshold=25)
+    # The test image is tiny (a 192x96 pt page), so it needs the higher resolution to be legible.
+    parser = PDFParser(ocr_char_threshold=25, ocr_dpi=300)
     parsed = parser.parse(scanned_pdf)
 
     # 4. Verify OCR was executed and extracted key keywords

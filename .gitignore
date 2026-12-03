@@ -53,8 +53,8 @@ web/e2e/screenshots/
 web/playwright-report/
 web/test-results/
 
-# Internal agent and audit material (kept local, not published)
+# Internal agent and audit material (kept local, not published). AGENTS.md is tracked: it is
+# the workflow source of truth that CLAUDE.md points to (audit L5).
 CLAUDE.md
-AGENTS.md
 .claude/
 docs/audits/

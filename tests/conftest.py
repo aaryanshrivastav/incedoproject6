@@ -88,7 +88,7 @@ async def db_session(db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
     async with session_factory() as session:
         await session.execute(
             text(
-                "TRUNCATE TABLE feedback, messages, conversations, chunks, "
+                "TRUNCATE TABLE feedback, messages, conversations, chunks, users, "
                 "hub_documents, documents, hubs RESTART IDENTITY CASCADE;"
             )
         )

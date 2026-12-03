@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -44,6 +45,27 @@ def _declared_citations(parsed: dict[str, Any]) -> list[str]:
 INVALID_OUTPUT_MESSAGE = "Failed to generate a valid structured response."
 UNCITED_MESSAGE = "Refused: insufficient citation grounding in reference documents."
 
+# Retry instructions are versioned prompt files (I9, D-066). Each is appended to the user prompt.
+JSON_RETRY_PROMPT = ("answer_retry_json", "1.0.0")
+UNCITED_RETRY_PROMPT = ("answer_retry_uncited", "1.0.0")
+
+
+@dataclass(frozen=True)
+class _ParseOutcome:
+    """Result of parsing a model reply, retrying once if it was not valid JSON.
+
+    Attributes:
+        parsed: The decoded JSON object, or None when the reply and its retry were both invalid.
+        prompt_tokens: Prompt tokens spent on the retry call (0 when no retry was made).
+        completion_tokens: Completion tokens spent on the retry call.
+        model: Model name from the retry response, or None when no retry was made.
+    """
+
+    parsed: dict[str, Any] | None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    model: str | None = None
+
 
 class Generator:
     """Orchestrates prompt preparation, LLM generation, validation, and citation resolution."""
@@ -63,8 +85,50 @@ class Generator:
         self.on_uncited = on_uncited.lower()
         self.snippet_max_chars = snippet_max_chars
 
-        # Pre-load prompt template to fail fast if missing
+        # Pre-load prompt templates to fail fast if any is missing
         self.metadata, self.system_prompt = load_prompt(prompt_name, prompt_version)
+        _, self._json_retry_prompt = load_prompt(*JSON_RETRY_PROMPT)
+        _, self._uncited_retry_prompt = load_prompt(*UNCITED_RETRY_PROMPT)
+
+    async def _parse_or_retry(self, raw_content: str, user_prompt: str) -> _ParseOutcome:
+        """Parse a model reply as JSON; if it is not valid, ask once more and parse that.
+
+        Shared by the JSON and streaming flows so both retry by the same rule (audit X1).
+
+        Args:
+            raw_content: The model's first reply.
+            user_prompt: The prompt that produced it; the retry appends the retry instruction.
+
+        Returns:
+            The parsed object plus the retry call's token usage and model name. ``parsed`` is
+            None when the retry was invalid too, and the caller refuses with
+            ``invalid_model_output``.
+
+        Raises:
+            LLMError: From the retry call, like any other model call.
+        """
+        try:
+            return _ParseOutcome(parse_model_output(raw_content))
+        except ModelOutputParseError:
+            logger.warning("Model JSON parsing failed on initial attempt. Retrying once.")
+
+        retry_res = await self.client.generate(
+            f"{user_prompt}\n\n{self._json_retry_prompt}",
+            system_prompt=self.system_prompt,
+            temperature=0.0,
+        )
+        usage = retry_res.response.usage
+        try:
+            parsed: dict[str, Any] | None = parse_model_output(retry_res.response.content)
+        except ModelOutputParseError:
+            logger.error("Model JSON parsing failed on retry. Refusing.")
+            parsed = None
+        return _ParseOutcome(
+            parsed=parsed,
+            prompt_tokens=usage.prompt_tokens,
+            completion_tokens=usage.completion_tokens,
+            model=retry_res.response.model,
+        )
 
     def build_refusal(
         self,
@@ -139,40 +203,22 @@ class Generator:
         model_name = llm_res.response.model
 
         # 2. Parse model output JSON (with 1 retry on malformed JSON)
-        parsed: dict[str, Any] | None = None
-        try:
-            parsed = parse_model_output(llm_res.response.content)
-        except ModelOutputParseError:
-            logger.warning("Model JSON parsing failed on initial attempt. Retrying once.")
-            retry_prompt = (
-                f"{user_prompt}\n\n"
-                "IMPORTANT: Your previous response was not valid JSON. "
-                "You must output ONLY a valid JSON object matching the required schema."
+        outcome = await self._parse_or_retry(llm_res.response.content, user_prompt)
+        total_prompt_tokens += outcome.prompt_tokens
+        total_completion_tokens += outcome.completion_tokens
+        model_name = outcome.model or model_name
+        if outcome.parsed is None:
+            return self.build_refusal(
+                RefusalReason.invalid_model_output,
+                INVALID_OUTPUT_MESSAGE,
+                model=model_name,
+                context_chunk_ids=context_ids,
+                prompt_tokens=total_prompt_tokens,
+                completion_tokens=total_completion_tokens,
             )
-            retry_res = await self.client.generate(
-                retry_prompt,
-                system_prompt=self.system_prompt,
-                temperature=0.0,
-            )
-            total_prompt_tokens += retry_res.response.usage.prompt_tokens
-            total_completion_tokens += retry_res.response.usage.completion_tokens
 
-            try:
-                parsed = parse_model_output(retry_res.response.content)
-            except ModelOutputParseError:
-                logger.error("Model JSON parsing failed on retry. Refusing.")
-                return self.build_refusal(
-                    RefusalReason.invalid_model_output,
-                    INVALID_OUTPUT_MESSAGE,
-                    model=model_name,
-                    context_chunk_ids=context_ids,
-                    prompt_tokens=total_prompt_tokens,
-                    completion_tokens=total_completion_tokens,
-                )
-
-        assert parsed is not None
         return await self._finalize_parsed_output(
-            parsed,
+            outcome.parsed,
             user_prompt=user_prompt,
             bundle=bundle,
             model_name=model_name,
@@ -217,45 +263,26 @@ class Generator:
 
         raw_content = "".join(raw_parts)
 
-        parsed: dict[str, Any] | None = None
-        try:
-            parsed = parse_model_output(raw_content)
-        except ModelOutputParseError:
-            logger.warning("Streamed model JSON parsing failed. Retrying once.")
-            retry_prompt = (
-                f"{user_prompt}\n\n"
-                "IMPORTANT: Your previous response was not valid JSON. "
-                "You must output ONLY a valid JSON object matching the required schema."
+        outcome = await self._parse_or_retry(raw_content, user_prompt)
+        total_prompt_tokens += outcome.prompt_tokens
+        total_completion_tokens += outcome.completion_tokens
+        model_name = outcome.model or model_name
+        if outcome.parsed is None:
+            yield (
+                "result",
+                self.build_refusal(
+                    RefusalReason.invalid_model_output,
+                    INVALID_OUTPUT_MESSAGE,
+                    model=model_name,
+                    context_chunk_ids=context_ids,
+                    prompt_tokens=total_prompt_tokens,
+                    completion_tokens=total_completion_tokens,
+                ),
             )
-            retry_res = await self.client.generate(
-                retry_prompt,
-                system_prompt=self.system_prompt,
-                temperature=0.0,
-            )
-            total_prompt_tokens += retry_res.response.usage.prompt_tokens
-            total_completion_tokens += retry_res.response.usage.completion_tokens
-            model_name = retry_res.response.model
+            return
 
-            try:
-                parsed = parse_model_output(retry_res.response.content)
-            except ModelOutputParseError:
-                logger.error("Model JSON parsing failed on stream retry. Refusing.")
-                yield (
-                    "result",
-                    self.build_refusal(
-                        RefusalReason.invalid_model_output,
-                        INVALID_OUTPUT_MESSAGE,
-                        model=model_name,
-                        context_chunk_ids=context_ids,
-                        prompt_tokens=total_prompt_tokens,
-                        completion_tokens=total_completion_tokens,
-                    ),
-                )
-                return
-
-        assert parsed is not None
         result = await self._finalize_parsed_output(
-            parsed,
+            outcome.parsed,
             user_prompt=user_prompt,
             bundle=bundle,
             model_name=model_name,
@@ -301,15 +328,8 @@ class Generator:
         if not valid_ids:
             if self.on_uncited == "retry":
                 logger.warning("Non-refusal answer had zero valid citations. Retrying once.")
-                uncited_retry_prompt = (
-                    f"{user_prompt}\n\n"
-                    "CRITICAL: Previous answer contained zero valid citations from <context>.\n"
-                    "Every claim must cite a source label such as [[chunk:S1]]. "
-                    "If context lacks evidence, "
-                    "declare a refusal."
-                )
                 uncited_res = await self.client.generate(
-                    uncited_retry_prompt,
+                    f"{user_prompt}\n\n{self._uncited_retry_prompt}",
                     system_prompt=self.system_prompt,
                     temperature=0.0,
                 )

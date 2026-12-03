@@ -87,13 +87,11 @@ def test_encrypted_pdf_raises_encrypted(tmp_path: Path) -> None:
 
 def test_missing_tesseract_when_ocr_needed_raises_parse_error(tmp_path: Path) -> None:
     """Verify missing Tesseract when OCR is required raises ParseError(PARSE_ERROR)."""
-    # Create empty PDF page requiring OCR
-    from reportlab.pdfgen import canvas
+    # A scanned page (a full-page image, no text layer) requires OCR
+    from PIL import Image
 
     empty_pdf = tmp_path / "empty_scanned.pdf"
-    c = canvas.Canvas(str(empty_pdf))
-    c.showPage()
-    c.save()
+    Image.new("RGB", (400, 400), "white").save(str(empty_pdf), "PDF", resolution=100.0)
 
     parser = PDFParser(ocr_char_threshold=50)
 

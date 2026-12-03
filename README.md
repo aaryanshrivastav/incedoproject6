@@ -63,7 +63,7 @@ The full design, data model and invariants are in [docs/ARCHITECTURE.md](docs/AR
 | [uv](https://docs.astral.sh/uv/) | current | Python version and dependency management |
 | Docker with Compose | current | Redis, and the local test database |
 | [Ollama](https://ollama.com) | current | Local generation model |
-| Node.js | 20 (see `.nvmrc`) | Web UI |
+| Node.js | 22 (see `.nvmrc`) | Web UI |
 | PostgreSQL 16+ with pgvector | 16+ | Application database. Supabase works. |
 | Tesseract OCR | 5.x | OCR for scanned PDFs (optional, but needed for scanned pages) |
 

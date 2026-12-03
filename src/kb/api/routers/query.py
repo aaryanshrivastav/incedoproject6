@@ -6,7 +6,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import anyio
@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from kb.api.auth import get_auth_context
 from kb.api.deps import HubAccess, get_db_session, hub_access
-from kb.api.errors import ApiError, ErrorCode, error_envelope
+from kb.api.errors import ApiError, ErrorCode, error_envelope, llm_error_response_parts
 from kb.api.ratelimit import rate_limit
 from kb.api.schemas import CitationResponse, QueryRequest, QueryResponse
 from kb.config import Settings
@@ -30,7 +30,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/v1",
     tags=["query"],
-    dependencies=[Depends(get_auth_context), Depends(rate_limit("query"))],
+    dependencies=[
+        Depends(get_auth_context),
+        Depends(rate_limit("query")),
+        Depends(rate_limit("guest_query")),
+    ],
 )
 
 _LUA_ACQUIRE_STREAM_SLOT = """
@@ -128,45 +132,83 @@ def _stream_slot_key(user_id: str) -> str:
     return f"stream_slots:{user_id}"
 
 
-async def _acquire_stream_slot(
-    redis_client: Any,
-    user_id: str,
-    settings: Settings,
-) -> None:
-    key = _stream_slot_key(user_id)
+_ANSWER_SLOT_KEY = "answer_slots:global"
+
+SlotResult = Literal["taken", "full", "skipped"]
+"""``taken``: a slot is held and must be released. ``full``: no slot. ``skipped``: Redis is down
+and ``RATE_LIMIT_ON_ERROR=allow``, so the request proceeds with nothing to release."""
+
+
+async def _acquire_slot(
+    redis_client: Any, key: str, limit: int, settings: Settings, *, unavailable_message: str
+) -> SlotResult:
+    """Take one slot of a Redis counter; raise 503 if Redis is down and the policy is deny."""
     safety_ttl = settings.QUERY_TIMEOUT_SECONDS + 30
     try:
-        res = await redis_client.eval(
-            _LUA_ACQUIRE_STREAM_SLOT,
-            1,
-            key,
-            settings.MAX_CONCURRENT_STREAMS_PER_USER,
-            safety_ttl,
-        )
+        res = await redis_client.eval(_LUA_ACQUIRE_STREAM_SLOT, 1, key, limit, safety_ttl)
     except Exception as exc:
-        logger.warning("Stream slot Redis error: %s", exc)
+        logger.warning("Slot Redis error: %s", exc)
         if settings.RATE_LIMIT_ON_ERROR == "allow":
-            return
+            return "skipped"
         raise ApiError(
             code=ErrorCode.service_unavailable,
             status_code=503,
-            message="Streaming service temporarily unavailable.",
+            message=unavailable_message,
         ) from exc
+    return "taken" if int(res) >= 0 else "full"
 
-    if int(res) < 0:
+
+async def _release_slot(redis_client: Any, key: str) -> None:
+    try:
+        await redis_client.eval(_LUA_RELEASE_STREAM_SLOT, 1, key)
+    except Exception as exc:
+        logger.warning("Failed to release slot: %s", exc)
+
+
+async def _acquire_stream_slot(redis_client: Any, user_id: str, settings: Settings) -> SlotResult:
+    """Take the per-user SSE slot, or answer 429 when the user has too many open streams."""
+    result = await _acquire_slot(
+        redis_client,
+        _stream_slot_key(user_id),
+        settings.MAX_CONCURRENT_STREAMS_PER_USER,
+        settings,
+        unavailable_message="Streaming service temporarily unavailable.",
+    )
+    if result == "full":
         raise ApiError(
             code=ErrorCode.rate_limited,
             status_code=429,
             message="Too many concurrent streams.",
             headers={"Retry-After": "5"},
         )
+    return result
 
 
 async def _release_stream_slot(redis_client: Any, user_id: str) -> None:
-    try:
-        await redis_client.eval(_LUA_RELEASE_STREAM_SLOT, 1, _stream_slot_key(user_id))
-    except Exception as exc:
-        logger.warning("Failed to release stream slot: %s", exc)
+    await _release_slot(redis_client, _stream_slot_key(user_id))
+
+
+async def _acquire_answer_slot(redis_client: Any, settings: Settings) -> SlotResult:
+    """Take one of the ``MAX_INFLIGHT_ANSWERS`` global slots, or answer 503 busy (audit R1).
+
+    The model serves a few answers at a time (30 to 110 s each on CPU), so extra requests are
+    turned away at once instead of queueing behind it until their own budget runs out.
+    """
+    result = await _acquire_slot(
+        redis_client,
+        _ANSWER_SLOT_KEY,
+        settings.MAX_INFLIGHT_ANSWERS,
+        settings,
+        unavailable_message="Query service temporarily unavailable.",
+    )
+    if result == "full":
+        raise ApiError(
+            code=ErrorCode.service_unavailable,
+            status_code=503,
+            message="The model is busy answering other questions. Please retry shortly.",
+            headers={"Retry-After": "5"},
+        )
+    return result
 
 
 def _assistant_meta(
@@ -283,22 +325,24 @@ async def query_hub(
     # The rewrite is an LLM call too, so it spends the same QUERY_TIMEOUT_SECONDS budget as
     # retrieval and generation instead of running outside it.
     budget_start = time.monotonic()
-    try:
-        rewritten = await asyncio.wait_for(
-            rewriter.rewrite(body.question, history_turns),
-            timeout=settings.QUERY_TIMEOUT_SECONDS,
-        )
-    except TimeoutError as exc:
-        raise _timeout_error() from exc
 
     if not body.stream:
+        answer_slot = await _acquire_answer_slot(redis_client, settings)
         try:
+            rewritten = await asyncio.wait_for(
+                rewriter.rewrite(body.question, history_turns),
+                timeout=settings.QUERY_TIMEOUT_SECONDS,
+            )
             result, _trace = await asyncio.wait_for(
                 rag_service.ask_detailed(rewritten.text, ha.access),
                 timeout=_remaining_budget(budget_start, settings.QUERY_TIMEOUT_SECONDS),
             )
         except TimeoutError as exc:
             raise _timeout_error() from exc
+        finally:
+            if answer_slot == "taken":
+                with anyio.CancelScope(shield=True):
+                    await _release_slot(redis_client, _ANSWER_SLOT_KEY)
 
         assistant_msg_id = await _persist_turn(
             session,
@@ -317,16 +361,34 @@ async def query_hub(
             message_id=assistant_msg_id,
         )
 
-    # Streaming SSE path: acquire concurrency slot before opening stream
-    await _acquire_stream_slot(redis_client, ha.auth.user_id, settings)
+    # Streaming SSE path: take the concurrency slot, then open the stream at once. The rewrite
+    # runs inside the stream (audit L4), so the response headers and keep-alives go out while a
+    # slow follow-up rewrite is still running instead of after it.
     user_id = ha.auth.user_id
+    stream_slot = await _acquire_stream_slot(redis_client, user_id, settings)
+    try:
+        answer_slot = await _acquire_answer_slot(redis_client, settings)
+    except ApiError:
+        if stream_slot == "taken":
+            await _release_stream_slot(redis_client, user_id)
+        raise
 
     async def _event_stream() -> AsyncIterator[str]:
         queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
         start_time = budget_start
+        standalone: list[str] = []  # set by the producer once the rewrite is done
 
         async def _produce() -> None:
             try:
+                try:
+                    rewritten = await asyncio.wait_for(
+                        rewriter.rewrite(body.question, history_turns),
+                        timeout=_remaining_budget(start_time, settings.QUERY_TIMEOUT_SECONDS),
+                    )
+                except TimeoutError:
+                    await queue.put(("timeout", None))
+                    return
+                standalone.append(rewritten.text)
                 async for ev_kind, ev_payload in rag_service.ask_stream(rewritten.text, ha.access):
                     await queue.put((ev_kind, ev_payload))
                 await queue.put(("done", None))
@@ -394,7 +456,7 @@ async def query_hub(
                             question=body.question,
                             asked_at=asked_at,
                             result=result_obj,
-                            standalone_question=rewritten.text,
+                            standalone_question=standalone[0],
                         )
                     final_resp = _build_query_response(
                         result_obj,
@@ -402,13 +464,26 @@ async def query_hub(
                         message_id=assistant_msg_id,
                     )
                     yield _format_sse("final", final_resp.model_dump(mode="json"))
-                elif ev_kind == "error":
-                    logger.exception("SSE query stream error", exc_info=ev_payload)
+                elif ev_kind == "timeout":
                     yield _format_sse(
                         "error",
                         error_envelope(
-                            code=ErrorCode.internal_error,
-                            message="An unexpected error occurred during generation.",
+                            code=ErrorCode.timeout,
+                            message="Query generation timed out.",
+                            request_id=request_id,
+                        )["error"],
+                    )
+                    break
+                elif ev_kind == "error":
+                    logger.exception("SSE query stream error", exc_info=ev_payload)
+                    # Same code as the JSON path: "timeout" for a model timeout,
+                    # "upstream_error" for other model failures, else "internal_error".
+                    err_code, _status, err_message = llm_error_response_parts(ev_payload)
+                    yield _format_sse(
+                        "error",
+                        error_envelope(
+                            code=err_code,
+                            message=err_message,
                             request_id=request_id,
                         )["error"],
                     )
@@ -420,7 +495,10 @@ async def query_hub(
                 if not producer.done():
                     producer.cancel()
                 await asyncio.gather(producer, return_exceptions=True)
-                await _release_stream_slot(redis_client, user_id)
+                if stream_slot == "taken":
+                    await _release_stream_slot(redis_client, user_id)
+                if answer_slot == "taken":
+                    await _release_slot(redis_client, _ANSWER_SLOT_KEY)
 
     return StreamingResponse(
         _event_stream(),

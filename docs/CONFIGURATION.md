@@ -62,6 +62,9 @@ CORS, request and upload size limits, and rate limits.
 | `RATE_LIMIT_QUERY` | `20` | Query per-user limit |
 | `RATE_LIMIT_UPLOAD` | `10` | Upload per-user limit |
 | `RATE_LIMIT_IP` | `240` | Pre-auth per-IP limit |
+| `RATE_LIMIT_GUEST_SIGNIN` | `10` | Guest sign-ins allowed per IP per window (each one creates an org and hub) |
+| `RATE_LIMIT_GUEST_QUERY` | `10` | Queries allowed per IP per window across all guest sessions from that IP (a new guest session cannot reset it) |
+| `MAX_INFLIGHT_ANSWERS` | `2` | Answers being generated at the same time across all users. Over this the API replies 503 (busy) with Retry-After instead of queueing a slow model call |
 | `RATE_LIMIT_ON_ERROR` | `deny` | Rate limiter behavior when Redis is unavailable: 'deny' or 'allow' |
 
 ## Query and streaming
@@ -70,7 +73,7 @@ Timeouts, streaming and conversation limits.
 
 | Variable | Default | Description |
 |---|---|---|
-| `QUERY_TIMEOUT_SECONDS` | `60` | Timeout in seconds for query/SSE generation |
+| `QUERY_TIMEOUT_SECONDS` | `300` | End-to-end budget in seconds for a query (rewrite, retrieval and generation), JSON or SSE. Must not exceed OLLAMA_TIMEOUT_SECONDS |
 | `SSE_KEEPALIVE_SECONDS` | `15` | Interval in seconds between SSE keep-alive comments |
 | `MAX_CONCURRENT_STREAMS_PER_USER` | `3` | Maximum concurrent SSE query streams per user |
 | `REWRITE_HISTORY_TURNS` | `4` | Number of prior conversation turns used for query rewriting |
@@ -86,7 +89,7 @@ Model choice, citation policy and refusal gating.
 | `LLM_MODEL` | `llama3.2:3b` | LLM model identifier |
 | `FAKE_LLM_MODE` | _(empty)_ | Optional mode for FakeLLM (e.g. 'cite_first' in E2E) |
 | `ON_UNCITED` | `retry` | Behavior when answer is uncited: 'retry' or 'refuse' |
-| `REFUSAL_MIN_SCORE` | `0.0` | Minimum relevance score for answering (0.0 disables refusal gating) |
+| `REFUSAL_MIN_SCORE` | unset | Minimum relevance score for answering. Empty or unset turns refusal gating off; any number, including 0.0 and negatives (cross-encoder logits), gates |
 | `SNIPPET_MAX_CHARS` | `240` | Maximum characters for resolved citation snippet |
 
 ## Ollama
@@ -96,9 +99,9 @@ Settings for the Ollama adapter (used when LLM_PROVIDER is ollama).
 | Variable | Default | Description |
 |---|---|---|
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama API base URL |
-| `OLLAMA_NUM_CTX` | `4096` | Context window (tokens) sent with every Ollama request |
+| `OLLAMA_NUM_CTX` | `8192` | Context window (tokens) sent with every Ollama request |
 | `OLLAMA_KEEP_ALIVE` | `5m` | How long Ollama keeps the model loaded after a request |
-| `OLLAMA_TIMEOUT_SECONDS` | `120` | Socket timeout (seconds) for Ollama HTTP calls |
+| `OLLAMA_TIMEOUT_SECONDS` | `300` | Socket timeout (seconds) for Ollama HTTP calls. A non-streamed call receives no bytes until the answer is finished, so this must be at least QUERY_TIMEOUT_SECONDS |
 | `OLLAMA_MAX_TOKENS` | `1024` | Default cap on generated tokens (num_predict) for calls that set no limit, so a model that rambles in JSON mode stops instead of filling the context |
 
 ## Evaluation judge
@@ -131,8 +134,8 @@ Candidate counts, fusion and the context budget.
 | `RERANKER_PROVIDER` | _(empty)_ | Reranker provider name |
 | `RERANKER_MODEL` | _(empty)_ | Reranker model identifier |
 | `RERANK_ENABLED` | `true` | Enable reranker stage |
-| `RERANK_TOP_N` | `8` | Chunks kept after reranking |
-| `CONTEXT_BUDGET_TOKENS` | `3000` | Token budget for context assembly |
+| `RERANK_TOP_N` | `5` | Chunks kept after reranking |
+| `CONTEXT_BUDGET_TOKENS` | `1500` | Token budget for context assembly |
 | `RETRIEVAL_VECTOR_K` | `50` | Default vector candidate count |
 | `RETRIEVAL_FTS_K` | `50` | Default full-text candidate count |
 | `RETRIEVAL_FUSED_K` | `30` | Default fused top-k count |
@@ -141,9 +144,13 @@ Candidate counts, fusion and the context budget.
 
 ## Ingestion and OCR
 
-Scanned-page detection and OCR language.
+Scanned-page detection, OCR resolution and page caps.
 
 | Variable | Default | Description |
 |---|---|---|
 | `OCR_LANG` | `eng` | Language code for OCR fallback (default: eng) |
 | `OCR_CHAR_THRESHOLD` | `25` | Minimum character count per page before triggering OCR fallback |
+| `OCR_DPI` | `200` | Resolution in DPI used to render a page for OCR (higher is slower) |
+| `OCR_MAX_PAGES` | `40` | Most pages OCR'd in one document; a document needing more is indexed up to that point and flagged partial |
+| `OCR_MIN_IMAGE_COVERAGE` | `0.3` | A page is OCR'd only if its text layer is thin AND embedded images cover at least this fraction of the page, so blank pages and small logos are skipped |
+| `PDF_MAX_PAGES` | `300` | Most pages read from one PDF; the rest are skipped and the document is flagged partial |

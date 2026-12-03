@@ -9,6 +9,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from kb.domain.protocols import LLMError, LLMTimeoutError
+
 logger = logging.getLogger(__name__)
 
 
@@ -116,6 +118,20 @@ def _status_to_code(status_code: int) -> ErrorCode:
     return mapping.get(status_code, ErrorCode.internal_error)
 
 
+def llm_error_response_parts(exc: BaseException) -> tuple[ErrorCode, int, str]:
+    """Return the error code, HTTP status and fixed client message for a failure.
+
+    A model timeout is 504 and any other model failure 502 (audit C1, D-064); everything else
+    is a 500. The messages are fixed text, so no exception detail reaches the client. Used by
+    the JSON exception handler and by the SSE ``error`` event, so both report the same code.
+    """
+    if isinstance(exc, LLMTimeoutError):
+        return ErrorCode.timeout, 504, "The model did not answer in time."
+    if isinstance(exc, LLMError):
+        return ErrorCode.upstream_error, 502, "The model service failed to answer."
+    return ErrorCode.internal_error, 500, "An unexpected error occurred during generation."
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach uniform exception handlers to the FastAPI application."""
 
@@ -165,6 +181,18 @@ def register_exception_handlers(app: FastAPI) -> None:
             message=msg,
             request_id=get_request_id(request),
             headers=dict(exc.headers) if exc.headers else None,
+        )
+
+    @app.exception_handler(LLMError)
+    async def handle_llm_error(request: Request, exc: LLMError) -> JSONResponse:
+        # The exception text names hosts and transport errors, so it goes to the log only.
+        req_id = get_request_id(request)
+        code, status_code, message = llm_error_response_parts(exc)
+        logger.warning(
+            "Model call failed [request_id=%s]: %s", req_id, type(exc).__name__, exc_info=exc
+        )
+        return error_response(
+            code=code, status_code=status_code, message=message, request_id=req_id
         )
 
     @app.exception_handler(Exception)

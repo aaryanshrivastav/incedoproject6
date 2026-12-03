@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, tuple_, update
+from sqlalchemy import Select, delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +18,7 @@ from kb.db.models import (
     HubDocumentModel,
     HubModel,
     MessageModel,
+    UserModel,
 )
 from kb.domain.models import NewChunk
 
@@ -61,32 +62,68 @@ class HubRepository:
         return hub
 
 
-async def purge_guest_workspaces(
-    session: AsyncSession, older_than: datetime, *, dry_run: bool = False
-) -> tuple[int, int]:
-    """Delete guest workspaces created before ``older_than``.
+class UserRepository:
+    """Sign-in bookkeeping (audit H1); never used for authorization, the JWT is the identity."""
 
-    A guest org is one whose hub is named ``GUEST_HUB_NAME`` (guest sessions get a fresh org
-    with exactly that hub). Its documents (and their chunks, via cascade) are deleted, then
-    its hubs (and their conversations, messages and feedback, via cascade). The caller owns
-    the transaction.
+    def __init__(self, session: AsyncSession) -> None:
+        """Initialize repository with an active asynchronous session."""
+        self.session = session
 
-    Returns:
-        ``(hubs_deleted, documents_deleted)``; counts only, nothing is deleted on ``dry_run``.
-    """
-    org_ids = list(
-        (
-            await session.execute(
-                select(HubModel.org_id).where(
-                    HubModel.name == GUEST_HUB_NAME, HubModel.created_at < older_than
-                )
+    async def record_sign_in(self, user_id: str, org_id: UUID, *, is_guest: bool) -> None:
+        """Insert the user, or refresh ``last_sign_in_at`` if the row exists (idempotent).
+
+        ``is_guest`` and ``org_id`` are written only on first insert; a repeat sign-in never
+        changes them, so signing in with Google twice leaves exactly one row. The caller owns
+        the transaction.
+        """
+        stmt = (
+            pg_insert(UserModel)
+            .values(user_id=user_id, org_id=org_id, is_guest=is_guest)
+            .on_conflict_do_update(
+                index_elements=[UserModel.user_id],
+                set_={"last_sign_in_at": func.now()},
             )
         )
-        .scalars()
-        .all()
+        await self.session.execute(stmt)
+
+
+def _purgeable_guest_orgs(older_than: datetime, protected_orgs: frozenset[UUID]) -> Select[Any]:
+    """Orgs that hold a guest row, no non-guest row, are not protected and are past retention."""
+    non_guest = select(UserModel.org_id).where(UserModel.is_guest.is_(False)).scalar_subquery()
+    stmt = (
+        select(UserModel.org_id)
+        .where(UserModel.is_guest.is_(True), UserModel.org_id.not_in(non_guest))
+        .group_by(UserModel.org_id)
+        .having(func.min(UserModel.created_at) < older_than)
+    )
+    if protected_orgs:
+        stmt = stmt.where(UserModel.org_id.not_in(protected_orgs))
+    return stmt
+
+
+async def purge_guest_workspaces(
+    session: AsyncSession,
+    older_than: datetime,
+    *,
+    protected_orgs: frozenset[UUID] = frozenset(),
+    dry_run: bool = False,
+) -> tuple[int, int, int]:
+    """Delete guest workspaces created before ``older_than``.
+
+    An org is purgeable only if the ``users`` table has a guest row for it, has no non-guest
+    row for it, and it is not in ``protected_orgs`` (pass the default and shared org ids). A hub
+    that merely happens to be named "Guest" no longer marks an org. Documents (and their chunks,
+    via cascade), hubs (and their conversations, messages and feedback, via cascade) and the
+    org's user rows are deleted. The caller owns the transaction.
+
+    Returns:
+        ``(orgs, hubs, documents)`` affected; counts only, nothing is deleted on ``dry_run``.
+    """
+    org_ids = list(
+        (await session.execute(_purgeable_guest_orgs(older_than, protected_orgs))).scalars()
     )
     if not org_ids:
-        return 0, 0
+        return 0, 0, 0
 
     doc_count = (
         await session.execute(
@@ -101,7 +138,40 @@ async def purge_guest_workspaces(
     if not dry_run:
         await session.execute(delete(DocumentModel).where(DocumentModel.org_id.in_(org_ids)))
         await session.execute(delete(HubModel).where(HubModel.org_id.in_(org_ids)))
-    return int(hub_count), int(doc_count)
+        await session.execute(delete(UserModel).where(UserModel.org_id.in_(org_ids)))
+    return len(org_ids), int(hub_count), int(doc_count)
+
+
+async def backfill_guest_users(
+    session: AsyncSession, *, protected_orgs: frozenset[UUID] = frozenset(), dry_run: bool = False
+) -> int:
+    """Record a guest row for each existing guest org that has no ``users`` row yet.
+
+    Guest sign-in did not write ``users`` before migration 005, so existing guest orgs are
+    found by their single hub named ``GUEST_HUB_NAME``. Each gets one row
+    ``backfill:<org_id>`` with ``is_guest`` true and the hub's creation time, so retention is
+    measured from when the workspace was made. Protected orgs and orgs that already have any
+    user row are skipped. Returns the number of orgs (that would be) recorded.
+    """
+    known = select(UserModel.org_id).scalar_subquery()
+    stmt = select(HubModel.org_id, func.min(HubModel.created_at)).where(
+        HubModel.name == GUEST_HUB_NAME, HubModel.org_id.not_in(known)
+    )
+    if protected_orgs:
+        stmt = stmt.where(HubModel.org_id.not_in(protected_orgs))
+    rows = (await session.execute(stmt.group_by(HubModel.org_id))).all()
+    if not dry_run:
+        for org_id, created_at in rows:
+            session.add(
+                UserModel(
+                    user_id=f"backfill:{org_id}",
+                    org_id=org_id,
+                    is_guest=True,
+                    created_at=created_at,
+                )
+            )
+        await session.flush()
+    return len(rows)
 
 
 class DocumentRepository:
@@ -141,6 +211,8 @@ class DocumentRepository:
         acl_tags: list[str] | None = None,
         version: int = 1,
         owner_hub_id: UUID | None = None,
+        pages_total: int | None = None,
+        pages_ingested: int | None = None,
     ) -> DocumentModel:
         """Insert and return a new active document version."""
         doc = DocumentModel(
@@ -153,6 +225,8 @@ class DocumentRepository:
             scope=scope,
             acl_tags=acl_tags or [],
             owner_hub_id=owner_hub_id,
+            pages_total=pages_total,
+            pages_ingested=pages_ingested,
         )
         self.session.add(doc)
         await self.session.flush()

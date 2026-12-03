@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
-from kb.domain.protocols import TokenUsage
+from kb.domain.protocols import LLMTimeoutError, LLMUnavailableError, TokenUsage
 from kb.llm.ollama import OllamaLLM
 
 
@@ -158,6 +158,39 @@ async def test_error_line_mid_stream_is_raised_not_swallowed() -> None:
         async for chunk in llm.stream("hello"):
             seen.append(chunk)
     assert seen == ["partial"]
+
+
+async def test_stream_read_timeout_raises_llm_timeout_error() -> None:
+    """A socket timeout while streaming becomes LLMTimeoutError (mapped to 504)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("", request=request)
+
+    with pytest.raises(LLMTimeoutError):
+        _ = [c async for c in _llm(handler).stream("hello")]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"not json\n", _line(response="partial") + _line(error="model runner crashed")],
+    ids=["malformed-line", "error-line"],
+)
+async def test_stream_upstream_failures_raise_llm_unavailable_error(content: bytes) -> None:
+    """A malformed line or an error line from Ollama is an upstream failure (mapped to 502)."""
+    llm = _llm(lambda request: httpx.Response(200, content=content))
+
+    with pytest.raises(LLMUnavailableError):
+        _ = [c async for c in llm.stream("hello")]
+
+
+async def test_stream_connection_failure_raises_llm_unavailable_error() -> None:
+    """A refused connection while streaming is an upstream failure, not a timeout."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    with pytest.raises(LLMUnavailableError):
+        _ = [c async for c in _llm(handler).stream("hello")]
 
 
 async def test_malformed_line_raises_runtime_error() -> None:

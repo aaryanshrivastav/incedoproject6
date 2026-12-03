@@ -22,6 +22,15 @@ function formatExtension(sourceName: string): string {
   return sourceName.slice(idx + 1).toUpperCase();
 }
 
+/** Partial only when the API reports both counts and fewer pages were indexed than exist. */
+function isPartial(doc: DocumentItem): boolean {
+  return (
+    typeof doc.pages_total === "number" &&
+    typeof doc.pages_ingested === "number" &&
+    doc.pages_ingested < doc.pages_total
+  );
+}
+
 export function DocumentsTable({
   items,
   canEdit,
@@ -45,6 +54,16 @@ export function DocumentsTable({
               {doc.source_name} · v{doc.version} ·{" "}
               <span className="tabular-nums">{doc.chunk_count}</span> chunks
             </p>
+            {isPartial(doc) && (
+              <div className="mt-1">
+                <Badge tone="warning">
+                  <span className="tabular-nums">
+                    {doc.pages_ingested} of {doc.pages_total}
+                  </span>{" "}
+                  pages indexed
+                </Badge>
+              </div>
+            )}
             {canEdit && doc.acl_tags && doc.acl_tags.length > 0 && (
               <div className="mt-1 flex flex-wrap gap-1">
                 {doc.acl_tags.map((t) => (

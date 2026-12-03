@@ -54,10 +54,6 @@ class RetrievedChunk(BaseModel):
     section: str | None = None
     ordinal: int
     content_hash: str
-    parent_chunk_id: UUID | None = Field(
-        default=None,
-        description="ID of parent chunk when hierarchical chunking is used",
-    )
     vector_similarity: float | None = Field(
         default=None,
         description="1 - cosine_distance (None if chunk originated only from full-text)",

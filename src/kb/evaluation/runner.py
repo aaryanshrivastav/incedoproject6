@@ -121,8 +121,11 @@ def parse_set_overrides(set_args: list[str]) -> dict[str, Any]:
 def apply_config_overrides(
     settings: Settings,
     overrides: dict[str, Any],
-) -> tuple[RetrievalConfig, RerankConfig, ContextConfig, float]:
-    """Build in-memory RetrievalConfig, RerankConfig, ContextConfig, and refusal_min_score."""
+) -> tuple[RetrievalConfig, RerankConfig, ContextConfig, float | None]:
+    """Build in-memory RetrievalConfig, RerankConfig, ContextConfig, and refusal_min_score.
+
+    ``refusal_min_score`` is ``None`` when refusal gating is off.
+    """
     return pipeline_configs(settings, overrides)
 
 
@@ -131,7 +134,7 @@ def compute_eval_config_hash(
     retrieval_cfg: RetrievalConfig,
     rerank_cfg: RerankConfig,
     context_cfg: ContextConfig,
-    refusal_min_score: float,
+    refusal_min_score: float | None,
     on_uncited: str,
     answer_prompt: tuple[str, str],
     models: dict[str, str],
@@ -189,7 +192,7 @@ async def run_evaluation(
     retrieval_cfg: RetrievalConfig,
     rerank_cfg: RerankConfig,
     context_cfg: ContextConfig,
-    refusal_min_score: float,
+    refusal_min_score: float | None,
     models: dict[str, str],
     judge: JudgeMetric | None = None,
     plan: CorpusPlan | None = None,
