@@ -140,19 +140,22 @@ describe("Feedback rollback and 429 countdown", () => {
     expect(upBtn).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("disables Send during 429 cooldown and re-enables at zero", () => {
+  it("shows the 429 countdown but still accepts a message, which waits for the cooldown", () => {
     vi.useFakeTimers();
+    const onSend = vi.fn();
     const { rerender } = render(
       <ChatComposer
         value="What is policy?"
         onChange={() => undefined}
-        onSend={() => undefined}
+        onSend={onSend}
         onStop={() => undefined}
         streaming={false}
         cooldownSeconds={2}
       />,
     );
-    expect(screen.getByRole("button", { name: "Send question" })).toBeDisabled();
+    // The queue holds the message until the cooldown ends, so sending is not blocked.
+    expect(screen.getByText(/The next message sends in 2s/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send question" })).toBeEnabled();
 
     act(() => {
       vi.advanceTimersByTime(2000);
@@ -161,12 +164,13 @@ describe("Feedback rollback and 429 countdown", () => {
       <ChatComposer
         value="What is policy?"
         onChange={() => undefined}
-        onSend={() => undefined}
+        onSend={onSend}
         onStop={() => undefined}
         streaming={false}
         cooldownSeconds={0}
       />,
     );
+    expect(screen.queryByText(/The next message sends in/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send question" })).toBeEnabled();
   });
 });

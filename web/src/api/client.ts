@@ -1,5 +1,6 @@
 import { API_BASE_URL } from "../config";
 import type { components, operations } from "./schema";
+import { clearAllQueues } from "../features/chat/queueStorage";
 
 export type MeResponse = components["schemas"]["MeResponse"];
 export type HubItem = components["schemas"]["HubItemResponse"];
@@ -20,14 +21,14 @@ export type ConversationSummary = components["schemas"]["ConversationSummaryResp
 export type ConversationListResponse = components["schemas"]["ConversationListResponse"];
 export type ConversationDetail = components["schemas"]["ConversationDetailResponse"];
 export type MessageItem = components["schemas"]["MessageResponse"];
+export type ConversationRenameResponse = components["schemas"]["ConversationRenameResponse"];
 export type FeedbackRequest = components["schemas"]["FeedbackRequest"];
 export type FeedbackResponse = components["schemas"]["FeedbackResponse"];
-export type DevTokenRequest = components["schemas"]["DevTokenRequest"];
-export type DevTokenResponse = components["schemas"]["DevTokenResponse"];
 export type AuthTokenResponse = components["schemas"]["AuthTokenResponse"];
 
 const TOKEN_STORAGE_KEY = "kb_access_token";
 const ACTIVE_HUB_KEY = "kb_active_hub_id";
+const LAST_CHAT_KEY_PREFIX = "kb_last_conversation:";
 
 /**
  * Development bearer token storage in sessionStorage only.
@@ -49,9 +50,39 @@ export function clearStoredToken(): void {
   try {
     sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     sessionStorage.removeItem(ACTIVE_HUB_KEY);
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith(LAST_CHAT_KEY_PREFIX)) sessionStorage.removeItem(key);
+    }
+    clearAllQueues();
   } catch {
     // ignore storage errors in restricted environments
   }
+}
+
+/** The conversation the user last had open in a hub, so leaving Chat and returning resumes it. */
+export function getLastConversationId(hubId: string): string | null {
+  try {
+    return sessionStorage.getItem(`${LAST_CHAT_KEY_PREFIX}${hubId}`);
+  } catch {
+    return null;
+  }
+}
+
+export function setLastConversationId(hubId: string, conversationId: string | null): void {
+  try {
+    const key = `${LAST_CHAT_KEY_PREFIX}${hubId}`;
+    if (conversationId) sessionStorage.setItem(key, conversationId);
+    else sessionStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+}
+
+/** The path "Chat" should open for a hub: the last conversation if there is one, else a new chat. */
+export function chatPathFor(hubId: string | null | undefined): string {
+  const last = hubId ? getLastConversationId(hubId) : null;
+  return last ? `/chat/${last}` : "/chat";
 }
 
 export function getStoredHubId(): string | null {
@@ -182,26 +213,8 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   return (await res.json()) as T;
 }
 
-export async function probeDevTokenAvailable(): Promise<boolean> {
-  try {
-    const res = await fetch(buildApiUrl("/openapi.json"));
-    if (!res.ok) return false;
-    const doc = (await res.json()) as { paths?: Record<string, unknown> };
-    return Boolean(doc?.paths && "/v1/dev/token" in doc.paths);
-  } catch {
-    return false;
-  }
-}
-
 export const api = {
   getMe: (tokenOverride?: string) => apiFetch<MeResponse>("/v1/me", { tokenOverride }),
-
-  issueDevToken: (body: DevTokenRequest) =>
-    apiFetch<DevTokenResponse>("/v1/dev/token", {
-      method: "POST",
-      body: JSON.stringify(body),
-      tokenOverride: null,
-    }),
 
   listHubs: () => apiFetch<HubListResponse>("/v1/hubs"),
 
@@ -254,6 +267,12 @@ export const api = {
 
   getConversation: (conversationId: string) =>
     apiFetch<ConversationDetail>(`/v1/conversations/${conversationId}`),
+
+  renameConversation: (conversationId: string, title: string) =>
+    apiFetch<ConversationRenameResponse>(`/v1/conversations/${conversationId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    }),
 
   submitFeedback: (body: FeedbackRequest) =>
     apiFetch<FeedbackResponse>("/v1/feedback", {

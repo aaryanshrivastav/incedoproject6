@@ -30,6 +30,8 @@ class AuthContext(BaseModel):
     user_tags: frozenset[str] = Field(default_factory=frozenset)
     hub_ids: frozenset[UUID] = Field(default_factory=frozenset)
     roles: frozenset[str] = Field(min_length=1)
+    display_name: str | None = None
+    """Optional first name for the UI only. Never used for authorization or logged."""
 
     def has_role(self, minimum: str) -> bool:
         """Return True if caller holds at least the requested role level."""
@@ -56,6 +58,17 @@ def _unauthorized() -> ApiError:
         message=_UNAUTHORIZED_MSG,
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+DISPLAY_NAME_MAX_LEN = 40
+
+
+def clean_display_name(value: object) -> str | None:
+    """Return a trimmed, control-character-free name of at most 40 characters, or None."""
+    if not isinstance(value, str):
+        return None
+    cleaned = "".join(ch for ch in value if ch.isprintable()).strip()
+    return cleaned[:DISPLAY_NAME_MAX_LEN] or None
 
 
 class JwtVerifier:
@@ -122,6 +135,7 @@ class JwtVerifier:
                 user_tags=user_tags,
                 hub_ids=hub_ids,
                 roles=roles,
+                display_name=clean_display_name(payload.get("name")),
             )
         except Exception as exc:
             raise _unauthorized() from exc
@@ -136,8 +150,13 @@ def issue_hs256_token(
     hubs: list[UUID] | None = None,
     roles: list[str] | None = None,
     ttl_seconds: int = 3600,
+    display_name: str | None = None,
 ) -> str:
-    """Issue a signed HS256 JWT matching JwtVerifier requirements (dev/test helper)."""
+    """Issue a signed HS256 JWT matching JwtVerifier requirements.
+
+    ``display_name`` is an optional first name carried in the ``name`` claim so the UI can greet
+    the user. It is presentation only and is never used for authorization.
+    """
     now = datetime.now(UTC)
     payload: dict[str, Any] = {
         "sub": user_id,
@@ -150,6 +169,9 @@ def issue_hs256_token(
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(seconds=ttl_seconds)).timestamp()),
     }
+    cleaned_name = clean_display_name(display_name)
+    if cleaned_name is not None:
+        payload["name"] = cleaned_name
     return str(jwt.encode(payload, settings.JWT_SECRET, algorithm="HS256"))
 
 

@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   api,
   clearStoredToken,
@@ -37,12 +38,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(() => getStoredToken());
   const [me, setMe] = useState<MeResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(() => Boolean(getStoredToken()));
+  const queryClient = useQueryClient();
+
+  // Everything fetched for one identity (hubs, conversations, documents) lives in the shared
+  // query cache. It must never outlive that identity: the next person to sign in on this tab
+  // would otherwise see the previous account's data until their own requests finish.
+  const forgetSessionData = useCallback(() => {
+    void queryClient.cancelQueries();
+    queryClient.clear();
+    clearStoredToken();
+  }, [queryClient]);
 
   const signOut = useCallback(() => {
-    clearStoredToken();
+    forgetSessionData();
     setToken(null);
     setMe(null);
-  }, []);
+  }, [forgetSessionData]);
 
   useEffect(() => {
     setUnauthorizedHandler(signOut);
@@ -65,7 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {
         if (!cancelled) {
-          clearStoredToken();
+          forgetSessionData();
           setToken(null);
           setMe(null);
         }
@@ -78,16 +89,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, forgetSessionData]);
 
-  const signInWithToken = useCallback(async (rawToken: string) => {
-    const trimmed = rawToken.trim();
-    const profile = await api.getMe(trimmed);
-    setStoredToken(trimmed);
-    setToken(trimmed);
-    setMe(profile);
-    return profile;
-  }, []);
+  const signInWithToken = useCallback(
+    async (rawToken: string) => {
+      const trimmed = rawToken.trim();
+      const profile = await api.getMe(trimmed);
+      // A new sign-in starts from nothing, even if the previous session was never signed out.
+      forgetSessionData();
+      setStoredToken(trimmed);
+      setToken(trimmed);
+      setMe(profile);
+      return profile;
+    },
+    [forgetSessionData],
+  );
 
   const hasRole = useCallback(
     (minimum: "reader" | "editor" | "admin") => {

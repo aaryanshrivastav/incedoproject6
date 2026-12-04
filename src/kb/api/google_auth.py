@@ -21,6 +21,15 @@ class GoogleIdentity(BaseModel):
     sub: str
     email: str | None = None
     name: str | None = None
+    given_name: str | None = None
+
+    @property
+    def first_name(self) -> str | None:
+        """The name to greet the user with: Google's given name, else the first word of the name."""
+        for candidate in (self.given_name, (self.name or "").split(" ")[0]):
+            if candidate and candidate.strip():
+                return candidate.strip()
+        return None
 
 
 class GoogleTokenVerifier(Protocol):
@@ -66,10 +75,12 @@ class JwksGoogleVerifier:
                 raise ValueError("Missing sub")
             email = payload.get("email")
             name = payload.get("name")
+            given_name = payload.get("given_name")
             return GoogleIdentity(
                 sub=sub.strip(),
                 email=email if isinstance(email, str) else None,
                 name=name if isinstance(name, str) else None,
+                given_name=given_name if isinstance(given_name, str) else None,
             )
         except ApiError:
             raise

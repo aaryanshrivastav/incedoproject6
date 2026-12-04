@@ -84,6 +84,38 @@ class ConversationListResponse(BaseModel):
     next_cursor: str | None = None
 
 
+CONVERSATION_TITLE_MAX_LEN = 120
+"""Longest title a user may give a conversation (the automatic title is 60 characters)."""
+
+
+class ConversationRenameRequest(BaseModel):
+    """Request body for PATCH /v1/conversations/{conversation_id}."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(max_length=CONVERSATION_TITLE_MAX_LEN * 2)
+
+    @field_validator("title")
+    @classmethod
+    def _clean_title(cls, value: str) -> str:
+        """Trim, reject control characters, and require 1 to 120 characters."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("title must not be empty")
+        if len(cleaned) > CONVERSATION_TITLE_MAX_LEN:
+            raise ValueError(f"title must be at most {CONVERSATION_TITLE_MAX_LEN} characters")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+            raise ValueError("title must not contain control characters")
+        return cleaned
+
+
+class ConversationRenameResponse(BaseModel):
+    """The conversation's id and its new title."""
+
+    id: UUID
+    title: str
+
+
 class MessageResponse(BaseModel):
     """Persisted conversation message with sanitized citations."""
 
@@ -92,6 +124,8 @@ class MessageResponse(BaseModel):
     content: str
     citations: list[CitationResponse] = Field(default_factory=list)
     prompt_version: str | None = None
+    refusal: bool = False
+    refusal_reason: RefusalReason | None = None
     created_at: datetime
 
 

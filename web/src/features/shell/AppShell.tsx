@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import type { ConversationSummary, HubItem } from "../../api/client";
+import { chatPathFor, type ConversationSummary, type HubItem } from "../../api/client";
 import {
   BookOpenIcon,
   ChatBubbleIcon,
@@ -16,8 +16,9 @@ import { IconButton } from "../../components/ui/IconButton";
 import { Select } from "../../components/ui/Select";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { Tabs } from "../../components/ui/Tabs";
-import { APP_NAME } from "../../config";
+import { APP_NAME, GUEST_USER_PREFIX } from "../../config";
 import { useAuth } from "../auth/AuthContext";
+import { ConversationRow } from "./ConversationRow";
 import { OfflineBanner } from "./OfflineBanner";
 
 export interface AppShellProps {
@@ -30,6 +31,8 @@ export interface AppShellProps {
   activeConversationId?: string | null;
   onNewChat: () => void;
   onSelectConversation: (conversationId: string) => void;
+  /** Renames a conversation; omit to hide the rename control. Rejects on failure. */
+  onRenameConversation?: (conversationId: string, title: string) => Promise<void>;
   rightPanel?: ReactNode;
   mobileSourceCount?: number;
   onOpenMobileSources?: () => void;
@@ -75,6 +78,7 @@ export function AppShell({
   activeConversationId,
   onNewChat,
   onSelectConversation,
+  onRenameConversation,
   rightPanel,
   mobileSourceCount = 0,
   onOpenMobileSources,
@@ -89,6 +93,10 @@ export function AppShell({
   const activeHub = hubs.find((h) => h.id === activeHubId) ?? hubs[0] ?? null;
   const grouped = useMemo(() => groupConversations(conversations), [conversations]);
   const primaryRole = me?.roles?.[0] ?? "reader";
+  // A guest has exactly one private hub, so there is nothing to switch between.
+  const isGuest = me?.user_id.startsWith(GUEST_USER_PREFIX) ?? false;
+  // Show a friendly name, never the raw user id: "Guest", the Google first name, or "Account".
+  const accountLabel = isGuest ? "Guest" : (me?.display_name ?? "Account");
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-surface-1">
@@ -103,6 +111,7 @@ export function AppShell({
         </div>
       </div>
 
+      {!isGuest && (
       <div className="border-b border-border-subtle p-3">
         {hubsLoading ? (
           <Skeleton lines={1} />
@@ -122,12 +131,13 @@ export function AppShell({
           />
         )}
       </div>
+      )}
 
       <nav aria-label="Workspace sections" className="space-y-1 border-b border-border-subtle p-2">
         <button
           type="button"
           onClick={() => {
-            navigate("/chat");
+            navigate(chatPathFor(activeHub?.id));
             setMobileNavOpen(false);
           }}
           className={`flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-focus ${
@@ -190,26 +200,19 @@ export function AppShell({
                     const isActive = conv.id === activeConversationId;
                     return (
                       <li key={conv.id}>
-                        <button
-                          type="button"
-                          onClick={() => {
+                        <ConversationRow
+                          conversation={conv}
+                          isActive={isActive}
+                          onSelect={() => {
                             onSelectConversation(conv.id);
                             setMobileNavOpen(false);
                           }}
-                          className={`flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-focus ${
-                            isActive
-                              ? "bg-surface-2 font-medium text-ink-primary"
-                              : "text-ink-secondary hover:bg-surface-2 hover:text-ink-primary"
-                          }`}
-                        >
-                          <span className="truncate">{conv.title || "Untitled conversation"}</span>
-                          {isActive && (
-                            <span
-                              className="ml-2 h-1.5 w-1.5 shrink-0 rounded-full bg-accent-primary"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </button>
+                          onRename={
+                            onRenameConversation
+                              ? (title) => onRenameConversation(conv.id, title)
+                              : undefined
+                          }
+                        />
                       </li>
                     );
                   })}
@@ -222,14 +225,14 @@ export function AppShell({
 
       <div className="flex items-center justify-between border-t border-border-subtle p-3">
         <div className="flex min-w-0 items-center gap-2">
-          <Avatar name={me?.user_id ?? "User"} size="sm" />
+          <Avatar name={accountLabel} size="sm" />
           <div className="min-w-0">
-            <p className="truncate text-xs font-medium text-ink-primary">
-              {me?.user_id ?? "Authenticated"}
-            </p>
-            <Badge tone={primaryRole === "admin" ? "accent" : "neutral"} className="mt-0.5">
-              {primaryRole}
-            </Badge>
+            <p className="truncate text-xs font-medium text-ink-primary">{accountLabel}</p>
+            {!isGuest && (
+              <Badge tone={primaryRole === "admin" ? "accent" : "neutral"} className="mt-0.5">
+                {primaryRole}
+              </Badge>
+            )}
           </div>
         </div>
         <IconButton
@@ -246,8 +249,11 @@ export function AppShell({
     </div>
   );
 
+  // `relative` keeps absolutely positioned descendants (the sr-only live regions) inside this
+  // clipped box. Without it they anchor to the page, and a long chat leaves blank scroll space
+  // below the screen.
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-canvas">
+    <div className="relative flex h-screen flex-col overflow-hidden bg-canvas">
       <div className="flex min-h-0 flex-1">
         {/* Desktop sidebar */}
         <aside
@@ -291,7 +297,7 @@ export function AppShell({
               <div className="hidden sm:block">
                 <Tabs
                   activeId={activeTab}
-                  onSelect={(id) => navigate(id === "knowledge" ? "/knowledge" : "/chat")}
+                  onSelect={(id) => navigate(id === "knowledge" ? "/knowledge" : chatPathFor(activeHub?.id))}
                   items={[
                     { id: "chat", label: "Chat" },
                     { id: "knowledge", label: "Knowledge" },
@@ -325,7 +331,7 @@ export function AppShell({
       >
         <button
           type="button"
-          onClick={() => navigate("/chat")}
+          onClick={() => navigate(chatPathFor(activeHub?.id))}
           className={`flex flex-col items-center gap-0.5 text-[11px] font-medium ${
             activeTab === "chat" ? "text-accent-primary" : "text-ink-secondary"
           }`}

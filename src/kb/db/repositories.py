@@ -466,6 +466,12 @@ class ConversationRepository:
         res = await self.session.execute(stmt)
         return res.scalar_one_or_none()
 
+    async def rename(self, conversation: ConversationModel, title: str) -> ConversationModel:
+        """Set the display title and flush. ``updated_at`` is left alone so the list order holds."""
+        conversation.title = title
+        await self.session.flush()
+        return conversation
+
     async def list_for_user(
         self,
         hub_id: UUID,

@@ -30,6 +30,7 @@ class MeResponse(BaseModel):
     tags: list[str]
     hub_ids: list[str]
     roles: list[str]
+    display_name: str | None = None
 
 
 class HubItemResponse(BaseModel):
@@ -65,6 +66,7 @@ async def get_me(auth: AuthContext = Depends(get_auth_context)) -> MeResponse:  
         tags=sorted(auth.user_tags),
         hub_ids=sorted(str(h) for h in auth.hub_ids),
         roles=sorted(auth.roles),
+        display_name=auth.display_name,
     )
 
 

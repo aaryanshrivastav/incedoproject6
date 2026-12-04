@@ -94,6 +94,7 @@ async def sign_in_with_google(
         roles=roles,
         tags=[],
         ttl_seconds=settings.AUTH_SESSION_TTL_SECONDS,
+        display_name=identity.first_name,
     )
     return AuthTokenResponse(
         access_token=token,

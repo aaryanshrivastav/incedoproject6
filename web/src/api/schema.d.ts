@@ -101,7 +101,14 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Rename a conversation
+         * @description Change the title of a conversation the caller owns, after verifying hub access.
+         *
+         *     Missing, someone else's, and no-longer-accessible conversations all return the same 404.
+         *     The title is never logged (invariant I4).
+         */
+        patch: operations["rename_conversation_v1_conversations__conversation_id__patch"];
         trace?: never;
     };
     "/v1/dev/token": {
@@ -391,6 +398,27 @@ export interface components {
             next_cursor?: string | null;
         };
         /**
+         * ConversationRenameRequest
+         * @description Request body for PATCH /v1/conversations/{conversation_id}.
+         */
+        ConversationRenameRequest: {
+            /** Title */
+            title: string;
+        };
+        /**
+         * ConversationRenameResponse
+         * @description The conversation's id and its new title.
+         */
+        ConversationRenameResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+        };
+        /**
          * ConversationSummaryResponse
          * @description Conversation list item summary.
          */
@@ -604,6 +632,8 @@ export interface components {
          * @description Caller identity and authorization claims extracted from the verified token.
          */
         MeResponse: {
+            /** Display Name */
+            display_name?: string | null;
             /** Hub Ids */
             hub_ids: string[];
             /** Org Id */
@@ -636,6 +666,12 @@ export interface components {
             id: string;
             /** Prompt Version */
             prompt_version?: string | null;
+            /**
+             * Refusal
+             * @default false
+             */
+            refusal: boolean;
+            refusal_reason?: components["schemas"]["RefusalReason"] | null;
             /** Role */
             role: string;
         };
@@ -842,6 +878,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_conversation_v1_conversations__conversation_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationRenameRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationRenameResponse"];
                 };
             };
             /** @description Validation Error */

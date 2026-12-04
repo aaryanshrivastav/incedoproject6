@@ -33,6 +33,9 @@ def _make_settings(**overrides: Any) -> Settings:
         "JWT_AUDIENCE": "kb-client",
         "GOOGLE_CLIENT_ID": "test-google-client-id.apps.googleusercontent.com",
         "GUEST_AUTH_ENABLED": True,
+        # A developer's .env must not change these (shared org, admin emails).
+        "SHARED_ORG_ID": "",
+        "ADMIN_EMAILS": "",
     }
     base.update(overrides)
     return Settings(**base)
@@ -97,7 +100,9 @@ async def test_google_signin_provisions_isolated_personal_workspaces(
     settings = _make_settings()
     verifier = _FakeGoogleVerifier(
         {
-            "tok-alice-12345": GoogleIdentity(sub="alice-sub", email="alice@example.com"),
+            "tok-alice-12345": GoogleIdentity(
+                sub="alice-sub", email="alice@example.com", name="Alice Liddell"
+            ),
             "tok-bob-12345": GoogleIdentity(sub="bob-sub", email="bob@example.com"),
         }
     )
@@ -130,6 +135,8 @@ async def test_google_signin_provisions_isolated_personal_workspaces(
                 await client.get("/v1/me", headers={"Authorization": f"Bearer {tok_alice}"})
             ).json()
             assert me_a["roles"] == ["editor"]
+            # The UI greets by first name; the user id (a UUID-like string) is not for display.
+            assert me_a["display_name"] == "Alice"
             hub_a = (
                 await client.get("/v1/hubs", headers={"Authorization": f"Bearer {tok_alice}"})
             ).json()[0]["id"]

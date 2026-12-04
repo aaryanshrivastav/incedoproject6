@@ -4,7 +4,6 @@ import { Badge } from "../../components/ui/Badge";
 
 export interface RefusalCardProps {
   reason: RefusalReason | null | undefined;
-  answer: string;
 }
 
 const REFUSAL_COPY: Record<RefusalReason, { heading: string; detail: string }> = {
@@ -25,12 +24,13 @@ const REFUSAL_COPY: Record<RefusalReason, { heading: string; detail: string }> =
     detail: "The generated response could not be grounded to specific source chunks.",
   },
   invalid_model_output: {
-    heading: "Invalid synthesis output",
+    heading: "Invalid answer format",
     detail: "The model did not produce a valid structured citation response.",
   },
 };
 
-export function RefusalCard({ reason, answer }: RefusalCardProps) {
+/** The one refusal presentation: a card. The server's refusal text is not repeated beside it. */
+export function RefusalCard({ reason }: RefusalCardProps) {
   const info = reason ? REFUSAL_COPY[reason] : REFUSAL_COPY.model_declined;
 
   return (
@@ -45,8 +45,7 @@ export function RefusalCard({ reason, answer }: RefusalCardProps) {
         </div>
         <Badge tone="neutral">REFUSAL</Badge>
       </div>
-      <p className="text-sm text-ink-primary">{answer}</p>
-      <p className="mt-1.5 text-xs text-ink-secondary">{info.detail}</p>
+      <p className="text-sm text-ink-secondary">{info.detail}</p>
     </div>
   );
 }

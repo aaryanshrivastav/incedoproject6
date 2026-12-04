@@ -17,6 +17,8 @@ from kb.api.schemas import (
     CitationResponse,
     ConversationDetailResponse,
     ConversationListResponse,
+    ConversationRenameRequest,
+    ConversationRenameResponse,
     ConversationSummaryResponse,
     FeedbackRequest,
     FeedbackResponse,
@@ -24,6 +26,7 @@ from kb.api.schemas import (
 )
 from kb.db.models import ConversationModel, MessageModel
 from kb.db.repositories import ConversationRepository, FeedbackRepository
+from kb.domain.answers import RefusalReason
 
 router = APIRouter(
     prefix="/v1",
@@ -50,6 +53,22 @@ def _decode_conv_cursor(cursor: str) -> tuple[datetime, UUID]:
         ) from exc
 
 
+def _stored_refusal(meta: object) -> tuple[bool, RefusalReason | None]:
+    """Read the refusal flag and reason stored with an assistant message.
+
+    Rows without the keys (user messages, anything unexpected) are not refusals. An unknown
+    reason string is dropped rather than failing the whole conversation.
+    """
+    if not isinstance(meta, dict) or meta.get("refusal") is not True:
+        return False, None
+    raw_reason = meta.get("refusal_reason")
+    try:
+        reason = RefusalReason(raw_reason) if isinstance(raw_reason, str) else None
+    except ValueError:
+        reason = None
+    return True, reason
+
+
 def _sanitize_stored_citations(raw_citations: object) -> list[CitationResponse]:
     if not isinstance(raw_citations, list):
         return []
@@ -69,6 +88,20 @@ def _sanitize_stored_citations(raw_citations: object) -> list[CitationResponse]:
             )
         )
     return out
+
+
+def _message_response(m: MessageModel) -> MessageResponse:
+    refusal, reason = _stored_refusal(m.meta) if m.role == "assistant" else (False, None)
+    return MessageResponse(
+        id=m.id,
+        role=m.role,
+        content=m.content,
+        citations=_sanitize_stored_citations(m.citations),
+        prompt_version=m.prompt_version,
+        refusal=refusal,
+        refusal_reason=reason,
+        created_at=m.created_at,
+    )
 
 
 @router.get(
@@ -141,18 +174,46 @@ async def get_conversation(
         title=conv.title,
         created_at=conv.created_at,
         updated_at=conv.updated_at,
-        messages=[
-            MessageResponse(
-                id=m.id,
-                role=m.role,
-                content=m.content,
-                citations=_sanitize_stored_citations(m.citations),
-                prompt_version=m.prompt_version,
-                created_at=m.created_at,
-            )
-            for m in msgs
-        ],
+        messages=[_message_response(m) for m in msgs],
     )
+
+
+@router.patch(
+    "/conversations/{conversation_id}",
+    response_model=ConversationRenameResponse,
+    summary="Rename a conversation",
+)
+async def rename_conversation(
+    conversation_id: UUID,
+    body: ConversationRenameRequest,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    session: AsyncSession = Depends(get_db_session),  # noqa: B008
+) -> ConversationRenameResponse:
+    """Change the title of a conversation the caller owns, after verifying hub access.
+
+    Missing, someone else's, and no-longer-accessible conversations all return the same 404.
+    The title is never logged (invariant I4).
+    """
+    repo = ConversationRepository(session)
+    conv = await repo.get_for_user(conversation_id, auth.user_id)
+    if conv is None:
+        raise ApiError(
+            code=ErrorCode.not_found,
+            status_code=404,
+            message="Conversation not found.",
+        )
+
+    await verify_hub_access(
+        session,
+        auth,
+        conv.hub_id,
+        min_role="reader",
+        not_found_message="Conversation not found.",
+    )
+
+    await repo.rename(conv, body.title)
+    await session.commit()
+    return ConversationRenameResponse(id=conv.id, title=body.title)
 
 
 @router.post(

@@ -188,6 +188,42 @@
         "title": "ConversationListResponse",
         "type": "object"
       },
+      "ConversationRenameRequest": {
+        "additionalProperties": false,
+        "description": "Request body for PATCH /v1/conversations/{conversation_id}.",
+        "properties": {
+          "title": {
+            "maxLength": 240,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "ConversationRenameRequest",
+        "type": "object"
+      },
+      "ConversationRenameResponse": {
+        "description": "The conversation's id and its new title.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "ConversationRenameResponse",
+        "type": "object"
+      },
       "ConversationSummaryResponse": {
         "description": "Conversation list item summary.",
         "properties": {
@@ -687,6 +723,17 @@
       "MeResponse": {
         "description": "Caller identity and authorization claims extracted from the verified token.",
         "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
           "hub_ids": {
             "items": {
               "type": "string"
@@ -761,6 +808,21 @@
               }
             ],
             "title": "Prompt Version"
+          },
+          "refusal": {
+            "default": false,
+            "title": "Refusal",
+            "type": "boolean"
+          },
+          "refusal_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RefusalReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "role": {
             "title": "Role",
@@ -1099,6 +1161,58 @@
           }
         },
         "summary": "Get conversation messages and citations",
+        "tags": [
+          "conversations"
+        ]
+      },
+      "patch": {
+        "description": "Change the title of a conversation the caller owns, after verifying hub access.\n\nMissing, someone else's, and no-longer-accessible conversations all return the same 404.\nThe title is never logged (invariant I4).",
+        "operationId": "rename_conversation_v1_conversations__conversation_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationRenameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationRenameResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename a conversation",
         "tags": [
           "conversations"
         ]

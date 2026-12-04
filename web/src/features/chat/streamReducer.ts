@@ -13,6 +13,8 @@ export interface StreamState {
   question: string;
   conversationId: string | null;
   contextChunkIds: string[];
+  /** True once the server's `meta` event arrived: retrieval is done, generation has started. */
+  contextReady: boolean;
   provisionalText: string;
   finalResponse: QueryResponse | null;
   error: StreamErrorInfo | null;
@@ -32,6 +34,7 @@ export const INITIAL_STREAM_STATE: StreamState = {
   question: "",
   conversationId: null,
   contextChunkIds: [],
+  contextReady: false,
   provisionalText: "",
   finalResponse: null,
   error: null,
@@ -45,6 +48,7 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
         question: action.question,
         conversationId: action.conversationId,
         contextChunkIds: [],
+        contextReady: false,
         provisionalText: "",
         finalResponse: null,
         error: null,
@@ -55,6 +59,7 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
         ...state,
         conversationId: action.conversationId || state.conversationId,
         contextChunkIds: action.contextChunkIds,
+        contextReady: true,
       };
     case "token":
       if (state.status !== "streaming") return state;

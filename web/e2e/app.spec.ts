@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -20,6 +20,12 @@ function loadTokens(): {
   };
 }
 
+/** The sign-in page offers only Google and Guest, so seeded tokens go straight into sessionStorage. */
+async function signInWithToken(page: Page, token: string): Promise<void> {
+  await page.addInitScript((t) => sessionStorage.setItem("kb_access_token", t), token);
+  await page.goto("/chat");
+}
+
 test("E2E full flow: sign in, stream + citation + source panel, feedback, refusal isolation, upload, stop, mobile sheet, and axe", async ({
   page,
   context,
@@ -36,8 +42,7 @@ test("E2E full flow: sign in, stream + citation + source panel, feedback, refusa
   expect(seriousSignIn).toEqual([]);
 
   // Sign in with seeded reader token (lacks 'finance' tag)
-  await page.getByLabel("Paste access token").fill(tokens.reader_token);
-  await page.getByRole("button", { name: "Continue" }).click();
+  await signInWithToken(page, tokens.reader_token);
   await expect(page).toHaveURL(/\/chat/);
 
   // 2. Ask open question -> streamed answer -> citation chip -> Source panel -> focus returns -> thumbs up persists
@@ -129,9 +134,7 @@ test("E2E full flow: sign in, stream + citation + source panel, feedback, refusa
 
   // 5. Switch to admin token for upload on Knowledge screen + axe scan
   const adminPage = await context.newPage();
-  await adminPage.goto("/signin");
-  await adminPage.getByLabel("Paste access token").fill(tokens.admin_token);
-  await adminPage.getByRole("button", { name: "Continue" }).click();
+  await signInWithToken(adminPage, tokens.admin_token);
   await expect(adminPage).toHaveURL(/\/chat/);
 
   await adminPage.getByRole("button", { name: "Knowledge" }).first().click();

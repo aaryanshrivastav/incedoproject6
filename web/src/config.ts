@@ -6,3 +6,4 @@ export const API_BASE_URL: string =
 
 export const GOOGLE_CLIENT_ID: string =
   import.meta.env.VITE_GOOGLE_CLIENT_ID ?? "";
+export const GUEST_USER_PREFIX = "guest:"; // mirrors the API: guest user ids start with this

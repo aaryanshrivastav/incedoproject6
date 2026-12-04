@@ -10,7 +10,7 @@ It runs on local models by default (Ollama and sentence-transformers), so it has
 - **Idempotent ingestion.** Content hashing and versioning mean re-running ingestion never duplicates chunks.
 - **Evaluation built in.** A golden dataset, retrieval and generation metrics, and a regression gate that compares runs against a baseline.
 
-> **Status:** Phases 0–4 (ingestion, retrieval, cited generation, evaluation, API and web UI) are complete. Guardrails, observability and hardening are not yet built. See [Status and known limitations](#status-and-known-limitations).
+> **Status:** Phases 0–4 (ingestion, retrieval, cited generation, evaluation, API and the React web UI) are complete and audited. A pre-test remediation pass (access control, abuse limits, PDF/OCR bounds, refusal gating, row-level security) has since landed. Guardrails, observability and hardening (phases 5–7) are not yet built. See [Status and known limitations](#status-and-known-limitations).
 
 ---
 
@@ -18,6 +18,7 @@ It runs on local models by default (Ollama and sentence-transformers), so it has
 
 - [Architecture](#architecture)
 - [Quickstart](#quickstart)
+- [Using the web UI](#using-the-web-ui)
 - [Using the CLI](#using-the-cli)
 - [Using the API](#using-the-api)
 - [Evaluation](#evaluation)
@@ -80,7 +81,13 @@ Edit `.env` and set at least:
 - `DATABASE_URL`: your PostgreSQL URL (`postgresql+psycopg://…`).
 - `JWT_SECRET`: a long random value. For example: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
-Every variable is documented in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+Optional, for sign-in and sharing (all documented in [docs/CONFIGURATION.md](docs/CONFIGURATION.md)):
+
+- `GOOGLE_CLIENT_ID`: enables Google sign-in. Only the client ID is used; no client secret is needed. In the Google console, add `http://localhost:5173` as an authorized JavaScript origin.
+- `SHARED_ORG_ID`: put Google users in one shared organization (readers; admins if their email is in `ADMIN_EMAILS`). Leave it empty and each Google user gets a private organization where they are an editor.
+- `GUEST_AUTH_ENABLED`: allow the guest option (default on).
+
+The web UI reads its own settings from `web/.env` (copy `web/.env.example`): `VITE_API_BASE_URL` and, for Google sign-in, `VITE_GOOGLE_CLIENT_ID`.
 
 ### 2. Start the supporting services
 
@@ -102,6 +109,8 @@ ollama pull llama3.2:3b      # answer generation
 ollama pull qwen2.5:3b       # evaluation judge only; not needed to run the app
 ```
 
+If your models live in a custom folder, set `OLLAMA_MODELS` **before the Ollama server starts**. A server started earlier keeps its old path, shows an empty `ollama list`, and the API's `/api/generate` calls return 404.
+
 The embedding model (`BAAI/bge-base-en-v1.5`) downloads from Hugging Face the first time it is used.
 
 ### 5. Ingest documents and ask a question
@@ -114,8 +123,10 @@ uv run kb ask "What does the leave policy say about carry-over?" --hub default
 ### 6. Run the API and the web UI
 
 ```bash
-uv run uvicorn kb.api.app:create_app --factory --host 127.0.0.1 --port 8000
+uv run uvicorn kb.api.app:create_app --factory --loop asyncio:SelectorEventLoop --host 127.0.0.1 --port 8000
 ```
+
+`--loop asyncio:SelectorEventLoop` is needed on Windows: uvicorn otherwise uses the Proactor loop, which psycopg's async mode rejects (guest sign-in and every database call fail with a 500). It is harmless on Linux and macOS. For development, add `--reload --reload-dir src`; a reload drops any request in flight.
 
 API docs are served at <http://127.0.0.1:8000/docs>.
 
@@ -126,7 +137,26 @@ npm --prefix web ci
 npm --prefix web run dev     # http://localhost:5173
 ```
 
-Sign-in options in the UI depend on configuration: a dev token (local and test environments only), a guest session, or Google sign-in when `GOOGLE_CLIENT_ID` is set. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md#authentication-and-sessions).
+See [docs/CONFIGURATION.md](docs/CONFIGURATION.md#authentication-and-sessions) for the sign-in settings.
+
+---
+
+## Using the web UI
+
+Open <http://localhost:5173>. The sign-in page offers two options:
+
+| Option | What you get |
+|---|---|
+| **Continue with Google** (needs `GOOGLE_CLIENT_ID`) | An account in the shared organization (`SHARED_ORG_ID` set: reader, or admin for emails in `ADMIN_EMAILS`) or in a private organization (`SHARED_ORG_ID` empty: editor). |
+| **Continue as Guest** | An isolated workspace with its own private hub, named "Guest". Editor in `local`/`test`, reader elsewhere. Expired workspaces are removed with `kb auth purge-guests`. |
+
+Pages:
+
+- **Chat** (`/chat`): pick a hub, ask a question, and watch the answer stream in. The final answer replaces the streamed text and carries verified citations; a citation chip opens the source passage. Insufficient evidence shows as a refusal, not an error. Conversations and thumbs-up/down feedback are saved per hub.
+- **Knowledge** (`/knowledge`): list, upload, re-scope and delete documents in a hub. Uploading needs the editor role; creating hubs needs admin. Accepted types: PDF, DOCX, HTML, CSV and XLSX. A PDF longer than the page cap is indexed up to the cap and marked "N of M pages indexed".
+- **Message queue:** you can keep typing while an answer is generated. Extra messages (up to 3) wait their turn, can be removed one by one or cleared, and are kept in the browser tab until answered. After a reload the queue waits for you to press Resume. Stop cancels only the current answer.
+
+The UI mirrors your roles from `/v1/me` for display only; the server decides what you can do.
 
 ---
 
@@ -138,8 +168,9 @@ kb ingest           Ingest a file or a directory into a hub
 kb ask              Ask a question with cited answers
 kb docs list        List ingested documents
 kb docs delete      Soft-delete a document (it stops being retrieved; history is kept)
-kb auth issue-token Issue a signed development token (local use)
-kb auth purge-guests Remove expired guest workspaces
+kb auth issue-token Print a signed development token (local use)
+kb auth purge-guests Remove expired guest workspaces (--dry-run, asks to confirm)
+kb auth backfill-guests Record pre-existing guest orgs so the purge can find them (run once)
 kb eval …           Evaluation: setup, check-corpus, run, gate, calibrate, golden, baseline
 ```
 
@@ -158,28 +189,26 @@ Run `uv run kb <command> --help` for the full list.
 
 ## Using the API
 
-The API is versioned under `/v1`. Every route except the health checks, sign-in, guest sessions and the local dev token requires a Bearer JWT. The full, always-current schema is at `/docs` (OpenAPI).
+The API is versioned under `/v1`. Every route except the health checks, sign-in, guest sessions and the local dev token requires a Bearer JWT (HS256, claims `sub`, `org_id`, `tags`, `hubs`, `roles`; roles `reader < editor < admin`). The full, always-current schema is at `/docs` (OpenAPI).
 
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/health`, `/health/ready` | Liveness, and readiness (checks Postgres, Redis and the model) |
 | `POST` | `/v1/auth/google`, `/v1/auth/guest` | Sign in with a Google ID token, or start a guest session |
-| `POST` | `/v1/dev/token` | Issue a development token (`APP_ENV=local` or `test` only) |
+| `POST` | `/v1/dev/token` | Issue a development token (`APP_ENV=local` or `test` only; not used by the web UI) |
 | `GET` / `POST` | `/v1/hubs` | List hubs, or create one (admin) |
 | `GET` / `POST` | `/v1/hubs/{hub_id}/documents` | List documents, or upload one (multipart, editor or above) |
 | `PATCH` / `DELETE` | `/v1/documents/{document_id}`, `/v1/hubs/{hub_id}/documents/{document_id}` | Change scope or ACL tags, or soft-delete |
 | `POST` | `/v1/hubs/{hub_id}/query` | Ask a question; JSON, or server-sent events with `"stream": true` |
 | `GET` | `/v1/hubs/{hub_id}/conversations`, `/v1/conversations/{id}` | Conversation history with citations |
+| `PATCH` | `/v1/conversations/{id}` | Rename a conversation you own (title 1–120 characters) |
 | `POST` | `/v1/feedback` | Rate an assistant message |
 | `GET` | `/v1/me` | The caller's identity, org, roles and hubs |
 
-Example, using a development token:
+Example, using a development token minted from the CLI (local use; it needs the same `.env` as the API):
 
 ```bash
-TOKEN=$(curl -s -X POST http://127.0.0.1:8000/v1/dev/token \
-  -H "Content-Type: application/json" \
-  -d '{"user_id":"demo-user","roles":["admin"],"tags":["eng"],"hubs":["default"]}' \
-  | jq -r .access_token)
+TOKEN=$(uv run kb auth issue-token --user demo-user --role admin --tag eng --hub default)
 
 HUB_ID=$(curl -s http://127.0.0.1:8000/v1/hubs -H "Authorization: Bearer $TOKEN" \
   | jq -r '.[] | select(.name=="default") | .id')
@@ -235,7 +264,8 @@ For the workflow, conventions and pull-request checklist, see [CONTRIBUTING.md](
 - Access control is enforced in SQL and cannot be bypassed by a request body. Identity, organization and tags come from the verified JWT. Missing, cross-organization and forbidden hubs all return the same `404`.
 - Retrieved text and conversation history are treated as untrusted data and delimited before they reach the model. Citation IDs are validated against the context actually sent.
 - Database row-level security is enabled on all application tables, and the client roles `anon` and `authenticated` have no privileges on them.
-- Rate limits are enforced per user and per IP, and fail closed by default.
+- Rate limits are enforced per user and per IP, and fail closed by default. Guest sign-ins, guest queries and concurrent answers have their own caps (`RATE_LIMIT_GUEST_SIGNIN`, `RATE_LIMIT_GUEST_QUERY`, `MAX_INFLIGHT_ANSWERS`).
+- Uploads are size-capped, PDFs are page-capped and OCR is bounded, so a single file cannot exhaust the machine.
 
 Please read [SECURITY.md](SECURITY.md) for the security model, its limits and how to report a vulnerability. **Do not open a public issue for a security problem.**
 
@@ -261,7 +291,11 @@ Known limitations, which will be addressed in the phases above:
 - **Uploads are synchronous** and capped by `MAX_UPLOAD_BYTES` and `INGEST_TIMEOUT_SECONDS`. Large scanned PDFs take a long time. Asynchronous ingestion is planned for Phase 7.
 - **CPU-only inference is slow.** A full-context answer on a CPU-only machine can take a minute or more. On CPU, lower `CONTEXT_BUDGET_TOKENS` and `RERANK_TOP_N`, and raise `QUERY_TIMEOUT_SECONDS`; see `docs/CONFIGURATION.md`.
 - **Evaluation thresholds are provisional** until a calibrated baseline is recorded.
-- **Each Google user gets a private organization by default.** Set `SHARED_ORG_ID` to put signed-in users in one shared organization. Shared-hub and admin workflows are currently exercised with development tokens.
+- **Each Google user gets a private organization by default.** Set `SHARED_ORG_ID` to put signed-in users in one shared organization, where non-admin users are readers and cannot upload.
+- **Documents are soft-deleted only.** Superseded versions and deleted documents stay in the database; they are never retrieved.
+- **The default reranker is BM25.** It discards semantic ranking from the vector stage; a cross-encoder was measured and not adopted (see `docs/DECISIONS.md`).
+- **Guest cleanup is manual** (`kb auth purge-guests`) until a scheduler lands in Phase 7. Behind a reverse proxy, set `TRUSTED_PROXY_COUNT` or per-IP limits see only the proxy.
+- **Migrations 004 and 005** (row-level security; users table, page counts, default-privilege revoke) must be applied to every database you run against: `uv run alembic upgrade head`.
 
 ---
 

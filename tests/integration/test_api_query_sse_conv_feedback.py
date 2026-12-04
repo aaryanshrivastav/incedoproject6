@@ -5,6 +5,7 @@ import json
 import re
 import tempfile
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -19,6 +20,7 @@ from kb.api.app import create_app
 from kb.api.auth import issue_hs256_token
 from kb.config import Settings
 from kb.db.models import ConversationModel, FeedbackModel, MessageModel
+from kb.db.repositories import ConversationRepository
 from kb.domain.models import DocumentScope
 from kb.domain.protocols import LLMResponse, LLMTimeoutError, LLMUnavailableError, TokenUsage
 from kb.domain.retrieval import (
@@ -54,6 +56,10 @@ def _make_settings(**overrides: Any) -> Settings:
         "LLM_PROVIDER": "fake",
         "RERANKER_PROVIDER": "fake",
         "APP_ENV": "test",
+        # Pin sign-in settings so a developer's .env (Google client ID, shared org) cannot change
+        # what the tests expect.
+        "GOOGLE_CLIENT_ID": "",
+        "SHARED_ORG_ID": "",
         "JWT_ISSUER": "kb-api",
         "JWT_AUDIENCE": "kb-client",
         "REWRITE_HISTORY_TURNS": 4,
@@ -1021,6 +1027,14 @@ async def test_authorization_matrix_all_routes(db_session: AsyncSession) -> None
                     "other_org": 404,
                     "no_hub": 404,
                 },
+                ("PATCH", "/v1/conversations/{conversation_id}"): {
+                    "anon": 401,
+                    "reader": 200,
+                    "editor": 404,
+                    "admin": 404,
+                    "other_org": 404,
+                    "no_hub": 404,
+                },
                 ("POST", "/v1/feedback"): {
                     "anon": 401,
                     "reader": 200,
@@ -1088,6 +1102,8 @@ async def test_authorization_matrix_all_routes(db_session: AsyncSession) -> None
                         kwargs["json"] = {"acl_tags": []}
                     elif (method, path_tmpl) == ("POST", "/v1/hubs/{hub_id}/query"):
                         kwargs["json"] = {"question": "Matrix"}
+                    elif (method, path_tmpl) == ("PATCH", "/v1/conversations/{conversation_id}"):
+                        kwargs["json"] = {"title": "Matrix rename"}
                     elif (method, path_tmpl) == ("POST", "/v1/feedback"):
                         kwargs["json"] = {"message_id": msg_id, "rating": "up"}
 
@@ -1385,5 +1401,179 @@ async def test_sse_keepalives_flow_during_a_slow_rewrite_and_failed_rewrite_stor
             assert bad_events[-1][0] == "error"
             assert "final" not in [e[0] for e in bad_events]
             assert len(await _turn_rows(db_session, conv_id)) == 4
+    finally:
+        await redis_client.aclose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_rename_conversation_validation_isolation_and_list_order(
+    db_session: AsyncSession,
+) -> None:
+    """Rename works for the owner only, validates the title, and does not reorder the list."""
+    org_id = uuid4()
+    hub1 = await create_test_hub(db_session, org_id, "rename-hub-1")
+    hub2 = await create_test_hub(db_session, org_id, "rename-hub-2")
+    await db_session.commit()
+
+    sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    embedder = FakeEmbedder(dimension=768)
+    await _seed_docs(sf, embedder, org_id, "rename-hub-1", "rename-hub-2")
+
+    settings = _make_settings()
+    redis_client = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
+    await redis_client.flushdb()
+    app, _spy = _build_test_app(settings, sf, redis_client, embedder, _ScriptedApiLLM())
+
+    def token(user: str, hubs: list[UUID], org: UUID = org_id) -> str:
+        return issue_hs256_token(
+            settings=settings, user_id=user, org_id=org, hubs=hubs, roles=["reader"]
+        )
+
+    owner = {"Authorization": f"Bearer {token('u1', [hub1.id])}"}
+    other_user = {"Authorization": f"Bearer {token('u2', [hub1.id])}"}
+    other_org = {"Authorization": f"Bearer {token('u1', [hub1.id], uuid4())}"}
+    revoked = {"Authorization": f"Bearer {token('u1', [hub2.id])}"}
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        ) as client:
+            ids: list[str] = []
+            for question in ("First conversation", "Second conversation"):
+                res = await client.post(
+                    f"/v1/hubs/{hub1.id}/query", json={"question": question}, headers=owner
+                )
+                assert res.status_code == 200
+                ids.append(res.json()["conversation_id"])
+            first, second = ids
+
+            def listing() -> Any:
+                return client.get(f"/v1/hubs/{hub1.id}/conversations", headers=owner)
+
+            before = (await listing()).json()["items"]
+            assert [c["id"] for c in before] == [second, first]
+            first_updated = next(c for c in before if c["id"] == first)["updated_at"]
+
+            # The owner renames; the title is trimmed, returned, stored and listed.
+            ok = await client.patch(
+                f"/v1/conversations/{first}", json={"title": "  Leave policy  "}, headers=owner
+            )
+            assert ok.status_code == 200
+            assert ok.json() == {"id": first, "title": "Leave policy"}
+            detail = await client.get(f"/v1/conversations/{first}", headers=owner)
+            assert detail.json()["title"] == "Leave policy"
+
+            # Renaming does not touch updated_at, so the older conversation stays older.
+            after = (await listing()).json()["items"]
+            assert [c["id"] for c in after] == [second, first]
+            assert next(c for c in after if c["id"] == first)["updated_at"] == first_updated
+
+            # Bad titles are rejected as validation errors and change nothing.
+            for bad in ("", "   ", "x" * 121, "line\nbreak", "tab\there", "nul\x00"):
+                res = await client.patch(
+                    f"/v1/conversations/{first}", json={"title": bad}, headers=owner
+                )
+                assert res.status_code == 422, repr(bad)
+            extra = await client.patch(
+                f"/v1/conversations/{first}",
+                json={"title": "ok", "user_id": "u2", "hub_id": str(hub2.id)},
+                headers=owner,
+            )
+            assert extra.status_code == 422
+            missing = await client.patch(f"/v1/conversations/{first}", json={}, headers=owner)
+            assert missing.status_code == 422
+            longest = await client.patch(
+                f"/v1/conversations/{first}", json={"title": "y" * 120}, headers=owner
+            )
+            assert longest.status_code == 200
+            assert (
+                await client.patch(
+                    f"/v1/conversations/{first}", json={"title": "Leave policy"}, headers=owner
+                )
+            ).status_code == 200
+
+            # Everyone who is not the owner with access gets the same 404, and nothing changes.
+            for headers in (other_user, other_org, revoked):
+                res = await client.patch(
+                    f"/v1/conversations/{first}", json={"title": "Hijacked"}, headers=headers
+                )
+                assert res.status_code == 404
+                assert res.json()["error"]["message"] == "Conversation not found."
+            unknown = await client.patch(
+                f"/v1/conversations/{uuid4()}", json={"title": "Nope"}, headers=owner
+            )
+            assert unknown.status_code == 404
+            assert unknown.json()["error"]["message"] == "Conversation not found."
+            anon = await client.patch(f"/v1/conversations/{first}", json={"title": "Anon"})
+            assert anon.status_code == 401
+
+            final = await client.get(f"/v1/conversations/{first}", headers=owner)
+            assert final.json()["title"] == "Leave policy"
+    finally:
+        await redis_client.aclose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_saved_refusals_keep_their_flag_and_reason_when_a_conversation_is_reopened(
+    db_session: AsyncSession,
+) -> None:
+    """GET conversation reports refusal/refusal_reason per assistant message; others are False."""
+    org_id = uuid4()
+    hub = await create_test_hub(db_session, org_id, "refusal-reload-hub")
+    repo = ConversationRepository(db_session)
+    conv = await repo.create(hub.id, "u1", "Reload")
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+
+    def at(n: int) -> datetime:
+        # Messages written in one transaction would tie on created_at, so order them explicitly.
+        return start + timedelta(seconds=n)
+
+    await repo.add_message(conv.id, "user", "Q1", created_at=at(0))
+    await repo.add_message(
+        conv.id,
+        "assistant",
+        "The model's own words, not a fixed server sentence.",
+        meta={"refusal": True, "refusal_reason": "model_declined"},
+        created_at=at(1),
+    )
+    await repo.add_message(conv.id, "user", "Q2", created_at=at(2))
+    await repo.add_message(
+        conv.id,
+        "assistant",
+        "Leave is 16 weeks. [[chunk:x]]",
+        meta={"refusal": False, "refusal_reason": None},
+        created_at=at(3),
+    )
+    await db_session.commit()
+
+    sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    settings = _make_settings()
+    redis_client = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
+    await redis_client.flushdb()
+    app, _spy = _build_test_app(
+        settings, sf, redis_client, FakeEmbedder(dimension=768), _ScriptedApiLLM()
+    )
+    token = issue_hs256_token(
+        settings=settings, user_id="u1", org_id=org_id, hubs=[hub.id], roles=["reader"]
+    )
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        ) as client:
+            res = await client.get(
+                f"/v1/conversations/{conv.id}", headers={"Authorization": f"Bearer {token}"}
+            )
+        assert res.status_code == 200
+        messages = res.json()["messages"]
+        assert [(m["role"], m["refusal"], m["refusal_reason"]) for m in messages] == [
+            ("user", False, None),
+            ("assistant", True, "model_declined"),
+            ("user", False, None),
+            ("assistant", False, None),
+        ]
     finally:
         await redis_client.aclose()

@@ -27,6 +27,9 @@ def _settings(**kw: Any) -> Settings:
         "EMBEDDING_DIM": 768,
         "APP_ENV": "test",
         "GOOGLE_CLIENT_ID": "client.apps.googleusercontent.com",
+        # A developer's .env must not change these (shared org, admin emails).
+        "SHARED_ORG_ID": "",
+        "ADMIN_EMAILS": "",
     }
     base.update(kw)
     return Settings(**base)

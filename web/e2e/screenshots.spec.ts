@@ -35,8 +35,8 @@ test("capture desktop (1440px) and mobile (390px) screenshots", async ({ page })
 
   // Authenticate as admin
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByLabel("Paste access token").fill(tokens.admin_token);
-  await page.getByRole("button", { name: "Continue" }).click();
+  await page.addInitScript((t) => sessionStorage.setItem("kb_access_token", t), tokens.admin_token);
+  await page.goto("/chat");
   await page.waitForURL(/\/chat/);
 
   // Chat empty

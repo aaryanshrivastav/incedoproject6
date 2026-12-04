@@ -114,6 +114,7 @@ PATCH   /v1/documents/{document_id}            editor+; admin for scope=global
 DELETE  /v1/hubs/{hub_id}/documents/{document_id}   editor+; admin for scope=global; soft delete
 POST    /v1/hubs/{hub_id}/query                JSON, or SSE when "stream": true
 GET     /v1/hubs/{hub_id}/conversations
+PATCH   /v1/conversations/{conversation_id}    owner only; rename (title 1-120 chars)
 GET     /v1/conversations/{conversation_id}
 POST    /v1/feedback
 ```
