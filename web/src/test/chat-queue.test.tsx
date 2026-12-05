@@ -29,6 +29,7 @@ function finalResponse(conversationId: string, n: number) {
     message_id: `m${n}`,
     refusal: false,
     refusal_reason: null,
+    kind: "answer" as const,
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
     prompt_version: "2.0.0",
   };

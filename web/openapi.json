@@ -889,6 +889,10 @@
             "title": "Conversation Id",
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/ResponseKind",
+            "default": "answer"
+          },
           "message_id": {
             "format": "uuid",
             "title": "Message Id",
@@ -937,6 +941,15 @@
           "uncited_answer"
         ],
         "title": "RefusalReason",
+        "type": "string"
+      },
+      "ResponseKind": {
+        "description": "What produced an answer: the model over retrieved context, or a database listing.",
+        "enum": [
+          "answer",
+          "catalog"
+        ],
+        "title": "ResponseKind",
         "type": "string"
       },
       "Usage": {

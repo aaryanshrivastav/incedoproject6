@@ -211,6 +211,26 @@ async def _acquire_answer_slot(redis_client: Any, settings: Settings) -> SlotRes
     return result
 
 
+def _focus_document_id(recent: list[Any]) -> UUID | None:
+    """The one document the latest cited answer in a conversation drew on, if exactly one.
+
+    Lets "summarize it" mean the document just discussed. Reads only the caller's own stored
+    messages (the conversation was fetched with the caller's identity); a missing or
+    malformed citation list means no focus.
+    """
+    for message in reversed(recent):
+        if message.role != "assistant" or not message.citations:
+            continue
+        ids: set[UUID] = set()
+        for cite in message.citations:
+            try:
+                ids.add(UUID(str(cite["document_id"])))
+            except (KeyError, TypeError, ValueError):
+                return None
+        return next(iter(ids)) if len(ids) == 1 else None
+    return None
+
+
 def _assistant_meta(
     result: AnswerResult,
     *,
@@ -219,6 +239,7 @@ def _assistant_meta(
 ) -> dict[str, Any]:
     return {
         "refusal": result.refusal,
+        "kind": result.kind.value,
         "refusal_reason": result.refusal_reason.value if result.refusal_reason else None,
         "usage": result.usage.model_dump(mode="json"),
         "standalone_question": standalone_question,
@@ -239,6 +260,7 @@ def _build_query_response(
         message_id=message_id,
         refusal=result.refusal,
         refusal_reason=result.refusal_reason,
+        kind=result.kind,
         usage=result.usage,
         prompt_version=result.prompt_version,
     )
@@ -287,6 +309,7 @@ async def query_hub(
 
     conv_repo = ConversationRepository(session)
     history_turns: list[HistoryTurn] = []
+    focus_document_id: UUID | None = None
 
     if body.conversation_id is not None:
         conv = await conv_repo.get_for_user(
@@ -309,6 +332,7 @@ async def query_hub(
             )
         recent = await conv_repo.recent_messages(conv.id, settings.REWRITE_HISTORY_TURNS * 2)
         history_turns = [HistoryTurn(role=m.role, content=m.content) for m in recent]
+        focus_document_id = _focus_document_id(recent)
         conv_id = conv.id
         is_new_conversation = False
     else:
@@ -334,7 +358,9 @@ async def query_hub(
                 timeout=settings.QUERY_TIMEOUT_SECONDS,
             )
             result, _trace = await asyncio.wait_for(
-                rag_service.ask_detailed(rewritten.text, ha.access),
+                rag_service.ask_detailed(
+                    rewritten.text, ha.access, focus_document_id=focus_document_id
+                ),
                 timeout=_remaining_budget(budget_start, settings.QUERY_TIMEOUT_SECONDS),
             )
         except TimeoutError as exc:
@@ -389,7 +415,9 @@ async def query_hub(
                     await queue.put(("timeout", None))
                     return
                 standalone.append(rewritten.text)
-                async for ev_kind, ev_payload in rag_service.ask_stream(rewritten.text, ha.access):
+                async for ev_kind, ev_payload in rag_service.ask_stream(
+                    rewritten.text, ha.access, focus_document_id=focus_document_id
+                ):
                     await queue.put((ev_kind, ev_payload))
                 await queue.put(("done", None))
             except asyncio.CancelledError:

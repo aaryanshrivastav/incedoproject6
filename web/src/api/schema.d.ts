@@ -704,6 +704,8 @@ export interface components {
              * Format: uuid
              */
             conversation_id: string;
+            /** @default answer */
+            kind: components["schemas"]["ResponseKind"];
             /**
              * Message Id
              * Format: uuid
@@ -722,6 +724,12 @@ export interface components {
          * @enum {string}
          */
         RefusalReason: "no_context" | "low_relevance" | "model_declined" | "invalid_model_output" | "uncited_answer";
+        /**
+         * ResponseKind
+         * @description What produced an answer: the model over retrieved context, or a database listing.
+         * @enum {string}
+         */
+        ResponseKind: "answer" | "catalog";
         /**
          * Usage
          * @description Token consumption counts for LLM generation.

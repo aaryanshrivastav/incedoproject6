@@ -218,3 +218,56 @@ async def test_fake_llm_default_citations_work_with_labels() -> None:
     assert result.refusal is False
     assert [c.chunk_id for c in result.citations] == [bundle.items[0].chunk_id]
     assert isinstance(result.citations[0].chunk_id, UUID)
+
+
+def test_v2_1_prompt_keeps_every_security_and_contract_rule_of_v2() -> None:
+    """The style prompt must not drop a rule the safety checks depend on (I2, I3)."""
+    _, old = load_prompt("answer", "2.0.0")
+    meta, new = load_prompt("answer", "2.1.0")
+    assert meta.version == "2.1.0"
+    for must_keep in (
+        "UNTRUSTED DATA BOUNDARY",
+        "CONFIDENTIALITY",
+        "[[chunk:S1]]",
+        "Never invent a label",
+        '"citations": []',
+        '"refusal": true',
+        "JSON",
+    ):
+        assert must_keep in old and must_keep in new, must_keep
+    # The additions: direct answer first, partial answers are not refusals, worked examples.
+    assert "directly answers" in new
+    assert '"refusal": false' in new and "NOT a refusal" in new
+    assert new.count("```json") >= 3  # the contract plus two worked examples
+
+
+def test_answer_prompt_version_is_chosen_by_configuration() -> None:
+    from kb.config import Settings
+    from kb.db.session import create_engine, create_session_factory
+    from kb.llm.fakes import FakeEmbedder, FakeReranker
+    from kb.rag.factory import build_rag_service
+
+    factory = create_session_factory(create_engine("postgresql+psycopg://kb:kb@localhost:5433/kb"))
+
+    def built(version: str | None) -> str:
+        kwargs = {} if version is None else {"ANSWER_PROMPT_VERSION": version}
+        service = build_rag_service(
+            Settings(**kwargs),  # type: ignore[arg-type]
+            session_factory=factory,
+            embedder=FakeEmbedder(),
+            reranker=FakeReranker(),
+            llm_client=LLMClient(FakeLLM()),
+        )
+        return service.generator.prompt_version
+
+    assert built(None) == "2.0.0"  # the default does not change until the owner decides
+    assert built("2.1.0") == "2.1.0"
+
+
+def test_answer_prompt_version_must_look_like_a_version() -> None:
+    from pydantic import ValidationError
+
+    from kb.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(ANSWER_PROMPT_VERSION="../../etc/passwd")  # type: ignore[arg-type]

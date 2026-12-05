@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from kb.domain.answers import Citation, RefusalReason, Usage
+from kb.domain.answers import Citation, RefusalReason, ResponseKind, Usage
 
 
 class CitationResponse(BaseModel):
@@ -64,6 +64,7 @@ class QueryResponse(BaseModel):
     message_id: UUID
     refusal: bool
     refusal_reason: RefusalReason | None = None
+    kind: ResponseKind = ResponseKind.answer
     usage: Usage
     prompt_version: str
 

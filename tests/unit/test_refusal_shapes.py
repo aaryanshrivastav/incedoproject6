@@ -239,6 +239,11 @@ class _StubRetriever:
     async def retrieve(self, query: str, access: AccessContext) -> list[Any]:
         return []
 
+    async def retrieve_with_signal(
+        self, query: str, access: AccessContext
+    ) -> tuple[list[Any], float | None]:
+        return [], None
+
 
 class _StubAssembler:
     def __init__(self, bundle: ContextBundle) -> None:

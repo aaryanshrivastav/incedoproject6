@@ -15,7 +15,10 @@ from kb.domain.protocols import EmbedderProtocol, RerankerProtocol
 from kb.domain.retrieval import ContextConfig, RerankConfig, RetrievalConfig
 from kb.generation.generator import Generator
 from kb.llm.client import LLMClient
+from kb.rag.catalog import CatalogLister
+from kb.rag.multipart import MultiPartRoute
 from kb.rag.service import RagService
+from kb.rag.summary import DocumentSummarizer
 from kb.retrieval.context import ContextAssembler
 from kb.retrieval.hybrid import HybridRetriever
 from kb.retrieval.rerank import RerankStage
@@ -78,16 +81,48 @@ def build_rag_service(
         overrides: Optional config overrides, see ``pipeline_configs``.
     """
     retrieval_cfg, rerank_cfg, context_cfg, min_score = pipeline_configs(settings, overrides)
+    raw_min_sim = (overrides or {}).get(
+        "refusal.min_vector_similarity", settings.REFUSAL_MIN_VECTOR_SIMILARITY
+    )
+    min_similarity = None if raw_min_sim is None else float(raw_min_sim)
     hybrid = HybridRetriever(session_factory, embedder, config=retrieval_cfg)
     retriever = Retriever(hybrid, RerankStage(reranker, config=rerank_cfg))
     generator = Generator(
         llm_client,
+        prompt_version=settings.ANSWER_PROMPT_VERSION,
         on_uncited=settings.ON_UNCITED,
         snippet_max_chars=settings.SNIPPET_MAX_CHARS,
     )
+    catalog = CatalogLister(session_factory)
     return RagService(
         retriever=retriever,
         assembler=ContextAssembler(config=context_cfg),
         generator=generator,
         refusal_min_score=min_score,
+        refusal_min_vector_similarity=min_similarity,
+        catalog=catalog,
+        summarizer=DocumentSummarizer(
+            session_factory, budget_tokens=int(settings.SUMMARY_BUDGET_TOKENS)
+        ),
+        multipart=MultiPartRoute(
+            retriever,
+            catalog,
+            Generator(
+                llm_client,
+                prompt_name="answer_multi",
+                prompt_version="1.0.0",
+                on_uncited=settings.ON_UNCITED,
+                snippet_max_chars=settings.SNIPPET_MAX_CHARS,
+            ),
+            max_parts=settings.MULTIPART_MAX_PARTS,
+            chunks_per_part=settings.MULTIPART_CHUNKS_PER_PART,
+            min_vector_similarity=min_similarity,
+        ),
+        summary_generator=Generator(
+            llm_client,
+            prompt_name="summarize",
+            prompt_version="1.0.0",
+            on_uncited=settings.ON_UNCITED,
+            snippet_max_chars=settings.SNIPPET_MAX_CHARS,
+        ),
     )

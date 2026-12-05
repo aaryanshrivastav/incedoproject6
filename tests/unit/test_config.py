@@ -231,3 +231,17 @@ def test_env_example_covers_all_config_fields() -> None:
     assert not missing_in_example, (
         f".env.example is missing variables defined in Settings: {missing_in_example}"
     )
+
+
+def test_refusal_min_vector_similarity_blank_is_off_and_number_gates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Empty REFUSAL_MIN_VECTOR_SIMILARITY means off; a number turns the gate on (D-083)."""
+    monkeypatch.delenv("REFUSAL_MIN_VECTOR_SIMILARITY", raising=False)
+    assert Settings(_env_file=None).REFUSAL_MIN_VECTOR_SIMILARITY is None
+
+    monkeypatch.setenv("REFUSAL_MIN_VECTOR_SIMILARITY", "")
+    assert Settings(_env_file=None).REFUSAL_MIN_VECTOR_SIMILARITY is None
+
+    monkeypatch.setenv("REFUSAL_MIN_VECTOR_SIMILARITY", "0.55")
+    assert Settings(_env_file=None).REFUSAL_MIN_VECTOR_SIMILARITY == 0.55

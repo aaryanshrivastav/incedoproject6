@@ -16,6 +16,13 @@ class RefusalReason(StrEnum):
     uncited_answer = "uncited_answer"
 
 
+class ResponseKind(StrEnum):
+    """What produced an answer: the model over retrieved context, or a database listing."""
+
+    answer = "answer"
+    catalog = "catalog"
+
+
 class Citation(BaseModel):
     """Resolved citation mapping an inline claim to verifiable stored chunk provenance."""
 
@@ -50,6 +57,7 @@ class AnswerResult(BaseModel):
     citations: list[Citation] = Field(default_factory=list)
     refusal: bool = False
     refusal_reason: RefusalReason | None = None
+    kind: ResponseKind = ResponseKind.answer
     invalid_citations: list[str] = Field(default_factory=list)
     prompt_version: str
     model: str

@@ -90,6 +90,11 @@ Model choice, citation policy and refusal gating.
 | `FAKE_LLM_MODE` | _(empty)_ | Optional mode for FakeLLM (e.g. 'cite_first' in E2E) |
 | `ON_UNCITED` | `retry` | Behavior when answer is uncited: 'retry' or 'refuse' |
 | `REFUSAL_MIN_SCORE` | unset | Minimum relevance score for answering. Empty or unset turns refusal gating off; any number, including 0.0 and negatives (cross-encoder logits), gates |
+| `REFUSAL_MIN_VECTOR_SIMILARITY` | unset | Refuse without calling the model when the best vector (cosine) similarity among the retrieved candidates is below this value. Empty or unset turns it off. Unlike REFUSAL_MIN_SCORE (BM25 word overlap) it recognises paraphrased questions (D-083) |
+| `ANSWER_PROMPT_VERSION` | `2.0.0` | Version of prompts/answer.vX.Y.Z.md used for ordinary answers. Lets a new prompt be compared with the old one and rolled back by configuration alone (D-088) |
+| `SUMMARY_BUDGET_TOKENS` | `1500` | Token budget of document passages sent to the model when a question asks to summarize one document. A longer document is sampled by section and the answer says how much it covers (D-086). Prompt processing runs at about 40 tokens/s on CPU, so a larger value makes summaries slower |
+| `MULTIPART_MAX_PARTS` | `4` | Most separate questions answered from one multi-part prompt; more are reported as not handled (D-087) |
+| `MULTIPART_CHUNKS_PER_PART` | `2` | Chunks retrieved for each part of a multi-part prompt (D-087) |
 | `SNIPPET_MAX_CHARS` | `240` | Maximum characters for resolved citation snippet |
 
 ## Ollama

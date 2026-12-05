@@ -37,6 +37,9 @@ def _settings() -> Settings:
         LLM_PROVIDER="fake",
         RERANKER_PROVIDER="fake",
         APP_ENV="test",
+        # Pinned: fake embeddings have no real similarity, and .env holds the live value.
+        REFUSAL_MIN_VECTOR_SIMILARITY=None,
+        RERANK_TOP_N=5,
         JWT_ISSUER="kb-api",
         JWT_AUDIENCE="kb-client",
         QUERY_TIMEOUT_SECONDS=30,

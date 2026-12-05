@@ -64,6 +64,47 @@ class Settings(BaseSettings):
             "any number, including 0.0 and negatives (cross-encoder logits), gates"
         ),
     )
+    REFUSAL_MIN_VECTOR_SIMILARITY: float | None = Field(
+        default=None,
+        description=(
+            "Refuse without calling the model when the best vector (cosine) similarity among "
+            "the retrieved candidates is below this value. Empty or unset turns it off. Unlike "
+            "REFUSAL_MIN_SCORE (BM25 word overlap) it recognises paraphrased questions (D-083)"
+        ),
+    )
+    SUMMARY_BUDGET_TOKENS: int = Field(
+        default=1500,
+        ge=200,
+        description=(
+            "Token budget of document passages sent to the model when a question asks to "
+            "summarize one document. A longer document is sampled by section and the answer "
+            "says how much it covers (D-086). Prompt processing runs at about 40 tokens/s on "
+            "CPU, so a larger value makes summaries slower"
+        ),
+    )
+    MULTIPART_MAX_PARTS: int = Field(
+        default=4,
+        ge=2,
+        le=8,
+        description=(
+            "Most separate questions answered from one multi-part prompt; more are reported "
+            "as not handled (D-087)"
+        ),
+    )
+    MULTIPART_CHUNKS_PER_PART: int = Field(
+        default=2,
+        ge=1,
+        le=5,
+        description="Chunks retrieved for each part of a multi-part prompt (D-087)",
+    )
+    ANSWER_PROMPT_VERSION: str = Field(
+        default="2.0.0",
+        pattern=r"^\d+\.\d+\.\d+$",
+        description=(
+            "Version of prompts/answer.vX.Y.Z.md used for ordinary answers. Lets a new prompt "
+            "be compared with the old one and rolled back by configuration alone (D-088)"
+        ),
+    )
     ON_UNCITED: str = Field(
         default="retry",
         description="Behavior when answer is uncited: 'retry' or 'refuse'",
@@ -291,9 +332,9 @@ class Settings(BaseSettings):
             raise ValueError(f"{field_name} is required and cannot be empty")
         return val
 
-    @field_validator("REFUSAL_MIN_SCORE", mode="before")
+    @field_validator("REFUSAL_MIN_SCORE", "REFUSAL_MIN_VECTOR_SIMILARITY", mode="before")
     @classmethod
-    def blank_refusal_min_score_means_off(cls, v: object) -> object:
+    def blank_refusal_threshold_means_off(cls, v: object) -> object:
         """Treat an empty REFUSAL_MIN_SCORE (as shipped in .env.example) as unset (gating off)."""
         if isinstance(v, str) and not v.strip():
             return None

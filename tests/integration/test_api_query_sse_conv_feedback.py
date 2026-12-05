@@ -34,6 +34,7 @@ from kb.generation.generator import Generator
 from kb.ingestion.pipeline import IngestionPipeline, IngestRequest
 from kb.llm.client import LLMClient
 from kb.llm.fakes import FakeEmbedder, FakeReranker
+from kb.rag.catalog import CatalogLister
 from kb.rag.service import RagService
 from kb.retrieval.context import ContextAssembler
 from kb.retrieval.hybrid import HybridRetriever
@@ -1575,5 +1576,76 @@ async def test_saved_refusals_keep_their_flag_and_reason_when_a_conversation_is_
             ("user", False, None),
             ("assistant", False, None),
         ]
+    finally:
+        await redis_client.aclose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_catalog_question_answers_from_the_database_in_json_and_sse(
+    db_session: AsyncSession,
+) -> None:
+    """'What documents do you have?' returns kind=catalog, hides ACL-locked titles, uses no
+    retrieval, and the stored turn reloads with the same text."""
+    org_id = uuid4()
+    hub1 = await create_test_hub(db_session, org_id, "main-hub")
+    await create_test_hub(db_session, org_id, "other-hub")
+    await db_session.commit()
+
+    sf = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    embedder = FakeEmbedder(dimension=768)
+    await _seed_docs(sf, embedder, org_id, "main-hub", "other-hub")
+
+    settings = _make_settings()
+    redis_client = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
+    await redis_client.flushdb()
+    app, spy = _build_test_app(settings, sf, redis_client, embedder, _ScriptedApiLLM())
+    app.state.rag_service.catalog = CatalogLister(sf)
+    token = issue_hs256_token(
+        settings=settings,
+        user_id="reader-1",
+        org_id=org_id,
+        hubs=[hub1.id],
+        tags=["eng"],
+        roles=["reader"],
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        ) as client:
+            res = await client.post(
+                f"/v1/hubs/{hub1.id}/query",
+                json={"question": "What documents do you have?"},
+                headers=headers,
+            )
+            assert res.status_code == 200
+            body = res.json()
+            assert body["kind"] == "catalog"
+            assert body["refusal"] is False
+            assert body["citations"] == []
+            assert body["prompt_version"] == "catalog"
+            assert "Leave" in body["answer"]  # the document the caller may see
+            assert "Secret" not in body["answer"]  # exec-only: the caller lacks the tag
+            assert "OtherHub" not in body["answer"]  # another hub
+            assert spy.calls == []  # no retrieval ran
+
+            stream = await client.post(
+                f"/v1/hubs/{hub1.id}/query",
+                json={"question": "list the documents", "stream": True},
+                headers=headers,
+            )
+            events = _parse_sse_events(stream.text)
+            assert [kind for kind, _ in events if kind != ":"] == ["meta", "final"]
+            final = json.loads(events[-1][1])
+            assert final["kind"] == "catalog"
+            assert spy.calls == []
+
+            reopened = await client.get(
+                f"/v1/conversations/{body['conversation_id']}", headers=headers
+            )
+            assistant = [m for m in reopened.json()["messages"] if m["role"] == "assistant"]
+            assert assistant[0]["content"] == body["answer"]
     finally:
         await redis_client.aclose()
