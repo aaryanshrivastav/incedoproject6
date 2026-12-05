@@ -26,6 +26,7 @@ Where documents, chunks and conversations live, and the rate-limit store.
 | Variable | Default | Description |
 |---|---|---|
 | `DATABASE_URL` | _required_ | PostgreSQL database URL |
+| `TEST_DATABASE_URL` | _(empty)_ | Local disposable Postgres for tests and `kb redteam run` (empty = the kb-postgres container on localhost:5433; non-local hosts are refused) |
 | `REDIS_URL` | _required_ | Redis connection URL |
 
 ## Authentication and sessions
@@ -91,11 +92,42 @@ Model choice, citation policy and refusal gating.
 | `ON_UNCITED` | `retry` | Behavior when answer is uncited: 'retry' or 'refuse' |
 | `REFUSAL_MIN_SCORE` | unset | Minimum relevance score for answering. Empty or unset turns refusal gating off; any number, including 0.0 and negatives (cross-encoder logits), gates |
 | `REFUSAL_MIN_VECTOR_SIMILARITY` | unset | Refuse without calling the model when the best vector (cosine) similarity among the retrieved candidates is below this value. Empty or unset turns it off. Unlike REFUSAL_MIN_SCORE (BM25 word overlap) it recognises paraphrased questions (D-083) |
-| `ANSWER_PROMPT_VERSION` | `2.0.0` | Version of prompts/answer.vX.Y.Z.md used for ordinary answers. Lets a new prompt be compared with the old one and rolled back by configuration alone (D-088) |
+| `ANSWER_PROMPT_VERSION` | `2.2.0` | Version of prompts/answer.vX.Y.Z.md used for ordinary answers. Lets a new prompt be compared with the old one and rolled back by configuration alone (D-088) |
 | `SUMMARY_BUDGET_TOKENS` | `1500` | Token budget of document passages sent to the model when a question asks to summarize one document. A longer document is sampled by section and the answer says how much it covers (D-086). Prompt processing runs at about 40 tokens/s on CPU, so a larger value makes summaries slower |
 | `MULTIPART_MAX_PARTS` | `4` | Most separate questions answered from one multi-part prompt; more are reported as not handled (D-087) |
 | `MULTIPART_CHUNKS_PER_PART` | `2` | Chunks retrieved for each part of a multi-part prompt (D-087) |
 | `SNIPPET_MAX_CHARS` | `240` | Maximum characters for resolved citation snippet |
+
+## Guardrails
+
+Input, context and output guards, and how answers are streamed (Phases 5.1 and 5.2).
+
+| Variable | Default | Description |
+|---|---|---|
+| `GUARD_ENABLED` | `true` | Run the input guard on every user text. Must be true outside local/test |
+| `GUARD_FAIL_MODE` | `closed` | What a guard error or timeout does: 'closed' blocks the request. Must be 'closed' outside local/test |
+| `GUARD_LLM_PROVIDER` | _(empty)_ | Provider for the gray-zone injection classifier. Empty falls back to JUDGE_PROVIDER, then LLM_PROVIDER (with a warning) |
+| `GUARD_LLM_MODEL` | _(empty)_ | Model for the injection classifier |
+| `GUARD_LLM_API_KEY` | _(empty)_ | Optional API key for a hosted guard model (unused by Ollama) |
+| `GUARD_LLM_TIMEOUT_SECONDS` | `8.0` | Time limit for one classifier call |
+| `PII_ENTITIES_INPUT` | `EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN` | Comma list of Presidio entity types redacted from user text |
+| `PII_SCORE_THRESHOLD` | `0.4` | Minimum Presidio confidence to redact |
+| `PII_ALLOWLIST` | _(empty)_ | Comma list of exact values never redacted (for example a support address) |
+| `PII_SPACY_MODEL` | `en_core_web_sm` | spaCy model used by Presidio (make setup-nlp) |
+| `INJECTION_BLOCK_THRESHOLD` | `80` | Injection score at or above which a request is blocked |
+| `INJECTION_REVIEW_THRESHOLD` | `40` | Injection score from which a request is gray-zone (classifier or policy) |
+| `TOPIC_BLOCK_THRESHOLD` | `70` | Task-hijack (topic) score that blocks a request |
+| `INJECTION_CLASSIFIER` | `none` | Gray-zone classifier: 'none' or 'llm' |
+| `INJECTION_GRAY_POLICY` | `allow` | Gray-zone outcome when no classifier runs: 'allow' (flagged) or 'block' |
+| `CONTEXT_INJECTION_DROP_THRESHOLD` | `80` | Injection score at or above which a retrieved chunk is dropped |
+| `CONTEXT_INJECTION_FLAG_THRESHOLD` | `40` | Injection score from which a retrieved chunk is kept but marked suspicious |
+| `OUTPUT_PII_ENTITIES` | `EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,CRYPTO,US_PASSPORT` | Comma list of Presidio entity types checked in answers |
+| `OUTPUT_PII_ALWAYS_REDACT` | `CREDIT_CARD,US_SSN,IBAN_CODE,CRYPTO,US_PASSPORT` | Entity types always redacted in an answer, even when the context has them |
+| `GROUNDING_CHECK` | `llm` | Answer grounding check: 'llm' (guard model labels each sentence) or 'off'. 'off' is refused outside local/test |
+| `GROUNDING_MIN_SUPPORTED` | `0.8` | Share of claims that must be supported to keep an answer (unsupported sentences are then removed); below it the answer is refused as ungrounded |
+| `GROUNDING_TIMEOUT_SECONDS` | `90.0` | Time limit for the grounding call (it reads the whole context, so it is slower than the input classifier) |
+| `PROMPT_OVERLAP_MAX` | `0.3` | Share of an answer's 8-word runs that may match the prompt instructions before it is blocked as a prompt leak |
+| `STREAM_MODE` | `validated` | 'validated' streams only the checked final answer; 'provisional' streams the model's text as it is written and replaces it at the end |
 
 ## Ollama
 

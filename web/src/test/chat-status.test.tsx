@@ -45,3 +45,18 @@ describe("RefusalCard", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("RefusalCard guard reasons", () => {
+  it.each([
+    ["policy_blocked", "I can't help with that request here."],
+    ["out_of_scope", "I can only help with questions about the documents in your knowledge hub."],
+    ["ungrounded", "The response could not be checked against the source documents, so it was withheld."],
+  ] as const)("shows neutral wording for %s", (reason, detail) => {
+    const { container } = render(<RefusalCard reason={reason} />);
+
+    expect(screen.getByText(detail)).toBeInTheDocument();
+    expect(screen.getByText("REFUSAL")).toBeInTheDocument();
+    // No hint about rules, categories, scores or detection.
+    expect(container.textContent).not.toMatch(/injection|rule|score|filter|detected|classif/i);
+  });
+});

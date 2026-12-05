@@ -288,7 +288,14 @@ async def upload_hub_document(
 
         session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
         embedder = request.app.state.embedder
-        pipeline = IngestionPipeline(embedder=embedder, session_factory=session_factory)
+        pipeline = IngestionPipeline(
+            embedder=embedder,
+            session_factory=session_factory,
+            guard_thresholds=(
+                settings.CONTEXT_INJECTION_DROP_THRESHOLD,
+                settings.CONTEXT_INJECTION_FLAG_THRESHOLD,
+            ),
+        )
         ingest_req = IngestRequest(
             org_id=ha.access.org_id,
             hub_name=str(hub_name),

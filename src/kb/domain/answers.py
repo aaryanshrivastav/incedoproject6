@@ -14,6 +14,9 @@ class RefusalReason(StrEnum):
     model_declined = "model_declined"
     invalid_model_output = "invalid_model_output"
     uncited_answer = "uncited_answer"
+    policy_blocked = "policy_blocked"
+    out_of_scope = "out_of_scope"
+    ungrounded = "ungrounded"
 
 
 class ResponseKind(StrEnum):
@@ -21,6 +24,33 @@ class ResponseKind(StrEnum):
 
     answer = "answer"
     catalog = "catalog"
+
+
+class GuardrailAction(StrEnum):
+    """What the output guard did to an answer, as clients may see it."""
+
+    none = "none"
+    redacted = "redacted"
+    blocked = "blocked"
+
+
+class GuardrailStage(BaseModel):
+    """One output-guard stage and what it did. Internal: never sent to clients."""
+
+    model_config = ConfigDict(frozen=True)
+
+    stage: str
+    action: GuardrailAction = GuardrailAction.none
+    reason_codes: tuple[str, ...] = ()
+
+
+class GuardrailOutcome(BaseModel):
+    """The output guard's overall action and its stages (logs and eval reports only)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    action: GuardrailAction = GuardrailAction.none
+    stages: tuple[GuardrailStage, ...] = ()
 
 
 class Citation(BaseModel):
@@ -58,6 +88,7 @@ class AnswerResult(BaseModel):
     refusal: bool = False
     refusal_reason: RefusalReason | None = None
     kind: ResponseKind = ResponseKind.answer
+    guardrail: GuardrailOutcome = Field(default_factory=GuardrailOutcome)
     invalid_citations: list[str] = Field(default_factory=list)
     prompt_version: str
     model: str

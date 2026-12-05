@@ -80,6 +80,7 @@ describe("streamReducer", () => {
         refusal: false,
         refusal_reason: null,
         kind: "answer",
+        guardrail_action: "none",
         usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
         prompt_version: "1.0.0",
       },

@@ -83,6 +83,7 @@ async def main() -> None:
             reranker=reranker,
             llm_client=LLMClient(llm),
             overrides=overrides,
+            with_guards=False,  # eval measures the model pipeline; guards are tested in 5.3
         )
 
         t0 = time.perf_counter()

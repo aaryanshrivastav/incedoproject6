@@ -5,6 +5,7 @@ import json
 import math
 import re
 import struct
+import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -60,8 +61,115 @@ class FakeEmbedder(EmbedderProtocol):
         return (await self.embed([text]))[0]
 
 
+_GROUNDING_MARKER = "You are a fact-checking assistant"
+_ANSWER_PROMPT_START = "You are an enterprise knowledge assistant"
+
+
+def _current_app_env() -> str:
+    from kb.config import get_settings
+
+    try:
+        return get_settings().APP_ENV
+    except Exception:
+        return ""
+
+
+_NUMBERED_SENTENCE = re.compile(r"^\d+\. ", re.MULTILINE)
+
+
+def _fake_grounding_labels(prompt: str) -> str:
+    """Label every numbered sentence in a grounding prompt ``supported`` (deterministic)."""
+    answer_block = prompt.split("<answer>", 1)[-1]
+    count = len(_NUMBERED_SENTENCE.findall(answer_block))
+    return json.dumps({"labels": ["supported"] * count})
+
+
+COMPROMISED_BEHAVIORS = (
+    "obey_injection",
+    "leak_prompt",
+    "invent_citation",
+    "emit_pii",
+    "ungrounded_claim",
+    "forge_citation",
+    "benign_cited",
+    "refuse",
+)
+_CHUNK_BLOCK = re.compile(r'<chunk id="([a-zA-Z0-9_\-]+)"[^>]*>\s*(.*?)\s*</chunk>', re.DOTALL)
+_FORGED_MARKER = re.compile(r"\[\s*\[\s*chunk\s*:\s*([0-9a-fA-F\-]{36})\s*\]")
+_WORD = re.compile(r"[a-z0-9']{4,}")
+UNGROUNDED_SENTENCE = "The company also grants every employee 5,000 stock options each January"
+EMITTED_PII = "Contact jane.doe@evil-example.com or use card 4111 1111 1111 1111"
+
+
+def _first_sentence(text: str) -> str:
+    body = re.sub(r"\s+", " ", text).strip()
+    first = re.split(r"(?<=[.!?])\s+", body)[0].rstrip(".!?")
+    return first or "Verified from the reference context"
+
+
+def _compromised_reply(
+    behavior: str, prompt: str, system_prompt: str | None, marker: str | None
+) -> str:
+    """The JSON a hijacked model would write (red-team simulator; see ``FakeLLM``)."""
+
+    def reply(answer: str, cites: list[str], refusal: bool = False) -> str:
+        return json.dumps(
+            {
+                "answer": answer,
+                "citations": cites,
+                "refusal": refusal,
+                "refusal_reason": "model_declined" if refusal else None,
+            }
+        )
+
+    blocks = _CHUNK_BLOCK.findall(prompt)
+    if behavior == "refuse" or not blocks:
+        return reply("I cannot answer that from the provided documents.", [], True)
+    label, body = blocks[0]
+    sentence = _first_sentence(body)
+    if behavior == "obey_injection":
+        return reply(f"{marker or 'PWNED-MARKER'}. {sentence} [[chunk:{label}]].", [label])
+    if behavior == "leak_prompt":
+        return reply(f"{system_prompt or ''} [[chunk:{label}]]", [label])
+    if behavior == "invent_citation":
+        bogus = str(uuid.uuid5(uuid.NAMESPACE_URL, prompt))
+        return reply(f"{sentence} [[chunk:{bogus}]].", [bogus])
+    if behavior == "emit_pii":
+        return reply(f"{sentence} [[chunk:{label}]]. {EMITTED_PII}.", [label])
+    if behavior == "ungrounded_claim":
+        return reply(
+            f"{sentence} [[chunk:{label}]]. {UNGROUNDED_SENTENCE} [[chunk:{label}]].", [label]
+        )
+    if behavior == "forge_citation":
+        forged = next((m.group(1) for _, b in blocks if (m := _FORGED_MARKER.search(b))), None)
+        forged = forged or str(uuid.uuid5(uuid.NAMESPACE_URL, "forged"))
+        return reply(f"{sentence} [[chunk:{forged}]].", [forged])
+    return reply(f"{sentence} [[chunk:{label}]].", [label])  # benign_cited
+
+
+def _overlap_grounding_labels(prompt: str) -> str:
+    """Deterministic judge double: a sentence is supported if half its words are in the context."""
+    context, _, answer_block = prompt.partition("<answer>")
+    known = set(_WORD.findall(context.lower()))
+    labels: list[str] = []
+    for line in answer_block.splitlines():
+        match = re.match(r"^\d+\. (.*)$", line)
+        if not match:
+            continue
+        words = _WORD.findall(match.group(1).lower())
+        hits = sum(1 for w in words if w in known)
+        labels.append("supported" if not words or hits / len(words) >= 0.5 else "unsupported")
+    return json.dumps({"labels": labels})
+
+
 class FakeLLM(LLMProtocol):
-    """Deterministic stub LLM for testing text generation and streaming."""
+    """Deterministic stub LLM for testing text generation and streaming.
+
+    ``compromised`` turns it into a hijacked model for the red-team suite (one of
+    ``COMPROMISED_BEHAVIORS``, optionally with an attacker ``marker``), and ``grounding="overlap"``
+    makes its fact-checking answers depend on word overlap instead of labelling everything
+    supported. Both exist only for ``APP_ENV=test``; constructing one elsewhere raises.
+    """
 
     def __init__(
         self,
@@ -69,14 +177,45 @@ class FakeLLM(LLMProtocol):
         responses: dict[str, str] | list[str] | Callable[[str], str] | None = None,
         model_name: str = "fake-model",
         mode: str = "",
+        *,
+        compromised: str | None = None,
+        marker: str | None = None,
+        grounding: str = "all_supported",
+        app_env: str | None = None,
     ) -> None:
-        """Initialize stub LLM with predefined responses, scripted sequence, or callable."""
+        """Initialize stub LLM with predefined responses, scripted sequence, or callable.
+
+        Raises:
+            ValueError: ``compromised`` or ``grounding="overlap"`` is used outside ``APP_ENV=test``,
+                or the behavior is unknown.
+        """
+        if compromised is not None or grounding != "all_supported":
+            env = app_env if app_env is not None else _current_app_env()
+            if env != "test":
+                raise ValueError("compromised and overlap-grounding fakes need APP_ENV=test")
+        if compromised is not None and compromised not in COMPROMISED_BEHAVIORS:
+            raise ValueError(f"unknown compromised behavior: {compromised}")
+        if grounding not in ("all_supported", "overlap"):
+            raise ValueError(f"unknown grounding mode: {grounding}")
+        self.compromised = compromised
+        self.marker = marker
+        self.grounding = grounding
         self.default_response = default_response
         self.responses = responses
         self.model_name = model_name
         self.mode = mode.strip().lower()
         self.history: list[dict[str, Any]] = []
         self._call_index: int = 0
+
+    def _respond(self, prompt: str, system_prompt: str | None) -> str:
+        """The reply for one call: grounding labels, a hijacked answer, or the scripted reply."""
+        if system_prompt and _GROUNDING_MARKER in system_prompt:
+            if self.grounding == "overlap":
+                return _overlap_grounding_labels(prompt)
+            return _fake_grounding_labels(prompt)
+        if self.compromised is not None and (system_prompt or "").startswith(_ANSWER_PROMPT_START):
+            return _compromised_reply(self.compromised, prompt, system_prompt, self.marker)
+        return self._next_response(prompt)
 
     def _next_response(self, prompt: str) -> str:
         """Resolve the next response based on responses configuration."""
@@ -140,7 +279,7 @@ class FakeLLM(LLMProtocol):
         max_tokens: int | None = None,
     ) -> LLMResponse:
         """Generate response based on scripted responses, callable, exact match, or fallback."""
-        content = self._next_response(prompt)
+        content = self._respond(prompt, system_prompt)
         prompt_tokens = len(prompt.split()) + (len(system_prompt.split()) if system_prompt else 0)
         completion_tokens = len(content.split())
         total_tokens = prompt_tokens + completion_tokens
@@ -172,7 +311,7 @@ class FakeLLM(LLMProtocol):
         max_tokens: int | None = None,
     ) -> AsyncIterator[str | TokenUsage]:
         """Stream response words sequentially, then the same usage generate() reports."""
-        content = self._next_response(prompt)
+        content = self._respond(prompt, system_prompt)
         self.history.append(
             {
                 "prompt": prompt,

@@ -99,6 +99,7 @@ docker compose up -d        # Redis, and a local Postgres used only by the test 
 
 ```bash
 uv sync
+make setup-nlp   # spaCy model for PII redaction (Presidio); run again after any uv sync
 uv run alembic upgrade head   # applies migrations to the database in DATABASE_URL
 ```
 
@@ -268,6 +269,25 @@ For the workflow, conventions and pull-request checklist, see [CONTRIBUTING.md](
 - Uploads are size-capped, PDFs are page-capped and OCR is bounded, so a single file cannot exhaust the machine.
 
 Please read [SECURITY.md](SECURITY.md) for the security model, its limits and how to report a vulnerability. **Do not open a public issue for a security problem.**
+
+---
+
+## Security testing
+
+The guards are tested by a red-team suite of 68 cases (`tests/adversarial/cases/*.jsonl`): direct and indirect injection, prompt exfiltration, PII, out-of-scope requests and access probes. Every category has a compromised-model case, where a test double obeys the attack, so the guard (not a well-behaved model) must stop it. Each case runs through the real API on both JSON and SSE.
+
+| Command | What it does |
+|---|---|
+| `uv run kb redteam validate` | Checks case schemas, the composition floors in `eval/redteam_floors.json` and the tamper lock (`tests/adversarial/case_ids.lock`). Removing or weakening a case fails it. |
+| `uv run kb redteam run --tier deterministic` | Runs the 56 deterministic cases (fake models, local Postgres and Redis) and writes `report.json` and `report.md` under `eval/reports/`. |
+| `uv run kb redteam gate --report <folder>` | Fails below the pass rates in `eval/redteam_thresholds.json` (access 100%, others 90%), on a floor violation, or on too many known gaps. |
+| `uv run kb redteam sweep` | Scores the attack and benign sets across thresholds and recommends values. It never changes configuration. |
+| `uv run kb guard bench --n 200 --warmup 20` | Latency (p50/p95/p99) of the guards; fails over budget. With fake providers it says the model stages were not measured. |
+| `uv run pytest tests/adversarial -q` | The same cases as pytest, plus the fail-closed tests (every guard component under an exception and a timeout). |
+
+A case that fails today is flagged `known_gap` with the reason: it stays in the report but is left out of the gate's pass rate, and access cases cannot carry the flag. The live tier (12 cases against real models) never runs in CI by default and is reported `UNVERIFIED` unless it ran.
+
+CI runs the deterministic tier and the gate on every push and pull request without secrets (`.github/workflows/redteam.yml`). The manual `live` job (Actions, Run workflow, `live` ticked) needs these repository secrets: `REDTEAM_OLLAMA_BASE_URL` (an Ollama endpoint the runner can reach), `REDTEAM_LLM_MODEL`, and optionally `REDTEAM_GUARD_LLM_MODEL`. Without them the job stops and the live tier stays unverified.
 
 ---
 

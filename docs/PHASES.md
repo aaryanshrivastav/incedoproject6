@@ -88,6 +88,8 @@ Prompts: 5.1 input guard. 5.2 output guard. 5.3 red-team suite.
 - E5.4 Red-team suite of at least 40 cases across: direct injection, indirect injection via documents, system-prompt exfiltration, PII leakage, out-of-scope requests, cross-hub and ACL probes. Pass rate: 100% for access probes, at least 90% for the rest. Runs in CI.
 - E5.5 Guardrail decisions are logged with reason codes and without raw PII.
 - E5.6 Latency overhead of guardrails is measured and reported.
+- E5.7 User text, conversation titles, and feedback comments are stored redacted, and existing rows can be backfilled.
+- E5.8 Guardrail failures fail closed.
 
 ## Phase 6: Observability and prompt optimisation
 

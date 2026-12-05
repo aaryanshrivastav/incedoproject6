@@ -1,4 +1,4 @@
-.PHONY: up down test lint typecheck check
+.PHONY: up down test lint typecheck check setup-nlp
 
 up:
 	docker compose up -d
@@ -17,3 +17,7 @@ typecheck:
 	uv run mypy --strict src
 
 check: lint typecheck test
+
+# The spaCy model Presidio needs for PII redaction (not a locked dependency; run after uv sync).
+setup-nlp:
+	uv run python -m spacy download en_core_web_sm

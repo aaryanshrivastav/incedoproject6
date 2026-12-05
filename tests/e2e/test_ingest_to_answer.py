@@ -35,6 +35,7 @@ def _settings() -> Settings:
         EMBEDDING_DIM=768,
         EMBEDDING_PROVIDER="fake",
         LLM_PROVIDER="fake",
+        GUARD_LLM_PROVIDER="fake",  # .env points the guard at live Ollama; tests must not
         RERANKER_PROVIDER="fake",
         APP_ENV="test",
         # Pinned: fake embeddings have no real similarity, and .env holds the live value.
@@ -151,7 +152,11 @@ async def test_upload_then_ask_returns_a_cited_answer_with_stored_snippet(
     assert PUBLIC_FACT in citation["snippet"]
     assert f"[[chunk:{citation['chunk_id']}]]" in body["answer"]  # UUID, not the S1 label
     assert "[[chunk:S" not in body["answer"]
-    assert body["prompt_version"] == "2.0.0"
+    assert body["prompt_version"] == "2.2.0"
+    assert body["guardrail_action"] == "none"
+    from kb.guardrails.canary import get_canary
+
+    assert get_canary() not in resp.text  # the secret marker never reaches a client
 
 
 @pytest.mark.integration

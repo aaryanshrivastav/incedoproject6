@@ -27,6 +27,18 @@ const REFUSAL_COPY: Record<RefusalReason, { heading: string; detail: string }> =
     heading: "Invalid answer format",
     detail: "The model did not produce a valid structured citation response.",
   },
+  policy_blocked: {
+    heading: "Request not supported",
+    detail: "I can't help with that request here.",
+  },
+  out_of_scope: {
+    heading: "Outside this hub",
+    detail: "I can only help with questions about the documents in your knowledge hub.",
+  },
+  ungrounded: {
+    heading: "Answer could not be verified",
+    detail: "The response could not be checked against the source documents, so it was withheld.",
+  },
 };
 
 /** The one refusal presentation: a card. The server's refusal text is not repeated beside it. */

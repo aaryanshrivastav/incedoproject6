@@ -133,6 +133,10 @@ class ContextItem(BaseModel):
     text: str
     content_hash: str
     final_score: float
+    suspicious: bool = Field(
+        default=False,
+        description="Scored as a possible injection by the context guard; kept but marked",
+    )
 
 
 class ContextBundle(BaseModel):

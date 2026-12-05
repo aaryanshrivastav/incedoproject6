@@ -274,7 +274,7 @@ export interface paths {
         put?: never;
         /**
          * Query a hub with cited answers (JSON or SSE)
-         * @description Execute retrieval-augmented generation scoped to the caller's hub and ACL tags. When `stream=true`, returns `text/event-stream` with `meta`, `token` (provisional answer text deltas that may include unvalidated citation markers), `final` (authoritative `QueryResponse` replacing streamed text), `error`, and `: keep-alive` comment lines.
+         * @description Execute retrieval-augmented generation scoped to the caller's hub and ACL tags. When `stream=true`, returns `text/event-stream` with `status` (stage `retrieving`, `generating` or `checking`; validated mode only), `meta` (carries `stream_mode`), `token` (answer text deltas), `final` (authoritative `QueryResponse`), `error`, and `: keep-alive` comment lines. In `validated` mode (the default) tokens are cut from the answer after the guards ran and equal `final.answer`. In `provisional` mode tokens are the model's raw text, may include unvalidated citation markers, and `final` replaces them.
          */
         post: operations["query_hub_v1_hubs__hub_id__query_post"];
         delete?: never;
@@ -602,6 +602,12 @@ export interface components {
             /** Id Token */
             id_token: string;
         };
+        /**
+         * GuardrailAction
+         * @description What the output guard did to an answer, as clients may see it.
+         * @enum {string}
+         */
+        GuardrailAction: "none" | "redacted" | "blocked";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -704,6 +710,11 @@ export interface components {
              * Format: uuid
              */
             conversation_id: string;
+            /**
+             * @description What the output guard did: none, redacted (text removed or masked) or blocked. Reasons are never exposed.
+             * @default none
+             */
+            guardrail_action: components["schemas"]["GuardrailAction"];
             /** @default answer */
             kind: components["schemas"]["ResponseKind"];
             /**
@@ -723,7 +734,7 @@ export interface components {
          * @description Enumeration of possible refusal causes.
          * @enum {string}
          */
-        RefusalReason: "no_context" | "low_relevance" | "model_declined" | "invalid_model_output" | "uncited_answer";
+        RefusalReason: "no_context" | "low_relevance" | "model_declined" | "invalid_model_output" | "uncited_answer" | "policy_blocked" | "out_of_scope" | "ungrounded";
         /**
          * ResponseKind
          * @description What produced an answer: the model over retrieved context, or a database listing.

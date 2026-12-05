@@ -5,7 +5,8 @@ Two paths that meet only at the knowledge repository.
 ```
 ONLINE (latency-sensitive)
 Client (React web UI) -> FastAPI gateway (auth, rate limit, SSE)
-  -> Input guard -> Rewrite -> Retrieve (hybrid + rerank) -> Generate (cited) -> Output guard
+  -> Input guard -> Rewrite -> Retrieve (hybrid + rerank) -> Context guard -> Generate (cited)
+  -> Output guard
                                   |
                                   v
                         KNOWLEDGE REPOSITORY (Supabase PostgreSQL 16+ + pgvector)
@@ -22,12 +23,13 @@ CROSS-CUTTING: prompt registry, automated evaluation, observability
 | Component | Responsibility | Module |
 |---|---|---|
 | Gateway | Auth (JWT), rate limiting, streaming, error envelope | `api/` |
-| Input guard (planned, Phase 5) | Injection screening, PII redaction, topic restriction | `guardrails/input.py` |
+| Input guard (Phase 5.1) | PII redaction, injection and topic screening, fail closed | `guardrails/input_guard.py` |
 | Rewrite | Turn follow-ups into standalone queries using conversation history | `retrieval/rewrite.py` |
 | Retrieve | Filtered hybrid search (vector + full-text, RRF fusion), rerank | `retrieval/` |
 | Context assembly | Token budget, dedupe, ordering | `retrieval/context.py` |
 | Generate | Cited answer from versioned prompt, refusal path | `generation/` |
-| Output guard (planned, Phase 5) | Grounding check, PII scan, policy check | `guardrails/output.py` |
+| Context guard (Phase 5.2) | Drops or marks injection-like chunks before the model sees them; renders chunk text safely | `guardrails/context_guard.py`, `generation/context_prompt.py` |
+| Output guard (Phase 5.2) | Prompt-leak (canary), PII policy, sentence grounding, moderation hook; rebuilds citations | `guardrails/output_guard.py`, `grounding.py`, `canary.py`, `moderation.py` |
 | Ingestion | Parse, chunk, embed, upsert | `ingestion/` |
 | Evaluation | Golden set, retrieval and generation metrics, CI gate | `evaluation/` |
 | Observability (planned, Phase 6) | Traces, metrics, cost, alerts | `observability/` |
@@ -131,7 +133,27 @@ POST    /v1/feedback
 
 ## API: query persistence
 
-A query turn is stored only after its answer exists: the conversation (when new), the user message and the assistant message are written in one transaction (D-045). If the request times out, fails, or the client disconnects mid-stream, nothing is stored, so no unanswered question appears in the conversation or in later query rewrites. The question is therefore not saved on failure; the caller retries it. The SSE `meta` event still announces the conversation ID up front, and that ID is the one stored on success.
+A query turn is stored only after its answer exists: the conversation (when new), the user message and the assistant message are written in one transaction (D-045). If the request times out, fails, or the client disconnects mid-stream, nothing is stored, so no unanswered question appears in the conversation or in later query rewrites. The question is therefore not saved on failure; the caller retries it. **SSE protocol (D-095).** `status` (`retrieving`, `generating`, `checking`; validated mode only) -> `meta` (conversation ID, context chunk IDs, `stream_mode`) -> `token`* -> `final` (the authoritative `QueryResponse`, with `guardrail_action`) or `error`. In `STREAM_MODE=validated` (default) the tokens are cut from the answer after the guards ran and equal `final.answer`, so nothing blocked or stripped is ever sent; time to first token is therefore the full generation plus the grounding check. In `provisional` mode tokens are the model's raw text and `final` replaces them. Clients must always replace streamed text with `final`.
+
+The SSE `meta` event still announces the conversation ID up front, and that ID is the one stored on success.
+
+## Guardrails
+
+Order of stages on one query turn, and what happens when each fails (`GUARD_FAIL_MODE=closed`, the only mode allowed outside local/test):
+
+| # | Stage | Module | Checks | On a block | On an error or timeout |
+|---|---|---|---|---|---|
+| 1 | Input guard | `guardrails/input_guard.py` | PII redaction (Presidio), injection and encoded-payload rules, topic rules, optional gray-zone classifier | `policy_blocked` or `out_of_scope`; no model call; only redacted text is stored | Block (`guard_error`). A failed redaction always blocks. A classifier error blocks. |
+| 2 | Rewrite screen | `input_guard.screen_rewrite` | Rewritten question scored like input | The guarded original is used | Treated as suspicious, original used |
+| 3 | Context guard | `guardrails/context_guard.py` | Each retrieved chunk (text, title, section) scored with the same rules | Chunk dropped before the prompt (all dropped: `no_context` refusal); mid-scores are marked suspicious | Chunk dropped |
+| 4 | Generation | `generation/` | Delimited untrusted context, per-process canary in the instructions | n/a | Model error mapping (D-064) |
+| 5 | Output guard | `guardrails/output_guard.py` | Prompt leak (canary, 8-word overlap), PII policy, sentence grounding (guard model), moderation hook; citations rebuilt after any edit | `policy_blocked` or `ungrounded`; the answer is not stored or streamed | Refusal (`policy_blocked`, or `ungrounded` for grounding); nothing of the draft is returned |
+
+What clients see: a refusal has a neutral sentence and one of `policy_blocked`, `out_of_scope`, `ungrounded`, `no_context`. Responses never name a rule, category or score. In validated streaming (`STREAM_MODE=validated`) tokens are sent only after stage 5, so blocked text never reaches the client. A moderator that hangs ends as the query timeout (a `504`), with nothing stored.
+
+Testing: the red-team suite (`tests/adversarial/cases/`, `kb redteam ...`, D-096) runs the real API with the real guards and a compromised-model double; `tests/adversarial/test_guard_fail_closed.py` injects an exception and a timeout into each component; `kb guard bench` reports latency against budgets (D-097); `kb eval run` includes the guards by default and reports `guard_false_block_rate`.
+
+Known gaps are recorded as `known_gap` cases (rule coverage for leetspeak, translation and medical requests, split instructions, gray-zone attacks under the block threshold, and citation snippets, which are verbatim stored chunk text per I2 and so can show a value the answer text redacted). They stay visible in every report.
 
 ## Multi-hub position
 
@@ -141,7 +163,7 @@ One physical index. Hubs are a logical layer (membership + scope + ACL). The sch
 
 These are summarised for users in the README and, with the security model, in [SECURITY.md](../SECURITY.md).
 
-- **Unredacted conversation and feedback storage (until Phase 5):** questions, answers and feedback comments are stored unredacted in `messages` and `feedback` until PII redaction lands.
+- **PII in stored text:** user questions, titles and feedback comments are stored redacted (D-090), but assistant answers are stored after the output guard (D-094), which redacts PII that is not in the cited context. Rows written before Phase 5.1 stay unredacted until `kb guard backfill-redact --apply` is run.
 - **Guest sessions on by default:** `GUEST_AUTH_ENABLED=true` creates an organization per guest session.
 - **Synchronous ingestion:** uploads are parsed and embedded inside the request, bounded by `INGEST_TIMEOUT_SECONDS`. Parsing runs off the event loop; asynchronous ingestion is planned for Phase 7.
-- **Prompt injection is mitigated, not eliminated:** delimiting and citation validation limit what retrieved text can do; output guardrails are planned for Phase 5.
+- **Prompt injection is mitigated, not eliminated:** delimiting and citation validation limit what retrieved text can do; the context guard (D-093) and output guard (D-094) add screening and leak, PII and grounding checks, but a rule-based and model-based screen can still be evaded; the red-team suite is Phase 5.3.

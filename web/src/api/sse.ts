@@ -7,10 +7,20 @@ import {
   type QueryResponse,
 } from "./client";
 
+export type StreamMode = "validated" | "provisional";
+export type StreamStage = "retrieving" | "generating" | "checking";
+
 export interface SseMetaEvent {
   type: "meta";
   conversation_id: string;
   context_chunk_ids: string[];
+  /** Absent on servers older than the guarded stream; treated as provisional by the UI. */
+  stream_mode: StreamMode | null;
+}
+
+export interface SseStatusEvent {
+  type: "status";
+  stage: StreamStage;
 }
 
 export interface SseTokenEvent {
@@ -30,7 +40,12 @@ export interface SseErrorEvent {
   request_id: string;
 }
 
-export type SseEvent = SseMetaEvent | SseTokenEvent | SseFinalEvent | SseErrorEvent;
+export type SseEvent =
+  | SseMetaEvent
+  | SseStatusEvent
+  | SseTokenEvent
+  | SseFinalEvent
+  | SseErrorEvent;
 
 function dispatchBlock(block: string, onEvent: (ev: SseEvent) => void): void {
   const lines = block.split(/\r?\n/);
@@ -63,7 +78,19 @@ function dispatchBlock(block: string, onEvent: (ev: SseEvent) => void): void {
       context_chunk_ids: Array.isArray(parsed.context_chunk_ids)
         ? parsed.context_chunk_ids.map(String)
         : [],
+      stream_mode:
+        parsed.stream_mode === "validated" || parsed.stream_mode === "provisional"
+          ? parsed.stream_mode
+          : null,
     });
+  } else if (eventName === "status") {
+    if (
+      parsed.stage === "retrieving" ||
+      parsed.stage === "generating" ||
+      parsed.stage === "checking"
+    ) {
+      onEvent({ type: "status", stage: parsed.stage });
+    }
   } else if (eventName === "token") {
     onEvent({
       type: "token",

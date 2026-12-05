@@ -260,7 +260,9 @@ def test_answer_prompt_version_is_chosen_by_configuration() -> None:
         )
         return service.generator.prompt_version
 
-    assert built(None) == "2.0.0"  # the default does not change until the owner decides
+    assert (
+        built(None) == "2.2.0"
+    )  # 5.2 default: adds the canary and the suspicious-passage rule (D-093)
     assert built("2.1.0") == "2.1.0"
 
 

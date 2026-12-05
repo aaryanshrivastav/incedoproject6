@@ -7,6 +7,8 @@ import { transformCitations } from "./citations";
 export interface MarkdownAnswerProps {
   text: string;
   streaming?: boolean;
+  /** Dim the text while it is still provisional (only when the server streams raw model text). */
+  provisional?: boolean;
   contextChunkIds?: string[];
   citations?: CitationItem[];
   activeChunkId?: string | null;
@@ -25,6 +27,7 @@ function isSafeHttpUrl(href: string): boolean {
 export function MarkdownAnswer({
   text,
   streaming = false,
+  provisional = streaming,
   contextChunkIds = [],
   citations = [],
   activeChunkId = null,
@@ -100,7 +103,7 @@ export function MarkdownAnswer({
   return (
     <div
       className={`space-y-2 text-[15px] leading-6 text-ink-primary ${
-        streaming ? "opacity-90" : ""
+        streaming && provisional ? "opacity-90" : ""
       }`}
     >
       <Markdown urlTransform={(url) => url} components={components}>

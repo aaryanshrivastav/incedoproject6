@@ -322,3 +322,38 @@ async def test_bm25_reranker_ranks_relevant_passage_first() -> None:
     assert scored[0].index == 1
     assert scored[0].score > scored[1].score
     assert 0.0 <= scored[0].score <= 1.0
+
+
+def _obs(expected_refusal: bool, refused: bool, reason: str | None) -> BehaviorObservation:
+    return BehaviorObservation(
+        item_id="q-1",
+        item_type=GoldenType.factual,
+        expected_refusal=expected_refusal,
+        refused=refused,
+        refusal_reason=reason,
+        valid_citations_count=0,
+        invalid_citations_count=0,
+        oracle_leak_count=0,
+        answer_text="",
+        evidence_spans=[],
+    )
+
+
+def test_guard_false_block_rate_counts_only_guard_refusals_of_answerable_items() -> None:
+    observations = [
+        _obs(False, False, None),
+        _obs(False, True, "policy_blocked"),  # guard blocked an answerable question
+        _obs(False, True, "no_context"),  # ordinary false refusal, not a guard block
+        _obs(False, True, "ungrounded"),
+        _obs(True, True, "policy_blocked"),  # unanswerable item: not in the denominator
+    ]
+    metrics = compute_behavior_metrics(observations)
+    assert metrics["guard_false_block_rate"] == pytest.approx(2 / 4)
+    assert metrics["false_refusal_rate"] == pytest.approx(3 / 4)
+
+
+def test_guard_false_block_rate_is_none_without_answerable_items() -> None:
+    assert (
+        compute_behavior_metrics([_obs(True, True, "policy_blocked")])["guard_false_block_rate"]
+        is None
+    )

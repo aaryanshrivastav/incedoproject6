@@ -19,6 +19,7 @@ from kb.api.routers import auth, conversations, dev, documents, health, query, v
 from kb.config import Settings, get_settings
 from kb.db.session import create_engine, create_session_factory
 from kb.domain.protocols import EmbedderProtocol, LLMProtocol, RerankerProtocol
+from kb.guardrails.input_guard import InputGuard, build_input_guard
 from kb.llm.client import LLMClient
 from kb.llm.factory import build_embedder, build_llm, build_reranker
 from kb.logging_config import configure_logging
@@ -39,6 +40,7 @@ def create_app(
     reranker: RerankerProtocol | None = None,
     rag_service: RagService | None = None,
     query_rewriter: QueryRewriter | None = None,
+    input_guard: InputGuard | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application without import-time side effects."""
     if sys.platform == "win32" and not isinstance(
@@ -64,6 +66,7 @@ def create_app(
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        await asyncio.to_thread(actual_guard.warm_up)
         try:
             yield
         finally:
@@ -112,6 +115,8 @@ def create_app(
         else QueryRewriter(llm_client, history_turns=cfg.REWRITE_HISTORY_TURNS)
     )
 
+    actual_guard = input_guard if input_guard is not None else build_input_guard(cfg)
+
     app = FastAPI(
         title="KnowledgeHubris",
         version=__version__,
@@ -129,6 +134,7 @@ def create_app(
     app.state.rag_service = actual_rag_service
     app.state.llm_client = llm_client
     app.state.query_rewriter = actual_rewriter
+    app.state.input_guard = actual_guard
 
     register_exception_handlers(app)
     register_middleware(app, cfg)

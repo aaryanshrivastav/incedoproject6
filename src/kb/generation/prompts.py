@@ -4,6 +4,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from kb.guardrails.canary import render_canary
+
 
 class PromptMetadata(BaseModel):
     """Metadata extracted from prompt version header."""
@@ -86,5 +88,6 @@ def load_prompt(name: str, version: str) -> tuple[PromptMetadata, str]:
         changelog=fields.get("changelog", ""),
     )
 
-    body_text = "\n".join(body_lines).strip()
+    # A {{canary}} slot is filled with this process's secret marker (D-094).
+    body_text = render_canary("\n".join(body_lines).strip())
     return metadata, body_text

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from kb.domain.answers import Citation, RefusalReason, ResponseKind, Usage
+from kb.domain.answers import Citation, GuardrailAction, RefusalReason, ResponseKind, Usage
 
 
 class CitationResponse(BaseModel):
@@ -65,6 +65,13 @@ class QueryResponse(BaseModel):
     refusal: bool
     refusal_reason: RefusalReason | None = None
     kind: ResponseKind = ResponseKind.answer
+    guardrail_action: GuardrailAction = Field(
+        default=GuardrailAction.none,
+        description=(
+            "What the output guard did: none, redacted (text removed or masked) or blocked. "
+            "Reasons are never exposed."
+        ),
+    )
     usage: Usage
     prompt_version: str
 

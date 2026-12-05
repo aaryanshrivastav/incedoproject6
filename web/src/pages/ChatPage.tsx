@@ -284,7 +284,10 @@ export function ChatPage() {
               type: "meta",
               conversationId: ev.conversation_id,
               contextChunkIds: ev.context_chunk_ids,
+              streamMode: ev.stream_mode,
             });
+          } else if (ev.type === "status") {
+            dispatch({ type: "status", stage: ev.stage });
           } else if (ev.type === "token") {
             dispatch({ type: "token", text: ev.text });
           } else if (ev.type === "final") {
@@ -606,9 +609,11 @@ export function ChatPage() {
                     {!streamState.finalResponse && !streamState.provisionalText ? (
                       streamState.status === "streaming" && (
                         <p className="text-sm text-ink-secondary motion-safe:animate-pulse">
-                          {streamState.contextReady
-                            ? "Generating answer…"
-                            : "Searching your documents…"}
+                          {streamState.stage === "checking"
+                            ? "Checking the answer…"
+                            : streamState.contextReady
+                              ? "Generating answer…"
+                              : "Searching your documents…"}
                         </p>
                       )
                     ) : (
@@ -619,6 +624,7 @@ export function ChatPage() {
                           : streamState.provisionalText
                       }
                       streaming={streamState.status === "streaming"}
+                      provisional={streamState.streamMode !== "validated"}
                       contextChunkIds={streamState.contextChunkIds}
                       citations={streamState.finalResponse?.citations ?? []}
                       activeChunkId={selectedChunkId}

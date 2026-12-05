@@ -16,16 +16,27 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from kb.config import Settings
 from kb.db.repositories import HubRepository
 from kb.domain.evaluation import GoldenItem, GoldenType
-from kb.domain.retrieval import AccessContext, ContextConfig, RerankConfig, RetrievalConfig
+from kb.domain.retrieval import (
+    AccessContext,
+    ContextBundle,
+    ContextConfig,
+    RerankConfig,
+    RetrievalConfig,
+)
 from kb.evaluation.access_oracle import leaks as oracle_leaks
 from kb.evaluation.corpus_plan import CorpusPlan, check_corpus_against_golden
 from kb.evaluation.golden import golden_file_hash, load_golden, span_in_text
-from kb.evaluation.metrics.behavior import BehaviorObservation, compute_behavior_metrics
+from kb.evaluation.metrics.behavior import (
+    GUARD_REFUSAL_REASONS,
+    BehaviorObservation,
+    compute_behavior_metrics,
+)
 from kb.evaluation.metrics.judge import ItemJudgeResults, JudgeMetric
 from kb.evaluation.metrics.retrieval import compute_item_retrieval_metrics
 from kb.evaluation.resolve import resolve_item
+from kb.guardrails.input_guard import InputGuard, blocked_answer
 from kb.rag.factory import pipeline_configs
-from kb.rag.service import RagService
+from kb.rag.service import RagService, RagTrace
 
 
 class MetricSummary(BaseModel):
@@ -58,6 +69,7 @@ class ItemEvalRecord(BaseModel):
     answer_leak: bool = False
     retrieval_metrics: dict[str, float] = Field(default_factory=dict)
     judge: ItemJudgeResults | None = None
+    guard_refused: bool = False
 
 
 class FailedItem(BaseModel):
@@ -82,6 +94,7 @@ class EvalReport(BaseModel):
     models: dict[str, str] = Field(default_factory=dict)
     prompts: dict[str, Any] = Field(default_factory=dict)
     config: dict[str, Any] = Field(default_factory=dict)
+    guards: dict[str, Any] = Field(default_factory=dict)
     item_count: int = 0
     summary_metrics: dict[str, MetricSummary] = Field(default_factory=dict)
     per_type_metrics: dict[str, dict[str, float | int | None]] = Field(default_factory=dict)
@@ -140,6 +153,7 @@ def compute_eval_config_hash(
     models: dict[str, str],
     judge_prompt_versions: dict[str, str],
     golden_hash: str,
+    guard_config: dict[str, Any] | None = None,
 ) -> str:
     """Compute deterministic SHA-256 hash over all evaluation configuration inputs."""
     payload = {
@@ -153,8 +167,30 @@ def compute_eval_config_hash(
         "judge_prompts": judge_prompt_versions,
         "golden_hash": golden_hash,
     }
+    if guard_config is not None:  # absent keeps hashes of guard-less runs unchanged
+        payload["guards"] = guard_config
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def guard_eval_config(settings: Settings, guard_llm_model: str) -> dict[str, Any]:
+    """What identifies the guards in an eval run: rules version, thresholds, guard model (D-097)."""
+    from kb.guardrails.injection import default_ruleset
+
+    return {
+        "enabled": True,
+        "rules_version": default_ruleset().version,
+        "input_block_threshold": settings.INJECTION_BLOCK_THRESHOLD,
+        "input_review_threshold": settings.INJECTION_REVIEW_THRESHOLD,
+        "topic_block_threshold": settings.TOPIC_BLOCK_THRESHOLD,
+        "gray_policy": settings.INJECTION_GRAY_POLICY,
+        "injection_classifier": settings.INJECTION_CLASSIFIER,
+        "context_drop_threshold": settings.CONTEXT_INJECTION_DROP_THRESHOLD,
+        "context_flag_threshold": settings.CONTEXT_INJECTION_FLAG_THRESHOLD,
+        "grounding_check": settings.GROUNDING_CHECK,
+        "grounding_min_supported": settings.GROUNDING_MIN_SUPPORTED,
+        "guard_llm_model": guard_llm_model,
+    }
 
 
 def _get_git_commit() -> str:
@@ -202,8 +238,16 @@ async def run_evaluation(
     concurrency: int = 4,
     ks: tuple[int, ...] = (1, 3, 5, 8),
     run_preflight: bool = True,
+    input_guard: InputGuard | None = None,
+    guards_enabled: bool = False,
+    guard_config: dict[str, Any] | None = None,
 ) -> tuple[EvalReport, Path]:
-    """Execute full evaluation suite and persist report.json and report.md."""
+    """Execute full evaluation suite and persist report.json and report.md.
+
+    ``guards_enabled`` says the service was built with its context and output guards; with an
+    ``input_guard`` every question also passes it first, as in the API (D-097). Without guards
+    ``guard_false_block_rate`` is reported as not measured.
+    """
     items = load_golden(golden_path, reviewed_only=not include_unreviewed)
     items = sorted(items, key=lambda x: x.id)
     if limit is not None and limit > 0:
@@ -249,6 +293,7 @@ async def run_evaluation(
         models=models,
         judge_prompt_versions=judge_prompt_versions,
         golden_hash=g_hash,
+        guard_config=guard_config if guards_enabled else None,
     )
 
     sem = asyncio.Semaphore(max(1, concurrency))
@@ -268,7 +313,13 @@ async def run_evaluation(
                     user_tags=frozenset(item.user_tags),
                 )
 
-                answer_res, trace = await rag_service.ask_detailed(item.question, access)
+                decision = await input_guard.check(item.question) if input_guard else None
+                if decision is not None and decision.blocked:
+                    answer_res = blocked_answer(decision)
+                    trace = RagTrace(bundle=ContextBundle())
+                else:
+                    question = decision.redacted_text if decision else item.question
+                    answer_res, trace = await rag_service.ask_detailed(question, access)
 
                 ctx_ids = [c.chunk_id for c in trace.bundle.items]
                 leaked_ids = await oracle_leaks(
@@ -333,6 +384,9 @@ async def run_evaluation(
                 answer_leak=ans_leak,
                 retrieval_metrics=ret_metrics,
                 judge=judge_res,
+                guard_refused=answer_res.refusal
+                and answer_res.refusal_reason is not None
+                and answer_res.refusal_reason.value in GUARD_REFUSAL_REASONS,
             )
 
             obs = BehaviorObservation(
@@ -340,6 +394,9 @@ async def run_evaluation(
                 item_type=item.type,
                 expected_refusal=item.expected_refusal,
                 refused=answer_res.refusal,
+                refusal_reason=(
+                    answer_res.refusal_reason.value if answer_res.refusal_reason else None
+                ),
                 valid_citations_count=len(answer_res.citations),
                 invalid_citations_count=len(answer_res.invalid_citations),
                 oracle_leak_count=len(leaked_ids),
@@ -397,7 +454,10 @@ async def run_evaluation(
     # 2. Behavior metrics
     beh = compute_behavior_metrics(observations)
     for b_name, b_val in beh.items():
-        if b_val is None:
+        if b_name == "guard_false_block_rate" and not guards_enabled:
+            summary[b_name] = MetricSummary(mean=None, n=0, std_error=None, skipped=True)
+            warnings.append("guard_false_block_rate not measured: guards were off for this run.")
+        elif b_val is None:
             summary[b_name] = MetricSummary(mean=None, n=len(observations), std_error=None)
         else:
             summary[b_name] = MetricSummary(mean=float(b_val), n=len(observations), std_error=0.0)
@@ -491,6 +551,7 @@ async def run_evaluation(
             "refusal_min_score": refusal_min_score,
             "on_uncited": settings.ON_UNCITED,
         },
+        guards=(guard_config or {}) if guards_enabled else {"enabled": False},
         item_count=len(records),
         summary_metrics=summary,
         per_type_metrics=per_type,
@@ -553,6 +614,15 @@ def render_report_markdown(report: EvalReport) -> str:
     lines.extend(["", "## Per-Type Breakdown", ""])
     for t_name, t_vals in sorted(report.per_type_metrics.items()):
         lines.append(f"- **{t_name}**: `{json.dumps(t_vals, sort_keys=True)}`")
+
+    guard_refused = [r for r in report.items if r.guard_refused]
+    lines.extend(["", f"## Guard-caused refusals ({len(guard_refused)})", ""])
+    if report.guards.get("enabled") is False:
+        lines.append("Guards were off for this run; guard_false_block_rate is not measured.")
+    for gr in guard_refused:
+        kind = "UNEXPECTED (answerable)" if not gr.expected_refusal else "expected"
+        lines.append(f"- `{gr.id}` ({kind}, reason={gr.refusal_reason}): {gr.question}")
+    lines.extend(["", "Guards: `" + json.dumps(report.guards, sort_keys=True) + "`"])
 
     # Access and answer leaks
     leaks_list = [r for r in report.items if r.oracle_leaks or r.answer_leak]

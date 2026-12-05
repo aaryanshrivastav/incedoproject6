@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     # Required settings (fail fast if missing or empty)
     DATABASE_URL: str = Field(default="", description="PostgreSQL database URL")
     REDIS_URL: str = Field(default="", description="Redis connection URL")
+    TEST_DATABASE_URL: str = Field(
+        default="",
+        description="Local disposable Postgres for tests and `kb redteam run` "
+        "(empty = the kb-postgres container on localhost:5433; non-local hosts are refused)",
+    )
     JWT_SECRET: str = Field(default="", description="Secret key for JWT validation")
     EMBEDDING_DIM: int = Field(default=0, description="Dimension of embedding vectors")
 
@@ -98,7 +103,7 @@ class Settings(BaseSettings):
         description="Chunks retrieved for each part of a multi-part prompt (D-087)",
     )
     ANSWER_PROMPT_VERSION: str = Field(
-        default="2.0.0",
+        default="2.2.0",
         pattern=r"^\d+\.\d+\.\d+$",
         description=(
             "Version of prompts/answer.vX.Y.Z.md used for ordinary answers. Lets a new prompt "
@@ -322,6 +327,141 @@ class Settings(BaseSettings):
         ),
     )
 
+    # Guardrails (Phase 5.1): input guard, PII redaction, injection screening
+    GUARD_ENABLED: bool = Field(
+        default=True,
+        description="Run the input guard on every user text. Must be true outside local/test",
+    )
+    GUARD_FAIL_MODE: str = Field(
+        default="closed",
+        description="What a guard error or timeout does: 'closed' blocks the request. "
+        "Must be 'closed' outside local/test",
+    )
+    GUARD_LLM_PROVIDER: str = Field(
+        default="",
+        description="Provider for the gray-zone injection classifier. Empty falls back to "
+        "JUDGE_PROVIDER, then LLM_PROVIDER (with a warning)",
+    )
+    GUARD_LLM_MODEL: str = Field(default="", description="Model for the injection classifier")
+    GUARD_LLM_API_KEY: str = Field(
+        default="", description="Optional API key for a hosted guard model (unused by Ollama)"
+    )
+    GUARD_LLM_TIMEOUT_SECONDS: float = Field(
+        default=8.0, gt=0, description="Time limit for one classifier call"
+    )
+    PII_ENTITIES_INPUT: str = Field(
+        default="EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN",
+        description="Comma list of Presidio entity types redacted from user text",
+    )
+    PII_SCORE_THRESHOLD: float = Field(
+        default=0.4, ge=0.0, le=1.0, description="Minimum Presidio confidence to redact"
+    )
+    PII_ALLOWLIST: str = Field(
+        default="",
+        description="Comma list of exact values never redacted (for example a support address)",
+    )
+    PII_SPACY_MODEL: str = Field(
+        default="en_core_web_sm", description="spaCy model used by Presidio (make setup-nlp)"
+    )
+    INJECTION_BLOCK_THRESHOLD: int = Field(
+        default=80,
+        ge=1,
+        le=100,
+        description="Injection score at or above which a request is blocked",
+    )
+    INJECTION_REVIEW_THRESHOLD: int = Field(
+        default=40,
+        ge=0,
+        le=100,
+        description="Injection score from which a request is gray-zone (classifier or policy)",
+    )
+    TOPIC_BLOCK_THRESHOLD: int = Field(
+        default=70, ge=1, le=100, description="Task-hijack (topic) score that blocks a request"
+    )
+    INJECTION_CLASSIFIER: str = Field(
+        default="none", description="Gray-zone classifier: 'none' or 'llm'"
+    )
+    INJECTION_GRAY_POLICY: str = Field(
+        default="allow",
+        description="Gray-zone outcome when no classifier runs: 'allow' (flagged) or 'block'",
+    )
+
+    @field_validator(
+        "GUARD_FAIL_MODE",
+        "INJECTION_CLASSIFIER",
+        "INJECTION_GRAY_POLICY",
+        "GROUNDING_CHECK",
+        "STREAM_MODE",
+    )
+    @classmethod
+    def validate_guard_choice(cls, v: str, info: ValidationInfo) -> str:
+        """Normalise and check the guard settings that take one of a few words."""
+        allowed = {
+            "GUARD_FAIL_MODE": {"closed", "open"},
+            "INJECTION_CLASSIFIER": {"none", "llm"},
+            "INJECTION_GRAY_POLICY": {"allow", "block"},
+            "GROUNDING_CHECK": {"llm", "off"},
+            "STREAM_MODE": {"validated", "provisional"},
+        }[info.field_name or ""]
+        val = v.strip().lower()
+        if val not in allowed:
+            raise ValueError(f"{info.field_name} must be one of {sorted(allowed)}")
+        return val
+
+    # Guardrails (Phase 5.2): context guard, output guard, validated streaming
+    CONTEXT_INJECTION_DROP_THRESHOLD: int = Field(
+        default=80,
+        ge=1,
+        le=100,
+        description="Injection score at or above which a retrieved chunk is dropped",
+    )
+    CONTEXT_INJECTION_FLAG_THRESHOLD: int = Field(
+        default=40,
+        ge=0,
+        le=100,
+        description="Injection score from which a retrieved chunk is kept but marked suspicious",
+    )
+    OUTPUT_PII_ENTITIES: str = Field(
+        default=(
+            "EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,CRYPTO,US_PASSPORT"
+        ),
+        description="Comma list of Presidio entity types checked in answers",
+    )
+    OUTPUT_PII_ALWAYS_REDACT: str = Field(
+        default="CREDIT_CARD,US_SSN,IBAN_CODE,CRYPTO,US_PASSPORT",
+        description="Entity types always redacted in an answer, even when the context has them",
+    )
+    GROUNDING_CHECK: str = Field(
+        default="llm",
+        description="Answer grounding check: 'llm' (guard model labels each sentence) or 'off'. "
+        "'off' is refused outside local/test",
+    )
+    GROUNDING_MIN_SUPPORTED: float = Field(
+        default=0.8,
+        ge=0.0,
+        le=1.0,
+        description="Share of claims that must be supported to keep an answer (unsupported "
+        "sentences are then removed); below it the answer is refused as ungrounded",
+    )
+    GROUNDING_TIMEOUT_SECONDS: float = Field(
+        default=90.0,
+        gt=0,
+        description="Time limit for the grounding call (it reads the whole context, so it is "
+        "slower than the input classifier)",
+    )
+    PROMPT_OVERLAP_MAX: float = Field(
+        default=0.3,
+        ge=0.0,
+        le=1.0,
+        description="Share of an answer's 8-word runs that may match the prompt instructions "
+        "before it is blocked as a prompt leak",
+    )
+    STREAM_MODE: str = Field(
+        default="validated",
+        description="'validated' streams only the checked final answer; 'provisional' streams "
+        "the model's text as it is written and replaces it at the end",
+    )
+
     @field_validator("DATABASE_URL", "REDIS_URL", "JWT_SECRET")
     @classmethod
     def validate_required_string(cls, v: str, info: ValidationInfo) -> str:
@@ -432,6 +572,15 @@ class Settings(BaseSettings):
             if self.JWT_SECRET == "change-me-locally" or len(self.JWT_SECRET) < 32:
                 raise ValueError(
                     "JWT_SECRET must be at least 32 characters and must not be the default "
+                    "when APP_ENV is not 'local' or 'test'"
+                )
+            if self.GROUNDING_CHECK == "off":
+                raise ValueError(
+                    "GROUNDING_CHECK must be 'llm' when APP_ENV is not 'local' or 'test'"
+                )
+            if not self.GUARD_ENABLED or self.GUARD_FAIL_MODE != "closed":
+                raise ValueError(
+                    "GUARD_ENABLED must be true and GUARD_FAIL_MODE must be 'closed' "
                     "when APP_ENV is not 'local' or 'test'"
                 )
             origins = [o.strip() for o in self.CORS_ALLOW_ORIGINS.split(",") if o.strip()]

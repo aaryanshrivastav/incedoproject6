@@ -226,6 +226,22 @@ def evaluate_gate(
         curr_ms = report.summary_metrics.get(metric_name)
         base_ms = baseline.summary_metrics.get(metric_name)
 
+        # Skipped in this run, or absent from both report and baseline (written before the
+        # metric existed): nothing to compare.
+        if (curr_ms is not None and curr_ms.skipped) or (curr_ms is None and base_ms is None):
+            rows.append(
+                GateMetricRow(
+                    metric=metric_name,
+                    baseline=base_ms.mean if base_ms else None,
+                    current=None,
+                    delta=None,
+                    std_error=None,
+                    threshold=f"+{max_rise:.3f}",
+                    status="SKIPPED",
+                )
+            )
+            continue
+
         if curr_ms is None or curr_ms.mean is None:
             hard_failures.append(f"MISSING METRIC: '{metric_name}' missing from current report.")
             rows.append(

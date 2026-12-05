@@ -30,6 +30,7 @@ function finalResponse(conversationId: string, n: number) {
     refusal: false,
     refusal_reason: null,
     kind: "answer" as const,
+    guardrail_action: "none" as const,
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
     prompt_version: "2.0.0",
   };

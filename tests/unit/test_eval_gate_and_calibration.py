@@ -414,3 +414,49 @@ def test_config_hash_sensitivity(tmp_path: Path) -> None:
         judge_prompt_versions={"judge_faithfulness": "1.0.0"},
         golden_hash=gh2,
     )
+
+
+def test_gate_skips_guard_false_block_rate_when_guards_were_off(tmp_path: Path) -> None:
+    """A --no-guards report (metric skipped) neither passes nor fails on that metric."""
+    base_dir = _make_report(tmp_path, recall5=0.90, faith=0.85, false_ref=0.05)
+    baseline_path = save_baseline(base_dir, name="default", baselines_dir=tmp_path / "b")
+    current = _make_report(tmp_path, recall5=0.90, faith=0.85, false_ref=0.05)
+    report_file = current / "report.json"
+    report = EvalReport.model_validate_json(report_file.read_text(encoding="utf-8"))
+    report.summary_metrics["guard_false_block_rate"] = MetricSummary(
+        mean=None, n=0, std_error=None, skipped=True
+    )
+    report_file.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+    result = evaluate_gate(
+        report_path=current,
+        baseline_path=baseline_path,
+        thresholds_path=Path("eval/thresholds.json"),
+    )
+    row = next(r for r in result.rows if r.metric == "guard_false_block_rate")
+    assert row.status == "SKIPPED"
+    assert result.passed is True
+
+
+def _hash(guard_config: dict[str, object] | None) -> str:
+    return compute_eval_config_hash(
+        retrieval_cfg=RetrievalConfig(),
+        rerank_cfg=RerankConfig(),
+        context_cfg=ContextConfig(),
+        refusal_min_score=None,
+        on_uncited="retry",
+        answer_prompt=("answer", "2.2.0"),
+        models={"llm": "m"},
+        judge_prompt_versions={},
+        golden_hash="g",
+        guard_config=guard_config,
+    )
+
+
+def test_eval_config_hash_changes_with_rules_version_thresholds_and_guard_model() -> None:
+    """A guard change must not be compared against a baseline as if nothing changed (D-097)."""
+    base = {"rules_version": "aaa", "input_block_threshold": 80, "guard_llm_model": "qwen2.5:3b"}
+    assert _hash(base) == _hash(dict(base))
+    assert _hash(base) != _hash({**base, "rules_version": "bbb"})
+    assert _hash(base) != _hash({**base, "input_block_threshold": 70})
+    assert _hash(base) != _hash({**base, "guard_llm_model": "other"})
+    assert _hash(base) != _hash(None)

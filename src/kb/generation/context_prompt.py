@@ -15,6 +15,8 @@ _DELIMITER_TAG_RE = re.compile(
     r"<(\s*/?\s*(?:context|chunk|history)(?![\w-])[^<>]*)>?", re.IGNORECASE
 )
 _WHITESPACE_RE = re.compile(r"[\s\u2028\u2029\x00-\x1f\x7f]+")
+# A chunk must not be able to write a citation marker: "[[" becomes "[ [".
+_CITATION_OPENER_RE = re.compile(r"\[(?=\s*\[)")
 
 
 def escape_chunk_text(text: str) -> str:
@@ -23,8 +25,11 @@ def escape_chunk_text(text: str) -> str:
     Matching is case-insensitive and tolerates whitespace and attributes, so ``</CONTEXT >``
     or a forged ``<chunk id="...">`` cannot pass as a delimiter. Other angle brackets and
     ampersands are left alone, so ordinary text such as ``a < b`` or ``AT&T`` is unchanged.
+    A double opening bracket (``[[``, the start of a citation marker) is written ``[ [``, so a
+    chunk cannot create a marker the answer validation would accept.
     """
-    return _DELIMITER_TAG_RE.sub(lambda m: f"&lt;{m.group(1)}&gt;", text)
+    defused = _DELIMITER_TAG_RE.sub(lambda m: f"&lt;{m.group(1)}&gt;", text)
+    return _CITATION_OPENER_RE.sub("[ ", defused)
 
 
 def escape_attribute(value: str) -> str:
@@ -76,6 +81,8 @@ def render_context(bundle: ContextBundle) -> str:
             attrs.append(f'page="{int(item.page)}"')
         if item.section:
             attrs.append(f'section="{escape_attribute(item.section)}"')
+        if item.suspicious:
+            attrs.append('suspicious="true"')
 
         attr_str = " ".join(attrs)
         escaped_body = escape_chunk_text(item.text)

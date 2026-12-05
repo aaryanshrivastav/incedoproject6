@@ -5,7 +5,7 @@ import json
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,7 @@ from kb.api.schemas import (
 from kb.db.models import ConversationModel, MessageModel
 from kb.db.repositories import ConversationRepository, FeedbackRepository
 from kb.domain.answers import RefusalReason
+from kb.guardrails.input_guard import InputGuard
 
 router = APIRouter(
     prefix="/v1",
@@ -184,6 +185,7 @@ async def get_conversation(
     summary="Rename a conversation",
 )
 async def rename_conversation(
+    request: Request,
     conversation_id: UUID,
     body: ConversationRenameRequest,
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
@@ -211,9 +213,11 @@ async def rename_conversation(
         not_found_message="Conversation not found.",
     )
 
-    await repo.rename(conv, body.title)
+    guard: InputGuard = request.app.state.input_guard
+    title = guard.redact_for_storage(body.title)  # PII never reaches the stored title (D-090)
+    await repo.rename(conv, title)
     await session.commit()
-    return ConversationRenameResponse(id=conv.id, title=body.title)
+    return ConversationRenameResponse(id=conv.id, title=title)
 
 
 @router.post(
@@ -223,6 +227,7 @@ async def rename_conversation(
     summary="Submit or update feedback for an assistant message",
 )
 async def submit_feedback(
+    request: Request,
     body: FeedbackRequest,
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     session: AsyncSession = Depends(get_db_session),  # noqa: B008
@@ -256,7 +261,9 @@ async def submit_feedback(
 
     rating_int = 1 if body.rating == "up" else -1
     fb_repo = FeedbackRepository(session)
-    fb = await fb_repo.upsert(msg.id, auth.user_id, rating_int, body.comment)
+    guard: InputGuard = request.app.state.input_guard
+    comment = guard.redact_for_storage(body.comment) if body.comment else body.comment
+    fb = await fb_repo.upsert(msg.id, auth.user_id, rating_int, comment)
     await session.commit()
 
     return FeedbackResponse(

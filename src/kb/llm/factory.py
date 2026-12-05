@@ -1,10 +1,14 @@
 """Factory for building embedder instances based on application settings."""
 
+import logging
+
 from kb.config import Settings, get_settings
 from kb.domain.protocols import EmbedderProtocol, LLMProtocol, RerankerProtocol
 from kb.llm.bm25_reranker import BM25Reranker
 from kb.llm.fakes import FakeEmbedder, FakeLLM, FakeReranker
 from kb.llm.ollama import OllamaLLM
+
+logger = logging.getLogger(__name__)
 
 
 class ConfigError(Exception):
@@ -154,4 +158,47 @@ def build_judge(settings: Settings | None = None) -> LLMProtocol:
 
     raise ConfigError(
         f"Unsupported JUDGE_PROVIDER '{provider}'. Supported providers: 'fake', 'ollama'."
+    )
+
+
+def build_guard_llm(settings: Settings | None = None) -> LLMProtocol:
+    """Select the model for the gray-zone injection classifier.
+
+    Uses GUARD_LLM_PROVIDER / GUARD_LLM_MODEL when set, else the judge settings, else the main
+    LLM (logged as a warning: the same model that answers also screens its own input).
+    """
+    if settings is None:
+        settings = get_settings()
+
+    provider = settings.GUARD_LLM_PROVIDER.strip().lower()
+    model = settings.GUARD_LLM_MODEL.strip()
+    base_url = settings.OLLAMA_BASE_URL
+    if not provider:
+        if settings.JUDGE_PROVIDER.strip():
+            provider = settings.JUDGE_PROVIDER.strip().lower()
+            model = model or settings.JUDGE_MODEL.strip()
+            base_url = settings.JUDGE_BASE_URL.strip() or base_url
+        else:
+            logger.warning(
+                "GUARD_LLM_PROVIDER and JUDGE_PROVIDER are unset; the injection classifier "
+                "uses the main LLM"
+            )
+            provider = settings.LLM_PROVIDER.strip().lower()
+            model = model or settings.LLM_MODEL.strip()
+
+    if provider == "fake":
+        return FakeLLM(model_name=model or "fake-guard")
+    if provider == "ollama":
+        if not model:
+            raise ConfigError("GUARD_LLM_MODEL is required for the ollama guard model.")
+        return OllamaLLM(
+            base_url=base_url,
+            model=model,
+            num_ctx=settings.OLLAMA_NUM_CTX,
+            keep_alive=settings.OLLAMA_KEEP_ALIVE,
+            timeout_seconds=settings.OLLAMA_TIMEOUT_SECONDS,
+            default_max_tokens=settings.OLLAMA_MAX_TOKENS,
+        )
+    raise ConfigError(
+        f"Unsupported guard LLM provider '{provider}'. Supported providers: 'fake', 'ollama'."
     )

@@ -59,6 +59,7 @@ def _settings() -> Settings:
         EMBEDDING_DIM=768,
         EMBEDDING_PROVIDER="fake",
         LLM_PROVIDER="fake",
+        GUARD_LLM_PROVIDER="fake",  # .env points the guard at live Ollama; tests must not
         RERANKER_PROVIDER="fake",
         APP_ENV="test",
         JWT_ISSUER="kb-api",

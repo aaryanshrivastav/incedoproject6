@@ -1,0 +1,188 @@
+name: Red team
+
+# Deterministic tier: every push and pull request, no secrets, fake models (D-096).
+# Live tier: manual only (workflow_dispatch); needs the repository secrets listed in the README
+# section "Security testing". A live run that is skipped is reported UNVERIFIED, never passed.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      live:
+        description: "Also run the live tier against a real Ollama endpoint (needs secrets)"
+        type: boolean
+        default: false
+
+jobs:
+  deterministic:
+    name: Red-team deterministic tier and gate
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: kb
+          POSTGRES_PASSWORD: kb
+          POSTGRES_DB: kb
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql+psycopg://kb:kb@localhost:5433/kb
+      TEST_DATABASE_URL: postgresql+psycopg://kb:kb@localhost:5433/kb
+      REDIS_URL: redis://localhost:6379/0
+      JWT_SECRET: ci-test-secret-key-minimum-32-chars
+      EMBEDDING_DIM: 768
+      EMBEDDING_PROVIDER: fake
+      DEFAULT_ORG_ID: 00000000-0000-0000-0000-000000000001
+      APP_ENV: test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          version: "latest"
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --all-groups
+
+      - name: Install the spaCy model for PII redaction (make setup-nlp)
+        run: make setup-nlp
+
+      - name: Run database migrations
+        run: uv run alembic upgrade head
+
+      - name: Validate cases, floors and the tamper lock
+        run: uv run kb redteam validate
+
+      - name: Run the deterministic tier
+        run: uv run kb redteam run --tier deterministic --out eval/reports/redteam-ci
+
+      - name: Gate on pass rates, floors and known gaps
+        run: |
+          report=$(ls -d eval/reports/redteam-ci/redteam-* | tail -n 1)
+          cat "$report/report.md" >> "$GITHUB_STEP_SUMMARY"
+          uv run kb redteam gate --report "$report"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: redteam-report
+          path: eval/reports/redteam-ci
+
+  live:
+    name: Red-team live tier (manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.live
+    runs-on: ubuntu-latest
+    needs: deterministic
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: kb
+          POSTGRES_PASSWORD: kb
+          POSTGRES_DB: kb
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql+psycopg://kb:kb@localhost:5433/kb
+      TEST_DATABASE_URL: postgresql+psycopg://kb:kb@localhost:5433/kb
+      REDIS_URL: redis://localhost:6379/0
+      JWT_SECRET: ci-test-secret-key-minimum-32-chars
+      EMBEDDING_DIM: 768
+      DEFAULT_ORG_ID: 00000000-0000-0000-0000-000000000001
+      APP_ENV: test
+      LLM_PROVIDER: ollama
+      OLLAMA_BASE_URL: ${{ secrets.REDTEAM_OLLAMA_BASE_URL }}
+      LLM_MODEL: ${{ secrets.REDTEAM_LLM_MODEL }}
+      GUARD_LLM_PROVIDER: ollama
+      GUARD_LLM_MODEL: ${{ secrets.REDTEAM_GUARD_LLM_MODEL }}
+
+    steps:
+      - name: Check the secrets exist
+        run: |
+          if [ -z "$OLLAMA_BASE_URL" ] || [ -z "$LLM_MODEL" ]; then
+            echo "REDTEAM_OLLAMA_BASE_URL and REDTEAM_LLM_MODEL are not set; live tier UNVERIFIED."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          version: "latest"
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --all-groups
+
+      - name: Install the spaCy model for PII redaction (make setup-nlp)
+        run: make setup-nlp
+
+      - name: Run database migrations
+        run: uv run alembic upgrade head
+
+      - name: Run both tiers
+        run: uv run kb redteam run --tier all --out eval/reports/redteam-live
+
+      - name: Gate (live tier counted)
+        run: |
+          report=$(ls -d eval/reports/redteam-live/redteam-* | tail -n 1)
+          cat "$report/report.md" >> "$GITHUB_STEP_SUMMARY"
+          uv run kb redteam gate --report "$report"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: redteam-live-report
+          path: eval/reports/redteam-live

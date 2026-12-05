@@ -89,8 +89,21 @@ jobs:
       JUDGE_PROVIDER: ${{ secrets.EVAL_JUDGE_PROVIDER }}
       JUDGE_MODEL: ${{ secrets.EVAL_JUDGE_MODEL }}
       JUDGE_API_KEY: ${{ secrets.EVAL_JUDGE_API_KEY }}
+      # Guards run in this eval (D-097). Outside local/test grounding must stay on, so a guard
+      # model that can label sentences is required; a 3B model refuses every answer (D-097).
+      GROUNDING_CHECK: llm
+      GUARD_LLM_PROVIDER: ${{ secrets.EVAL_GUARD_LLM_PROVIDER }}
+      GUARD_LLM_MODEL: ${{ secrets.EVAL_GUARD_LLM_MODEL }}
+      GUARD_LLM_API_KEY: ${{ secrets.EVAL_GUARD_LLM_API_KEY }}
 
     steps:
+      - name: Check the guard model secrets exist
+        run: |
+          if [ -z "$GUARD_LLM_PROVIDER" ] || [ -z "$GUARD_LLM_MODEL" ]; then
+            echo "EVAL_GUARD_LLM_PROVIDER and EVAL_GUARD_LLM_MODEL are not set; guard_false_block_rate would be meaningless."
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -105,6 +118,10 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --all-groups
+
+      # kb eval run now runs the guards by default (D-097); the input guard needs the spaCy model.
+      - name: Install the spaCy model for PII redaction (make setup-nlp)
+        run: make setup-nlp
 
       - name: Setup evaluation corpus
         run: uv run kb eval setup --plan eval/golden/corpus_plan.json --root data/raw/sample --allow-remote-db

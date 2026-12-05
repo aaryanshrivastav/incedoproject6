@@ -1,7 +1,9 @@
 """High-level RAG service coordinating retrieval, context assembly, and answer generation."""
 
 import logging
-from collections.abc import AsyncIterator
+import re
+from collections.abc import AsyncIterator, Iterator
+from typing import cast
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -9,6 +11,8 @@ from pydantic import BaseModel, Field
 from kb.domain.answers import AnswerResult, RefusalReason, ResponseKind
 from kb.domain.retrieval import AccessContext, ContextBundle, ScoredChunk
 from kb.generation.generator import Generator
+from kb.guardrails.context_guard import CandidateScreen, ContextGuard
+from kb.guardrails.output_guard import OutputGuard
 from kb.rag.catalog import CATALOG_MODEL, CATALOG_PROMPT_VERSION, CatalogLister
 from kb.rag.intent import is_catalog_question, parse_summary_request, split_parts
 from kb.rag.multipart import MultiPartPlan, MultiPartRoute
@@ -17,6 +21,26 @@ from kb.retrieval.context import ContextAssembler
 from kb.retrieval.retriever import Retriever
 
 logger = logging.getLogger(__name__)
+
+TOKEN_PIECE_CHARS = 40
+_WORD_PIECE = re.compile(r"\S+\s*|\s+")
+
+
+def token_pieces(text: str, size: int = TOKEN_PIECE_CHARS) -> Iterator[str]:
+    """Cut ``text`` into pieces of about ``size`` characters, only at word boundaries.
+
+    The pieces joined back together equal ``text`` exactly. A word longer than ``size`` stays
+    whole. Used to stream an answer that has already been checked (D-095).
+    """
+    current = ""
+    for word in _WORD_PIECE.findall(text):
+        if current and len(current) + len(word) > size:
+            yield current
+            current = ""
+        current += word
+    if current:
+        yield current
+
 
 NO_CONTEXT_MESSAGE = (
     "I cannot answer this question because no relevant documents "
@@ -58,6 +82,9 @@ class RagService:
         summarizer: DocumentSummarizer | None = None,
         summary_generator: Generator | None = None,
         multipart: MultiPartRoute | None = None,
+        context_guard: ContextGuard | None = None,
+        output_guard: OutputGuard | None = None,
+        stream_mode: str = "provisional",
     ) -> None:
         """Initialize RAG service with retrieval, assembly, and generation components.
 
@@ -74,6 +101,13 @@ class RagService:
             summarizer: Resolves and samples one document for "summarize the document"
                 questions (D-086). ``None`` turns the summary route off.
             summary_generator: Generator with the summarize prompt; defaults to ``generator``.
+            context_guard: Screens retrieved chunks before the model sees them (D-093).
+                ``None`` turns it off.
+            output_guard: Checks every model-written answer before it is returned (D-094).
+                ``None`` turns it off.
+            stream_mode: ``validated`` buffers the model's text, checks it, then streams the
+                checked answer; ``provisional`` streams the raw model text as it is written
+                and the ``final`` event replaces it (D-095).
             multipart: Answers prompts that ask several questions, one retrieval per part
                 (D-087). ``None`` turns the multi-part route off.
         """
@@ -86,6 +120,9 @@ class RagService:
         self.summarizer = summarizer
         self.summary_generator = summary_generator or generator
         self.multipart = multipart
+        self.context_guard = context_guard
+        self.output_guard = output_guard
+        self.stream_mode = stream_mode
 
         if refusal_min_score is None:
             logger.warning(
@@ -185,13 +222,48 @@ class RagService:
             model=CATALOG_MODEL,
         )
 
+    def _screen_candidates(
+        self, candidates: list[ScoredChunk]
+    ) -> tuple[list[ScoredChunk], CandidateScreen | None]:
+        """Drop injection-like chunks before assembly (so a dropped chunk frees budget)."""
+        if self.context_guard is None:
+            return candidates, None
+        screen = self.context_guard.filter_candidates(candidates)
+        return screen.kept, screen
+
+    def _screen_bundle(self, bundle: ContextBundle) -> ContextBundle:
+        """Screen a bundle built by the summary or multi-part route."""
+        if self.context_guard is None:
+            return bundle
+        return self.context_guard.screen_bundle(bundle)
+
+    async def _guard_answer(
+        self, result: AnswerResult, bundle: ContextBundle, generator: Generator
+    ) -> AnswerResult:
+        """Run the output guard on a model-written answer (refusals pass through)."""
+        if self.output_guard is None:
+            return result
+        return await self.output_guard.check(result, bundle, generator.system_prompt)
+
+    def _empty_context_refusal(self, bundle: ContextBundle) -> AnswerResult:
+        return self.generator.build_refusal(
+            RefusalReason.no_context,
+            NO_CONTEXT_MESSAGE,
+            model=self.generator.client.model_name,
+            context_chunk_ids=[],
+        )
+
     async def ask_detailed(
         self,
         question: str,
         access: AccessContext,
         focus_document_id: UUID | None = None,
     ) -> tuple[AnswerResult, RagTrace]:
-        """Execute end-to-end RAG flow and return both AnswerResult and RagTrace."""
+        """Execute end-to-end RAG flow and return both AnswerResult and RagTrace.
+
+        Order: retrieve, context guard, assemble, pre-check, generate (citations validated),
+        output guard. Callers persist the returned, guarded result.
+        """
         if self.catalog is not None and is_catalog_question(question):
             return await self.catalog.list_documents(access), RagTrace(bundle=ContextBundle())
 
@@ -199,20 +271,31 @@ class RagService:
         if plan is not None:
             if plan.bundle is None:
                 return self._message_result(plan.message or ""), RagTrace(bundle=ContextBundle())
-            result = await self.summary_generator.generate(question, plan.bundle)
-            return _with_note(result, plan.note), RagTrace(bundle=plan.bundle)
+            summary_bundle = self._screen_bundle(plan.bundle)
+            if not summary_bundle.items:
+                return self._empty_context_refusal(summary_bundle), RagTrace(bundle=summary_bundle)
+            result = await self.summary_generator.generate(question, summary_bundle)
+            result = await self._guard_answer(result, summary_bundle, self.summary_generator)
+            return _with_note(result, plan.note), RagTrace(bundle=summary_bundle)
 
         multi = await self._multipart_plan(question, access)
         if multi is not None and self.multipart is not None:
+            multi.bundle = self._screen_bundle(multi.bundle)
             multi_result: AnswerResult | None = None
             if multi.model_question is not None and multi.bundle.items:
                 multi_result = await self.multipart.generator.generate(
                     multi.model_question, multi.bundle
                 )
+                multi_result = await self._guard_answer(
+                    multi_result, multi.bundle, self.multipart.generator
+                )
             return self.multipart.compose(multi, multi_result), RagTrace(bundle=multi.bundle)
 
         candidates, top_vec = await self.retriever.retrieve_with_signal(question, access)
-        bundle = await self.assembler.assemble(candidates)
+        kept, screen = self._screen_candidates(candidates)
+        bundle = await self.assembler.assemble(kept)
+        if screen is not None and self.context_guard is not None:
+            bundle = self.context_guard.apply(bundle, screen)
         trace = RagTrace(
             candidates=candidates,
             bundle=bundle,
@@ -224,9 +307,9 @@ class RagService:
         if refusal is not None:
             return refusal, trace
 
-        # Generate cited answer via LLM
+        # Generate cited answer via LLM, then check it before anyone sees or stores it
         result = await self.generator.generate(question, bundle)
-        return result, trace
+        return await self._guard_answer(result, bundle, self.generator), trace
 
     async def ask(
         self,
@@ -243,13 +326,45 @@ class RagService:
         access: AccessContext,
         focus_document_id: UUID | None = None,
     ) -> AsyncIterator[tuple[str, object]]:
-        """Stream RAG execution: ('meta', trace), ('token', delta)*, ('final', (res, trace))."""
+        """Stream RAG execution as ``(kind, payload)`` events.
+
+        ``validated`` mode (D-095): ``status`` events (retrieving, generating, checking), one
+        ``meta``, then ``token`` events cut from the answer that passed the guards, then
+        ``final``. The model's own text is never sent, so blocked or stripped text cannot
+        reach a client. ``provisional`` mode: ``meta``, the model's raw ``token`` deltas, then
+        ``final``, which replaces them; no ``status`` events.
+        """
+        validated = self.stream_mode == "validated"
+        async for kind, payload in self._stream_events(question, access, focus_document_id):
+            if kind == "status":
+                if validated:
+                    yield (kind, payload)
+            elif kind == "token":
+                if not validated:
+                    yield (kind, payload)
+            elif kind == "final" and validated:
+                final_result = cast(tuple[AnswerResult, RagTrace], payload)[0]
+                if not final_result.refusal:
+                    for piece in token_pieces(final_result.answer):
+                        yield ("token", piece)
+                yield (kind, payload)
+            else:
+                yield (kind, payload)
+
+    async def _stream_events(
+        self,
+        question: str,
+        access: AccessContext,
+        focus_document_id: UUID | None = None,
+    ) -> AsyncIterator[tuple[str, object]]:
+        """All stream events including raw ``token`` and ``status`` ones; ``ask_stream`` filters."""
         if self.catalog is not None and is_catalog_question(question):
             empty = RagTrace(bundle=ContextBundle())
             yield ("meta", empty)
             yield ("final", (await self.catalog.list_documents(access), empty))
             return
 
+        yield ("status", "retrieving")
         plan = await self._summary_plan(question, access, focus_document_id)
         if plan is not None:
             if plan.bundle is None:
@@ -257,25 +372,36 @@ class RagService:
                 yield ("meta", empty)
                 yield ("final", (self._message_result(plan.message or ""), empty))
                 return
-            summary_trace = RagTrace(bundle=plan.bundle)
+            summary_bundle = self._screen_bundle(plan.bundle)
+            summary_trace = RagTrace(bundle=summary_bundle)
             yield ("meta", summary_trace)
+            if not summary_bundle.items:
+                yield ("final", (self._empty_context_refusal(summary_bundle), summary_trace))
+                return
+            yield ("status", "generating")
             async for kind, payload in self.summary_generator.generate_stream(
-                question, plan.bundle
+                question, summary_bundle
             ):
                 if kind == "token":
                     yield ("token", payload)
                 elif kind == "result":
                     assert isinstance(payload, AnswerResult)
-                    yield ("final", (_with_note(payload, plan.note), summary_trace))
+                    yield ("status", "checking")
+                    guarded = await self._guard_answer(
+                        payload, summary_bundle, self.summary_generator
+                    )
+                    yield ("final", (_with_note(guarded, plan.note), summary_trace))
             return
 
         multi = await self._multipart_plan(question, access)
         if multi is not None and self.multipart is not None:
+            multi.bundle = self._screen_bundle(multi.bundle)
             multi_trace = RagTrace(bundle=multi.bundle)
             yield ("meta", multi_trace)
             if multi.model_question is None or not multi.bundle.items:
                 yield ("final", (self.multipart.compose(multi, None), multi_trace))
                 return
+            yield ("status", "generating")
             async for kind, payload in self.multipart.generator.generate_stream(
                 multi.model_question, multi.bundle
             ):
@@ -283,11 +409,18 @@ class RagService:
                     yield ("token", payload)
                 elif kind == "result":
                     assert isinstance(payload, AnswerResult)
-                    yield ("final", (self.multipart.compose(multi, payload), multi_trace))
+                    yield ("status", "checking")
+                    guarded = await self._guard_answer(
+                        payload, multi.bundle, self.multipart.generator
+                    )
+                    yield ("final", (self.multipart.compose(multi, guarded), multi_trace))
             return
 
         candidates, top_vec = await self.retriever.retrieve_with_signal(question, access)
-        bundle = await self.assembler.assemble(candidates)
+        kept, screen = self._screen_candidates(candidates)
+        bundle = await self.assembler.assemble(kept)
+        if screen is not None and self.context_guard is not None:
+            bundle = self.context_guard.apply(bundle, screen)
         trace = RagTrace(
             candidates=candidates,
             bundle=bundle,
@@ -301,8 +434,11 @@ class RagService:
             yield ("final", (refusal, trace))
             return
 
+        yield ("status", "generating")
         async for kind, payload in self.generator.generate_stream(question, bundle):
             if kind == "token":
                 yield ("token", payload)
             elif kind == "result":
-                yield ("final", (payload, trace))
+                assert isinstance(payload, AnswerResult)
+                yield ("status", "checking")
+                yield ("final", (await self._guard_answer(payload, bundle, self.generator), trace))

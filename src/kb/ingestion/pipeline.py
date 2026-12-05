@@ -19,6 +19,11 @@ from kb.db.session import get_session_factory
 from kb.domain.documents import FailureReason, ParsedDocument, ParseError
 from kb.domain.models import DocumentScope, NewChunk
 from kb.domain.protocols import EmbedderProtocol
+from kb.guardrails.context_guard import (
+    DEFAULT_DROP_THRESHOLD,
+    DEFAULT_FLAG_THRESHOLD,
+    guard_metadata,
+)
 from kb.ingestion.chunkers.recursive import ChunkingConfig, chunk
 from kb.ingestion.normalize import document_content_hash
 from kb.ingestion.parsers.pdf import PDFParser
@@ -130,8 +135,13 @@ class IngestionPipeline:
         token_counter: TokenCounter | None = None,
         chunk_config: ChunkingConfig | None = None,
         batch_size: int = 32,
+        guard_thresholds: tuple[int, int] = (DEFAULT_DROP_THRESHOLD, DEFAULT_FLAG_THRESHOLD),
     ) -> None:
-        """Initialize pipeline with embedder and transactional dependencies."""
+        """Initialize pipeline with embedder and transactional dependencies.
+
+        ``guard_thresholds`` are the (drop, flag) scores used to label each chunk's stored
+        ``metadata["guard"]``; they come from CONTEXT_INJECTION_*_THRESHOLD.
+        """
         self.embedder = embedder
         self.session_factory = (
             session_factory if session_factory is not None else get_session_factory()
@@ -150,6 +160,7 @@ class IngestionPipeline:
             )
         self.chunk_config = config
         self.batch_size = max(1, batch_size)
+        self.guard_thresholds = guard_thresholds
 
     def resolve_source_uri(self, path: Path, source_root: Path | None = None) -> str:
         """Resolve a consistent, canonical source URI for a file path."""
@@ -349,6 +360,11 @@ class IngestionPipeline:
                 or newly_computed_embeddings[draft.content_hash]
             )
             meta = {**draft.metadata, "embedding_model": self.embedder.model_name}
+            # Metadata only (D-093): not part of the content hash, so it never forces a new
+            # version or a re-embedding, and unchanged documents are still skipped (I5).
+            meta["guard"] = guard_metadata(
+                draft.text, drop=self.guard_thresholds[0], flag=self.guard_thresholds[1]
+            )
             new_chunks.append(
                 NewChunk(
                     ordinal=draft.ordinal,

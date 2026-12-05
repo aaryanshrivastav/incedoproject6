@@ -22,8 +22,10 @@ from kb.api.schemas import CitationResponse, QueryRequest, QueryResponse
 from kb.config import Settings
 from kb.db.repositories import ConversationRepository
 from kb.domain.answers import AnswerResult
+from kb.guardrails.input_guard import InputGuard, blocked_answer
+from kb.guardrails.types import GuardDecision
 from kb.rag.service import RagService, RagTrace
-from kb.retrieval.rewrite import HistoryTurn, QueryRewriter
+from kb.retrieval.rewrite import HistoryTurn, QueryRewriter, RewrittenQuery
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +91,7 @@ async def _persist_turn(
     asked_at: datetime,
     result: AnswerResult,
     standalone_question: str,
+    guard: GuardDecision | None = None,
 ) -> UUID:
     """Write a finished turn in one transaction and return the assistant message ID.
 
@@ -121,6 +124,7 @@ async def _persist_turn(
             result,
             standalone_question=standalone_question,
             original_question=question,
+            guard=guard,
         ),
         created_at=max(datetime.now(UTC), asked_at + timedelta(microseconds=1)),
     )
@@ -236,15 +240,31 @@ def _assistant_meta(
     *,
     standalone_question: str,
     original_question: str,
+    guard: GuardDecision | None = None,
 ) -> dict[str, Any]:
-    return {
+    meta: dict[str, Any] = {
         "refusal": result.refusal,
         "kind": result.kind.value,
+        "guardrail": {
+            "action": result.guardrail.action.value,
+            "stages": [
+                {
+                    "stage": st.stage,
+                    "action": st.action.value,
+                    "reason_codes": list(st.reason_codes),
+                }
+                for st in result.guardrail.stages
+            ],
+        },
         "refusal_reason": result.refusal_reason.value if result.refusal_reason else None,
         "usage": result.usage.model_dump(mode="json"),
         "standalone_question": standalone_question,
         "original_question": original_question,
     }
+    if guard is not None:
+        # Action and reason codes only: never rule IDs, scores or text (D-089).
+        meta["guard"] = {"action": guard.action.value, "reason_codes": list(guard.reason_codes)}
+    return meta
 
 
 def _build_query_response(
@@ -261,13 +281,74 @@ def _build_query_response(
         refusal=result.refusal,
         refusal_reason=result.refusal_reason,
         kind=result.kind,
+        guardrail_action=result.guardrail.action,
         usage=result.usage,
         prompt_version=result.prompt_version,
     )
 
 
+def _safe_rewrite(guard: InputGuard, rewritten: RewrittenQuery, original: str) -> RewrittenQuery:
+    """Rewrite output is untrusted: if it reads like an injection, use the guarded original."""
+    if guard.screen_rewrite(rewritten.text):
+        logger.info("guard_decision stage=rewrite action=fallback reasons=rewrite_suspicious")
+        return RewrittenQuery(text=original, used_history=False)
+    return rewritten
+
+
 def _format_sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+async def _blocked_response(
+    *,
+    body: QueryRequest,
+    decision: GuardDecision,
+    session: AsyncSession,
+    conv_id: UUID,
+    is_new_conversation: bool,
+    ha: HubAccess,
+    question: str,
+    asked_at: datetime,
+    stream_mode: str,
+) -> QueryResponse | StreamingResponse:
+    """Answer a blocked request without retrieval or any model call, and store the turn.
+
+    The redacted question and a refusal are persisted so the conversation reads naturally.
+    The response never names the rule that fired.
+    """
+    result = blocked_answer(decision)
+    assistant_msg_id = await _persist_turn(
+        session,
+        conv_id=conv_id,
+        is_new_conversation=is_new_conversation,
+        hub_id=ha.access.hub_id,
+        user_id=ha.auth.user_id,
+        question=question,
+        asked_at=asked_at,
+        result=result,
+        standalone_question=question,
+        guard=decision,
+    )
+    response = _build_query_response(result, conversation_id=conv_id, message_id=assistant_msg_id)
+    if not body.stream:
+        return response
+
+    async def _blocked_stream() -> AsyncIterator[str]:
+        yield _format_sse(
+            "meta",
+            {
+                "conversation_id": str(conv_id),
+                "context_chunk_ids": [],
+                "stream_mode": stream_mode,
+            },
+        )
+        yield _format_sse("final", response.model_dump(mode="json"))
+
+    return StreamingResponse(
+        _blocked_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post(
@@ -276,10 +357,13 @@ def _format_sse(event: str, data: dict[str, Any]) -> str:
     summary="Query a hub with cited answers (JSON or SSE)",
     description=(
         "Execute retrieval-augmented generation scoped to the caller's hub and ACL tags. "
-        "When `stream=true`, returns `text/event-stream` with `meta`, `token` (provisional "
-        "answer text deltas that may include unvalidated citation markers), `final` "
-        "(authoritative `QueryResponse` replacing streamed text), `error`, and `: keep-alive` "
-        "comment lines."
+        "When `stream=true`, returns `text/event-stream` with `status` (stage `retrieving`, "
+        "`generating` or `checking`; validated mode only), `meta` (carries `stream_mode`), "
+        "`token` (answer text deltas), `final` (authoritative `QueryResponse`), `error`, and "
+        "`: keep-alive` comment lines. In `validated` mode (the default) tokens are cut from the "
+        "answer after the guards ran and equal `final.answer`. In `provisional` mode tokens are "
+        "the model's raw text, may include unvalidated citation markers, and `final` replaces "
+        "them."
     ),
     responses={
         200: {
@@ -303,9 +387,15 @@ async def query_hub(
     settings: Settings = request.app.state.settings
     rag_service: RagService = request.app.state.rag_service
     rewriter: QueryRewriter = request.app.state.query_rewriter
+    guard: InputGuard = request.app.state.input_guard
     session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     redis_client: Any = request.app.state.redis_client
     request_id: str = getattr(request.state, "request_id", "")
+
+    # Every user text passes the guard first. From here on only the redacted text is used:
+    # stored, titled, rewritten, retrieved, prompted and logged (D-089, D-090).
+    decision = await guard.check(body.question, request_id=request_id)
+    question = decision.redacted_text
 
     conv_repo = ConversationRepository(session)
     history_turns: list[HistoryTurn] = []
@@ -346,6 +436,19 @@ async def query_hub(
     await session.commit()
     asked_at = datetime.now(UTC)
 
+    if decision.blocked:
+        return await _blocked_response(
+            body=body,
+            decision=decision,
+            session=session,
+            conv_id=conv_id,
+            is_new_conversation=is_new_conversation,
+            ha=ha,
+            question=question,
+            asked_at=asked_at,
+            stream_mode=rag_service.stream_mode,
+        )
+
     # The rewrite is an LLM call too, so it spends the same QUERY_TIMEOUT_SECONDS budget as
     # retrieval and generation instead of running outside it.
     budget_start = time.monotonic()
@@ -354,9 +457,10 @@ async def query_hub(
         answer_slot = await _acquire_answer_slot(redis_client, settings)
         try:
             rewritten = await asyncio.wait_for(
-                rewriter.rewrite(body.question, history_turns),
+                rewriter.rewrite(question, history_turns),
                 timeout=settings.QUERY_TIMEOUT_SECONDS,
             )
+            rewritten = _safe_rewrite(guard, rewritten, question)
             result, _trace = await asyncio.wait_for(
                 rag_service.ask_detailed(
                     rewritten.text, ha.access, focus_document_id=focus_document_id
@@ -376,10 +480,11 @@ async def query_hub(
             is_new_conversation=is_new_conversation,
             hub_id=ha.access.hub_id,
             user_id=ha.auth.user_id,
-            question=body.question,
+            question=question,
             asked_at=asked_at,
             result=result,
             standalone_question=rewritten.text,
+            guard=decision,
         )
         return _build_query_response(
             result,
@@ -403,17 +508,19 @@ async def query_hub(
         queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
         start_time = budget_start
         standalone: list[str] = []  # set by the producer once the rewrite is done
+        first_token: list[float] = []  # seconds from request start to the first token event
 
         async def _produce() -> None:
             try:
                 try:
                     rewritten = await asyncio.wait_for(
-                        rewriter.rewrite(body.question, history_turns),
+                        rewriter.rewrite(question, history_turns),
                         timeout=_remaining_budget(start_time, settings.QUERY_TIMEOUT_SECONDS),
                     )
                 except TimeoutError:
                     await queue.put(("timeout", None))
                     return
+                rewritten = _safe_rewrite(guard, rewritten, question)
                 standalone.append(rewritten.text)
                 async for ev_kind, ev_payload in rag_service.ask_stream(
                     rewritten.text, ha.access, focus_document_id=focus_document_id
@@ -467,9 +574,19 @@ async def query_hub(
                             "context_chunk_ids": [
                                 str(item.chunk_id) for item in trace.bundle.items
                             ],
+                            "stream_mode": rag_service.stream_mode,
                         },
                     )
+                elif ev_kind == "status":
+                    yield _format_sse("status", {"stage": str(ev_payload)})
                 elif ev_kind == "token":
+                    if not first_token:
+                        first_token.append(time.monotonic() - start_time)
+                        logger.info(
+                            "stream first_token mode=%s ttft_ms=%.0f",
+                            rag_service.stream_mode,
+                            first_token[0] * 1000.0,
+                        )
                     yield _format_sse("token", {"text": str(ev_payload)})
                 elif ev_kind == "final":
                     result_obj, _trace = ev_payload
@@ -481,10 +598,11 @@ async def query_hub(
                             is_new_conversation=is_new_conversation,
                             hub_id=ha.access.hub_id,
                             user_id=user_id,
-                            question=body.question,
+                            question=question,
                             asked_at=asked_at,
                             result=result_obj,
                             standalone_question=standalone[0],
+                            guard=decision,
                         )
                     final_resp = _build_query_response(
                         result_obj,

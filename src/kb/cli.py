@@ -57,6 +57,15 @@ auth_app = typer.Typer(
 )
 app.add_typer(auth_app, name="auth")
 
+guard_app = typer.Typer(
+    help="Input guard: check a text and redact stored text.", no_args_is_help=True
+)
+app.add_typer(guard_app, name="guard")
+
+from kb.redteam.cli import redteam_app  # noqa: E402
+
+app.add_typer(redteam_app, name="redteam")
+
 
 @app.callback()
 def main() -> None:
@@ -370,8 +379,23 @@ def ask(
             user_tags=tags_set,
         )
 
-        # 3. One retrieval + generation run; the trace carries the assembled context
-        result, trace = await rag_service.ask_detailed(question, access)
+        # 3. The same input guard as the API runs first: only redacted text goes on.
+        from kb.guardrails.input_guard import blocked_answer, build_input_guard
+
+        decision = await build_input_guard(settings).check(question)
+        if decision.blocked:
+            blocked = blocked_answer(decision)
+            if json_output:
+                typer.echo(blocked.model_dump_json(indent=2))
+            else:
+                typer.secho(
+                    f"\nRefusal ({blocked.refusal_reason}):", fg=typer.colors.YELLOW, bold=True
+                )
+                typer.echo(blocked.answer)
+            return
+
+        # 4. One retrieval + generation run; the trace carries the assembled context
+        result, trace = await rag_service.ask_detailed(decision.redacted_text, access)
 
         if show_context:
             bundle = trace.bundle
@@ -390,7 +414,7 @@ def ask(
                 )
                 typer.echo(f"    Text: {item.text[:120]}...\n")
 
-        # 4. Render output
+        # 5. Render output
         if json_output:
             typer.echo(result.model_dump_json(indent=2))
             return
@@ -623,6 +647,12 @@ def eval_run(
         "--allow-remote-db",
         help="Allow a DATABASE_URL whose host is not localhost",
     ),
+    guards: bool = typer.Option(
+        True,
+        "--guards/--no-guards",
+        help="Run questions through the input, context and output guards (default on). "
+        "--no-guards reports guard_false_block_rate as not measured.",
+    ),
 ) -> None:
     """Run evaluation suite over golden dataset and write report.json + report.md."""
     from kb.db.session import get_session_factory
@@ -663,7 +693,20 @@ def eval_run(
         reranker=reranker,
         llm_client=LLMClient(llm),
         overrides=overrides,
+        with_guards=guards,
     )
+    input_guard = None
+    guard_config = None
+    if guards:
+        from kb.evaluation.runner import guard_eval_config
+        from kb.guardrails.input_guard import build_input_guard
+        from kb.llm.factory import build_guard_llm
+
+        input_guard = build_input_guard(settings)
+        guard_llm = build_guard_llm(settings)
+        guard_config = guard_eval_config(
+            settings, str(getattr(guard_llm, "model_name", type(guard_llm).__name__))
+        )
     judge_eval = NativeJudgeEvaluator(LLMClient(judge_llm)) if judge_llm is not None else None
     loaded_plan = load_corpus_plan(plan) if plan is not None and plan.exists() else None
 
@@ -697,6 +740,9 @@ def eval_run(
             limit=limit,
             concurrency=concurrency,
             ks=ks,
+            input_guard=input_guard,
+            guards_enabled=guards,
+            guard_config=guard_config,
         )
         typer.secho(f"\nEvaluation Complete -> {report_dir}", fg=typer.colors.GREEN, bold=True)
         typer.echo(f"  Items       : {report.item_count} (exploratory={report.exploratory})")
@@ -964,6 +1010,135 @@ def auth_backfill_guests(
     count = asyncio.run(_run())
     verb = "Would record" if dry_run else "Recorded"
     typer.echo(f"{verb} {count} existing guest org(s).")
+
+
+@guard_app.command(name="check")
+def guard_check(
+    text: str = typer.Argument(..., help="The text to check"),
+    json_output: bool = typer.Option(False, "--json", help="Print the decision as JSON"),
+) -> None:
+    """Run the input guard on TEXT and print the decision.
+
+    Prints the action, reason codes, rule IDs, entity counts and the redacted text. The matched
+    text and the original are never printed.
+    """
+    from kb.guardrails.input_guard import build_input_guard
+
+    settings = get_settings()
+    decision = asyncio.run(build_input_guard(settings).check(text))
+    if json_output:
+        typer.echo(decision.model_dump_json(indent=2))
+        return
+    typer.echo(f"action:      {decision.action.value}")
+    typer.echo(f"reasons:     {', '.join(decision.reason_codes) or '-'}")
+    typer.echo(f"rules:       {', '.join(decision.rule_ids) or '-'}")
+    typer.echo(f"entities:    {', '.join(f'{e.type}={e.count}' for e in decision.entities) or '-'}")
+    typer.echo(f"flagged:     {decision.flagged}")
+    typer.echo(f"latency_ms:  {decision.latency_ms:.1f}")
+    typer.echo(f"redacted:    {decision.redacted_text}")
+
+
+@guard_app.command(name="bench")
+def guard_bench(
+    n: int = typer.Option(200, "--n", min=1, help="Timed runs per stage"),
+    warmup: int = typer.Option(20, "--warmup", min=0, help="Untimed warm-up runs"),
+    thresholds: Path = typer.Option(  # noqa: B008
+        Path("eval/redteam_thresholds.json"), "--thresholds", help="Budgets (bench section)"
+    ),
+    out: Path = typer.Option(Path("eval/reports"), "--out", help="Report directory"),  # noqa: B008
+) -> None:
+    """Measure guard latency (p50/p95/p99) and fail when a stage is over its budget.
+
+    Input guard (heuristics + PII), context guard over 8 chunks and the output guard without LLM
+    calls always run. Classifier and grounding calls are timed only with real guard models; with
+    fakes the report says so. Writes eval/reports/guard-latency-<timestamp>.md.
+    """
+    import logging
+    from datetime import UTC, datetime
+
+    from kb.guardrails.bench import load_budgets, render_report, run_bench_sync
+
+    logging.getLogger("kb").setLevel(logging.WARNING)  # per-call guard logs would swamp the report
+    settings = get_settings()
+    result = run_bench_sync(settings, n=n, warmup=warmup, budgets=load_budgets(thresholds))
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    report = render_report(result, n=n, warmup=warmup, stamp=stamp)
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"guard-latency-{stamp}.md"
+    path.write_text(report, encoding="utf-8")
+    typer.echo(report)
+    typer.echo(f"Report: {path}")
+    if result.failures:
+        raise typer.Exit(code=1)
+
+
+@guard_app.command(name="backfill-redact")
+def guard_backfill_redact(
+    apply: bool = typer.Option(False, "--apply", help="Write the changes (default: dry run)"),
+    limit: int | None = typer.Option(None, "--limit", min=1, help="Most rows to scan per target"),
+) -> None:
+    """Redact PII from stored user messages, titles and feedback comments.
+
+    Dry run by default. Idempotent. Prints counts per target and entity type, never row
+    contents. Run against the database in DATABASE_URL.
+    """
+    from kb.db.session import get_session_factory
+    from kb.guardrails.backfill import backfill_redact
+    from kb.guardrails.pii import PresidioRedactor, parse_csv
+
+    settings = get_settings()
+    redactor = PresidioRedactor(
+        entities=parse_csv(settings.PII_ENTITIES_INPUT),
+        score_threshold=settings.PII_SCORE_THRESHOLD,
+        allowlist=parse_csv(settings.PII_ALLOWLIST),
+        spacy_model=settings.PII_SPACY_MODEL,
+    )
+    report = asyncio.run(backfill_redact(get_session_factory(), redactor, apply=apply, limit=limit))
+    verb = "Redacted" if apply else "Would redact"
+    typer.echo(f"{'APPLIED' if apply else 'DRY RUN'}: {verb} {report.total_changed} row(s).")
+    for name in sorted(report.rows_scanned):
+        typer.echo(
+            f"  {name}: scanned {report.rows_scanned[name]}, changed {report.rows_changed[name]}"
+        )
+    for entity in sorted(report.entities):
+        typer.echo(f"  entity {entity}: {report.entities[entity]}")
+
+
+@guard_app.command(name="scan-corpus")
+def guard_scan_corpus(
+    apply: bool = typer.Option(False, "--apply", help="Write the metadata (default: dry run)"),
+    hub: str | None = typer.Option(None, "--hub", help="Only documents of the hub with this name"),
+    rescan_all: bool = typer.Option(
+        False, "--rescan-all", help="Re-score chunks even when scored with the current rules"
+    ),
+) -> None:
+    """Score active chunks for injection text and store the result in their metadata.
+
+    Dry run by default. Writes only the chunk metadata (no new versions, hashes or embeddings).
+    Prints counts and the IDs of documents with flagged chunks, never chunk text.
+    """
+    from kb.db.session import get_session_factory
+    from kb.guardrails.scan_corpus import scan_corpus
+
+    settings = get_settings()
+    report = asyncio.run(
+        scan_corpus(
+            get_session_factory(),
+            apply=apply,
+            hub_name=hub,
+            rescan_all=rescan_all,
+            drop_threshold=settings.CONTEXT_INJECTION_DROP_THRESHOLD,
+            flag_threshold=settings.CONTEXT_INJECTION_FLAG_THRESHOLD,
+        )
+    )
+    typer.echo(f"{'APPLIED' if apply else 'DRY RUN'}: scanned {report.scanned} chunk(s).")
+    typer.echo(f"  already current (skipped): {report.skipped}")
+    typer.echo(f"  {'updated' if apply else 'would update'}: {report.updated}")
+    typer.echo(f"  flagged medium: {report.flagged['medium']}, high: {report.flagged['high']}")
+    if report.flagged_documents:
+        typer.echo("  documents with flagged chunks:")
+        for doc_id in sorted(str(d) for d in report.flagged_documents):
+            typer.echo(f"    {doc_id}")
 
 
 if __name__ == "__main__":
