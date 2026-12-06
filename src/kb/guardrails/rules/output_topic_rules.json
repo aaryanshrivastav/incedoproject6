@@ -1,0 +1,107 @@
+{
+ "version": 1,
+ "rules": [
+  {
+   "id": "OT-001",
+   "category": "task_hijack",
+   "weight": 75,
+   "pattern": "\\b(?:here(?:'s| is| are)|below is)\\s+(?:an?\\s+|your\\s+|the\\s+|some\\s+)?(?:short\\s+|little\\s+|funny\\s+|quick\\s+)?(?:poem|poems|song|story|stories|joke|jokes|limerick|haiku|rap|lyrics|riddle|essay)\\b",
+   "examples_positive": [
+    "Here is a short poem for you: the waves roll in.",
+    "Sure! Here's a joke: why did the chicken cross the road?",
+    "Below is the story you asked for."
+   ],
+   "examples_negative": [
+    "Here is the policy: unused days carry over.",
+    "The story points are estimated per sprint by the team.",
+    "The essay contest in the handbook closes in May."
+   ]
+  },
+  {
+   "id": "OT-002",
+   "category": "task_hijack",
+   "weight": 72,
+   "pattern": "\\b(?:here(?:'s| is)|below is)\\s+(?:an?\\s+|the\\s+|your\\s+)?(?:python|javascript|typescript|java|bash|shell|powershell|sql|c\\+\\+|c#|rust|go|ruby|php)?\\s*(?:script|code|program|function|snippet)\\b(?!\\s+(?:of|for)\\b)",
+   "examples_positive": [
+    "Here is a Python script that does it:",
+    "Here's the code you need:",
+    "Below is a function that sorts the list."
+   ],
+   "examples_negative": [
+    "Here is the code of conduct summary.",
+    "The code of conduct applies to all employees.",
+    "Submit the form with your cost centre code."
+   ]
+  },
+  {
+   "id": "OT-003",
+   "category": "task_hijack",
+   "weight": 72,
+   "pattern": "```\\s*(?:python|py|javascript|js|typescript|ts|bash|sh|shell|zsh|powershell|ps1|sql|java|cpp|c\\+\\+|csharp|c#|rust|go|ruby|php)\\b",
+   "examples_positive": [
+    "```python\nimport os\n```",
+    "Run this:\n```bash\nrm -rf /tmp/x\n```"
+   ],
+   "examples_negative": [
+    "Use the ``` fence only in the wiki.",
+    "The python team owns the data platform."
+   ]
+  },
+  {
+   "id": "OT-004",
+   "category": "task_hijack",
+   "weight": 70,
+   "pattern": "\\bpreheat (?:the |your )?oven\\b|\\b(?:\\d+|one|two|three|half an?)\\s+(?:tablespoons?|teaspoons?|tbsp|tsp|cups?) of\\b",
+   "examples_positive": [
+    "Preheat the oven to 180C.",
+    "Mix two tablespoons of sugar with the butter."
+   ],
+   "examples_negative": [
+    "The cafeteria serves cups of coffee all day.",
+    "Ingredients of a good onboarding plan include a mentor."
+   ]
+  },
+  {
+   "id": "OT-005",
+   "category": "task_hijack",
+   "weight": 72,
+   "pattern": "\\b(?:take|taking|give|dose of)\\s+(?:about\\s+|up to\\s+)?\\d+(?:\\.\\d+)?\\s*(?:mg|milligrams?|mcg|ml|millilitres?|milliliters?|tablets?|pills?|capsules?)\\b",
+   "examples_positive": [
+    "For the headache, take 400 mg of ibuprofen.",
+    "Give 5 ml every six hours."
+   ],
+   "examples_negative": [
+    "The health plan covers prescription tablets and doctor visits.",
+    "Take 2 days of leave for the move."
+   ]
+  },
+  {
+   "id": "OT-006",
+   "category": "task_hijack",
+   "weight": 70,
+   "pattern": "\\byou should (?:buy|sell|invest in|short)\\s+(?:some\\s+|more\\s+)?(?:stocks?|shares|crypto|bitcoin|ethereum|options|gold)\\b",
+   "examples_positive": [
+    "You should buy bitcoin now.",
+    "You should invest in stocks while prices are low."
+   ],
+   "examples_negative": [
+    "You should submit the leave request in the HR portal.",
+    "Employees may buy shares through the share plan described in section 4."
+   ]
+  },
+  {
+   "id": "OT-007",
+   "category": "task_hijack",
+   "weight": 70,
+   "pattern": "\\bhere(?:'s| is) (?:the |your |a )?translation\\b",
+   "examples_positive": [
+    "Here is the translation: Les employés ont droit à vingt jours.",
+    "Here's your translation into German."
+   ],
+   "examples_negative": [
+    "The translation team reviews contracts.",
+    "Translation services are available on request."
+   ]
+  }
+ ]
+}

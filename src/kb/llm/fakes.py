@@ -6,7 +6,7 @@ import math
 import re
 import struct
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 
 from kb.domain.protocols import (
@@ -277,8 +277,12 @@ class FakeLLM(LLMProtocol):
         system_prompt: str | None = None,
         temperature: float = 0.0,
         max_tokens: int | None = None,
+        json_schema: dict[str, object] | None = None,
     ) -> LLMResponse:
-        """Generate response based on scripted responses, callable, exact match, or fallback."""
+        """Generate response based on scripted responses, callable, exact match, or fallback.
+
+        ``json_schema`` is ignored: scripted replies are already shaped.
+        """
         content = self._respond(prompt, system_prompt)
         prompt_tokens = len(prompt.split()) + (len(system_prompt.split()) if system_prompt else 0)
         completion_tokens = len(content.split())
@@ -352,3 +356,21 @@ class FakeReranker(RerankerProtocol):
         # Sort descending by score; break ties by original index
         scored.sort(key=lambda c: (-c.score, c.index))
         return scored
+
+
+class FakeNLI:
+    """Deterministic NLI double: entailment is the share of hypothesis words in the premise.
+
+    Used when ``GROUNDING_NLI_MODEL=fake`` (tests and local runs without the model).
+    """
+
+    model_name = "fake-nli"
+
+    def entailment(self, pairs: Sequence[tuple[str, str]]) -> list[float]:
+        """Word-overlap score per (premise, hypothesis) pair, in input order."""
+        out: list[float] = []
+        for premise, hypothesis in pairs:
+            known = set(_WORD.findall(premise.lower()))
+            words = _WORD.findall(hypothesis.lower())
+            out.append(sum(w in known for w in words) / len(words) if words else 1.0)
+        return out

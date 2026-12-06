@@ -118,6 +118,8 @@ GROUPS: list[tuple[str, str, list[str]]] = [
             "OUTPUT_PII_ENTITIES",
             "OUTPUT_PII_ALWAYS_REDACT",
             "GROUNDING_CHECK",
+            "GROUNDING_NLI_MODEL",
+            "GROUNDING_NLI_THRESHOLD",
             "GROUNDING_MIN_SUPPORTED",
             "GROUNDING_TIMEOUT_SECONDS",
             "PROMPT_OVERLAP_MAX",

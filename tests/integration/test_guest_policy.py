@@ -22,11 +22,15 @@ def _settings(**kw: Any) -> Settings:
         "REDIS_URL": "redis://localhost:6379/0",
         "JWT_SECRET": _SECRET,
         "EMBEDDING_DIM": 768,
+        "LLM_PROVIDER": "fake",
+        "EMBEDDING_PROVIDER": "fake",
+        "RERANKER_PROVIDER": "fake",
         "GUEST_AUTH_ENABLED": True,
         "GOOGLE_CLIENT_ID": "",
     }
     base.update(kw)
-    return Settings(**base)
+    # Never the developer's .env: it may turn guards off, which production refuses (F12).
+    return Settings(_env_file=None, **base)  # type: ignore[call-arg]
 
 
 async def _guest_me(db_session: AsyncSession, **kw: Any) -> dict[str, Any]:

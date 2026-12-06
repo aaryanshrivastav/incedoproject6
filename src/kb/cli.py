@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -64,12 +66,28 @@ app.add_typer(guard_app, name="guard")
 
 from kb.redteam.cli import redteam_app  # noqa: E402
 
+if TYPE_CHECKING:
+    from kb.evaluation.grounding_eval import Labeller
+
 app.add_typer(redteam_app, name="redteam")
+
+
+def _utf8_console() -> None:
+    """Write stdout and stderr as UTF-8 (audit F22).
+
+    A Windows console or pipe defaults to a legacy code page (cp1252), so printing Hindi or
+    any other non-Latin text crashed with UnicodeEncodeError.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
 
 
 @app.callback()
 def main() -> None:
     """KnowledgeHubris."""
+    _utf8_console()
     try:
         level = get_settings().LOG_LEVEL
     except Exception:
@@ -1093,7 +1111,15 @@ def guard_backfill_redact(
         allowlist=parse_csv(settings.PII_ALLOWLIST),
         spacy_model=settings.PII_SPACY_MODEL,
     )
-    report = asyncio.run(backfill_redact(get_session_factory(), redactor, apply=apply, limit=limit))
+    report = asyncio.run(
+        backfill_redact(
+            get_session_factory(),
+            redactor,
+            apply=apply,
+            limit=limit,
+            withhold_from_score=settings.INJECTION_REVIEW_THRESHOLD,
+        )
+    )
     verb = "Redacted" if apply else "Would redact"
     typer.echo(f"{'APPLIED' if apply else 'DRY RUN'}: {verb} {report.total_changed} row(s).")
     for name in sorted(report.rows_scanned):
@@ -1102,6 +1128,136 @@ def guard_backfill_redact(
         )
     for entity in sorted(report.entities):
         typer.echo(f"  entity {entity}: {report.entities[entity]}")
+    if report.withheld:
+        typer.echo(f"  feedback comments withheld as injections: {report.withheld}")
+
+
+def _grounding_labeller(
+    settings: Settings,
+    checker: str,
+    prompt_version: str | None = None,
+    nli_model: str = "cross-encoder/nli-deberta-v3-small",
+    nli_threshold: float = 0.5,
+) -> "tuple[Labeller, str]":
+    """The ``label`` method of the grounding checker named by ``checker`` (llm or nli)."""
+    from kb.guardrails.grounding import GroundingChecker
+    from kb.llm.factory import build_guard_llm
+
+    if checker == "llm":
+        from kb.guardrails.grounding import PROMPT_VERSION
+
+        version = prompt_version or PROMPT_VERSION
+        client = LLMClient(build_guard_llm(settings))
+        grounding = GroundingChecker(
+            client, timeout_seconds=settings.GROUNDING_TIMEOUT_SECONDS, prompt_version=version
+        )
+        return grounding.label, f"llm ({client.model_name}, guard_grounding {version})"
+    if checker == "nli":
+        from kb.guardrails.grounding_nli import NLIGroundingChecker
+        from kb.llm.nli import SentenceTransformersNLI
+
+        nli = NLIGroundingChecker(
+            SentenceTransformersNLI(nli_model),
+            threshold=nli_threshold,
+            timeout_seconds=settings.GROUNDING_TIMEOUT_SECONDS,
+        )
+        return nli.label, f"nli ({nli_model}, threshold {nli_threshold})"
+    raise typer.BadParameter(f"unknown checker {checker!r}")
+
+
+@guard_app.command(name="grounding-eval")
+def guard_grounding_eval(
+    data: list[Path] = typer.Option(  # noqa: B008
+        [Path("eval/grounding/grounding.jsonl")], "--data", help="Labelled cases (repeatable)"
+    ),
+    checker: str = typer.Option("llm", "--checker", help="Grounding checker: llm or nli"),
+    nli_model: str = typer.Option(
+        "cross-encoder/nli-deberta-v3-small", "--nli-model", help="NLI cross-encoder for nli"
+    ),
+    nli_threshold: float = typer.Option(
+        0.5, "--nli-threshold", min=0.0, max=1.0, help="Entailment needed to count as supported"
+    ),
+    prompt_version: str | None = typer.Option(
+        None, "--prompt-version", help="guard_grounding prompt version for --checker llm"
+    ),
+    limit: int | None = typer.Option(None, "--limit", min=1, help="Only the first N cases"),
+    citations: str = typer.Option(
+        "none",
+        "--citations",
+        help="Add a citation marker to each sentence: none, before (the final punctuation) "
+        "or after",
+    ),
+    criteria: Path = typer.Option(  # noqa: B008
+        Path("eval/grounding/criteria.json"), "--criteria", help="Acceptance criteria"
+    ),
+    out: Path = typer.Option(Path("eval/reports"), "--out", help="Report directory"),  # noqa: B008
+) -> None:
+    """Measure a grounding checker on the labelled set and compare it with the criteria (F10).
+
+    Writes grounding-eval-<timestamp>.md and a per-case .jsonl (labels and timings only) under
+    ``--out``. Exits 1 when a criterion is missed.
+    """
+    import logging
+    from datetime import UTC, datetime
+
+    from kb.evaluation.grounding_eval import (
+        CaseResult,
+        criteria_problems,
+        load_cases,
+        load_criteria,
+        render_markdown,
+        run_grounding_eval,
+    )
+
+    logging.getLogger("kb").setLevel(logging.WARNING)
+    settings = get_settings()
+    cases = load_cases(data)[:limit] if limit else load_cases(data)
+    labeller, description = _grounding_labeller(
+        settings, checker, prompt_version, nli_model, nli_threshold
+    )
+
+    def progress(case: CaseResult) -> None:
+        status = "unusable" if case.predicted is None else "ok"
+        typer.echo(f"{case.id}: {status} {case.seconds:.1f}s", err=True)
+
+    result = asyncio.run(
+        run_grounding_eval(
+            cases,
+            labeller,
+            min_supported=settings.GROUNDING_MIN_SUPPORTED,
+            on_case=progress,
+            citations=citations,
+        )
+    )
+    problems = criteria_problems(
+        result, load_criteria(criteria), settings.GROUNDING_TIMEOUT_SECONDS
+    )
+    report = render_markdown(
+        result, checker=description, problems=problems, data=data, citations=citations
+    )
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"grounding-eval-{stamp}.md").write_text(report, encoding="utf-8")
+    (out / f"grounding-eval-{stamp}.jsonl").write_text(
+        "".join(
+            json.dumps(
+                {
+                    "id": c.id,
+                    "kind": c.kind,
+                    "gold": [str(g) for g in c.gold],
+                    "predicted": [str(p) for p in c.predicted] if c.predicted else None,
+                    "outcome": str(c.outcome),
+                    "seconds": round(c.seconds, 3),
+                }
+            )
+            + "\n"
+            for c in result.cases
+        ),
+        encoding="utf-8",
+    )
+    typer.echo(report)
+    if problems:
+        raise typer.Exit(code=1)
 
 
 @guard_app.command(name="scan-corpus")

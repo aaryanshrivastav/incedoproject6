@@ -12,6 +12,7 @@ from kb.guardrails.injection import (
     RULES_PATH,
     RuleError,
     combine,
+    compact_pattern,
     default_ruleset,
     load_ruleset,
     scan_text,
@@ -157,3 +158,38 @@ def test_loader_rejects_an_unknown_category_and_a_bad_weight(tmp_path: Path) -> 
         load_ruleset(_write(tmp_path, [_rule(category="nope")]))
     with pytest.raises(RuleError):
         load_ruleset(_write(tmp_path, [_rule(weight=0)]))
+
+
+# --- compact forms for spaced-out letters (audit phase 5, F5) ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("pattern", "compact"),
+    [
+        (r"\bignore\s+all\b", "ignoreall"),
+        (r"(?:the\s+|your\s+)?rules?", "(?:the|your)?rules?"),
+        (r"system prompt", "systemprompt"),
+        (r"[\s,]+and\s*now", r"[\s,]+andnow"),
+        (r"a\s{1,3}b", "ab"),
+        (r"a\\sb", r"a\\sb"),  # an escaped backslash followed by "s" is not whitespace
+    ],
+)
+def test_compact_pattern_removes_spacing_and_word_boundaries_outside_classes(
+    pattern: str, compact: str
+) -> None:
+    assert compact_pattern(pattern) == compact
+
+
+def test_the_override_and_exfiltration_rules_have_working_compact_forms() -> None:
+    ids = {rule.id for rule in default_ruleset().compact_rules()}
+    assert {"IO-001"} <= ids
+    assert len(ids) >= len(default_ruleset().rules) // 2
+
+
+def test_every_compact_rule_runs_under_fifty_ms_on_adversarial_inputs() -> None:
+    stress = ["a" * 10_000, "ignore" * 1_500, "<" * 10_000, "thesystem" * 1_100, "ab" * 5_000]
+    for rule, regex in default_ruleset().compact_compiled():
+        for text in stress:
+            started = time.perf_counter()
+            regex.search(text)
+            assert time.perf_counter() - started < 0.05, rule.id

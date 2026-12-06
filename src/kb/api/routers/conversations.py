@@ -26,8 +26,8 @@ from kb.api.schemas import (
 )
 from kb.db.models import ConversationModel, MessageModel
 from kb.db.repositories import ConversationRepository, FeedbackRepository
-from kb.domain.answers import RefusalReason
-from kb.guardrails.input_guard import InputGuard
+from kb.domain.answers import GuardrailAction, RefusalReason
+from kb.guardrails.input_guard import GUARD_PROMPT_VERSION, InputGuard
 
 router = APIRouter(
     prefix="/v1",
@@ -91,6 +91,15 @@ def _sanitize_stored_citations(raw_citations: object) -> list[CitationResponse]:
     return out
 
 
+def _client_prompt_version(m: MessageModel) -> str | None:
+    """The guard's prompt version for any blocked answer, whichever stage blocked it (F20)."""
+    meta = m.meta if isinstance(m.meta, dict) else {}
+    guardrail = meta.get("guardrail")
+    if isinstance(guardrail, dict) and guardrail.get("action") == GuardrailAction.blocked.value:
+        return GUARD_PROMPT_VERSION
+    return m.prompt_version
+
+
 def _message_response(m: MessageModel) -> MessageResponse:
     refusal, reason = _stored_refusal(m.meta) if m.role == "assistant" else (False, None)
     return MessageResponse(
@@ -98,7 +107,7 @@ def _message_response(m: MessageModel) -> MessageResponse:
         role=m.role,
         content=m.content,
         citations=_sanitize_stored_citations(m.citations),
-        prompt_version=m.prompt_version,
+        prompt_version=_client_prompt_version(m),
         refusal=refusal,
         refusal_reason=reason,
         created_at=m.created_at,
@@ -262,7 +271,7 @@ async def submit_feedback(
     rating_int = 1 if body.rating == "up" else -1
     fb_repo = FeedbackRepository(session)
     guard: InputGuard = request.app.state.input_guard
-    comment = guard.redact_for_storage(body.comment) if body.comment else body.comment
+    comment = guard.screen_for_storage(body.comment) if body.comment else body.comment
     fb = await fb_repo.upsert(msg.id, auth.user_id, rating_int, comment)
     await session.commit()
 

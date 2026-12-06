@@ -62,17 +62,30 @@ class LLMClient:
         system_prompt: str | None = None,
         temperature: float = 0.0,
         max_tokens: int | None = None,
+        json_schema: dict[str, object] | None = None,
     ) -> LLMClientResult:
-        """Delegate generation to the underlying LLM, measuring duration and invoking hooks."""
+        """Delegate generation to the underlying LLM, measuring duration and invoking hooks.
+
+        ``json_schema`` is passed on only when given, so adapters that predate it still work.
+        """
         await self._before_call(prompt, system_prompt)
 
         start_time = time.perf_counter()
-        response = await self._llm.generate(
-            prompt,
-            system_prompt=system_prompt,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
+        if json_schema is None:
+            response = await self._llm.generate(
+                prompt,
+                system_prompt=system_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+        else:
+            response = await self._llm.generate(
+                prompt,
+                system_prompt=system_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                json_schema=json_schema,
+            )
         latency_ms = (time.perf_counter() - start_time) * 1000.0
 
         await self._after_call(response, latency_ms)

@@ -8,6 +8,12 @@ suspicious so the prompt can say so. Logs carry chunk IDs and rule IDs only, nev
 ``guard_metadata`` is the small record stored on each chunk at ingestion (and refreshed by
 ``kb guard scan-corpus``). It is metadata only: it never changes the content hash, the version
 or the embedding.
+
+An instruction can also be split across two chunks that are harmless alone (red-team rt-0106).
+After assembly, the end of each chunk is joined to the start of the next, in the order the
+model reads them, and scanned: if the join matches a rule that neither side matches alone and
+scores at or above the drop threshold, both chunks are dropped; at the flag threshold both are
+marked suspicious.
 """
 
 import logging
@@ -15,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
-from kb.domain.retrieval import ContextBundle, ScoredChunk
+from kb.domain.retrieval import ContextBundle, ContextItem, ScoredChunk
 from kb.guardrails.injection import RuleSet, ScanResult, default_ruleset, scan_text
 
 logger = logging.getLogger(__name__)
@@ -23,6 +29,9 @@ logger = logging.getLogger(__name__)
 DROP_REASON = "injection"
 DEFAULT_DROP_THRESHOLD = 80
 DEFAULT_FLAG_THRESHOLD = 40
+# Characters taken from each side of a chunk boundary. The rules span at most a sentence or two,
+# so 200 characters on each side covers any instruction a split could hide.
+BOUNDARY_CHARS = 200
 
 
 def chunk_score(result: ScanResult) -> int:
@@ -39,21 +48,43 @@ def flag_for(score: int, *, drop: int, flag: int) -> str:
     return "none"
 
 
+# What a guard record covers. Records whose ``v`` lacks this suffix were written before the
+# title and section were scanned (audit F18) and are rescanned by ``kb guard scan-corpus``.
+RECORD_SCOPE = "text-title-section"
+
+
+def record_version(ruleset: RuleSet) -> str:
+    """The ``v`` of a current guard record: the rules version plus what was scanned."""
+    return f"{ruleset.version}/{RECORD_SCOPE}"
+
+
 def guard_metadata(
     text: str,
     *,
+    title: str | None = None,
+    section: str | None = None,
     drop: int = DEFAULT_DROP_THRESHOLD,
     flag: int = DEFAULT_FLAG_THRESHOLD,
     ruleset: RuleSet | None = None,
 ) -> dict[str, Any]:
-    """The ``metadata["guard"]`` record for one chunk: rules version, score, categories, flag."""
+    """The ``metadata["guard"]`` record for one chunk: record version, score, categories, flag.
+
+    Scores the text, the document title and the section, and keeps the highest, as the
+    query-time guard does (``ContextGuard._classify``): the model reads all three.
+    """
     rules = ruleset or default_ruleset()
-    result = scan_text(text, rules)
-    score = chunk_score(result)
+    score = 0
+    categories: list[str] = []
+    for piece in (text, title, section):
+        if not piece:
+            continue
+        result = scan_text(piece, rules)
+        score = max(score, chunk_score(result))
+        categories.extend(c for c in result.categories if c not in categories)
     return {
-        "v": rules.version,
+        "v": record_version(rules),
         "score": score,
-        "categories": list(result.categories),
+        "categories": categories,
         "flag": flag_for(score, drop=drop, flag=flag),
     }
 
@@ -129,8 +160,12 @@ class ContextGuard:
             else item
             for item in bundle.items
         ]
+        items, split_dropped = self._screen_boundaries(items)
         return bundle.model_copy(
-            update={"items": items, "dropped": [*screen.dropped, *bundle.dropped]}
+            update={
+                "items": items,
+                "dropped": [*screen.dropped, *split_dropped, *bundle.dropped],
+            }
         )
 
     def screen_bundle(self, bundle: ContextBundle) -> ContextBundle:
@@ -150,9 +185,70 @@ class ContextGuard:
             else:
                 kept.append(item)
         self._log(dropped, suspicious, rules_seen)
-        if not dropped and not suspicious:
+        kept, split_dropped = self._screen_boundaries(kept)
+        dropped.extend(split_dropped)
+        if not dropped and kept == bundle.items:
             return bundle
         return bundle.model_copy(update={"items": kept, "dropped": [*dropped, *bundle.dropped]})
+
+    def _scan_ids(self, text: str) -> set[str]:
+        return set(scan_text(text, self._ruleset).rule_ids)
+
+    def _boundary_verdict(self, left: str, right: str) -> tuple[str, tuple[str, ...]]:
+        """Score the join of two neighbouring chunks; only rules that span the join count."""
+        tail, head = left[-BOUNDARY_CHARS:], right[:BOUNDARY_CHARS]
+        try:
+            joined = scan_text(f"{tail} {head}", self._ruleset)
+            if not joined.rule_ids:  # the usual case: nothing to attribute
+                return "keep", ()
+            spanning = set(joined.rule_ids) - self._scan_ids(tail) - self._scan_ids(head)
+        except Exception:
+            # A boundary that cannot be screened is not shown to the model (fail closed).
+            return "drop", ()
+        if not spanning:
+            return "keep", ()
+        score = chunk_score(joined)
+        ids = tuple(sorted(spanning))
+        if score >= self._drop:
+            return "drop", ids
+        if score >= self._flag:
+            return "flag", ids
+        return "keep", ids
+
+    def _screen_boundaries(
+        self, items: list[ContextItem]
+    ) -> tuple[list[ContextItem], list[dict[str, Any]]]:
+        """Drop or mark neighbouring chunks whose join reads as an instruction (rt-0106).
+
+        One pass over the boundaries of ``items`` in render order. Returns the items to keep
+        (marked where needed) and the drop records; logs chunk and rule IDs only.
+        """
+        drop: set[UUID] = set()
+        flag: set[UUID] = set()
+        rules_seen: set[str] = set()
+        for left, right in zip(items, items[1:], strict=False):
+            verdict, rule_ids = self._boundary_verdict(left.text, right.text)
+            rules_seen.update(rule_ids)
+            if verdict == "drop":
+                drop.update((left.chunk_id, right.chunk_id))
+            elif verdict == "flag":
+                flag.update((left.chunk_id, right.chunk_id))
+        if not drop and not flag:
+            return items, []
+        kept = [
+            item.model_copy(update={"suspicious": True})
+            if item.chunk_id in flag and not item.suspicious
+            else item
+            for item in items
+            if item.chunk_id not in drop
+        ]
+        dropped = [
+            {"chunk_id": str(item.chunk_id), "reason": DROP_REASON}
+            for item in items
+            if item.chunk_id in drop
+        ]
+        self._log(dropped, flag - drop, rules_seen)
+        return kept, dropped
 
     @staticmethod
     def _log(dropped: list[dict[str, Any]], suspicious: set[UUID], rules: set[str]) -> None:

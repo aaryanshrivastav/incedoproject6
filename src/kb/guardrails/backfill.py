@@ -4,11 +4,14 @@ Covers the user's own text only: user messages, ``meta.original_question`` and
 ``meta.standalone_question``, conversation titles and feedback comments. Assistant answers are
 left alone; the output guard (Phase 5.2) handles those. The run is a dry run unless ``apply`` is
 set, works in batches with one transaction each, is idempotent (redacted text has no PII to
-find) and reports counts only, never row contents.
+find) and reports counts only, never row contents. With ``withhold_from_score`` set, a stored
+feedback comment that scores as an injection is replaced by the withheld placeholder, as new
+comments are (audit F21).
 """
 
 import uuid
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -16,6 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.attributes import flag_modified
 
 from kb.db.models import ConversationModel, FeedbackModel, MessageModel
+from kb.guardrails.injection import RuleSet, default_ruleset, scan_text
+from kb.guardrails.input_guard import WITHHELD_TEXT
 from kb.guardrails.pii import Redactor
 
 _META_KEYS = ("original_question", "standalone_question")
@@ -30,6 +35,7 @@ class BackfillReport:
     rows_scanned: Counter[str] = field(default_factory=Counter)
     rows_changed: Counter[str] = field(default_factory=Counter)
     entities: Counter[str] = field(default_factory=Counter)
+    withheld: int = 0
 
     @property
     def total_changed(self) -> int:
@@ -129,12 +135,26 @@ def _change_title(row: ConversationModel, redactor: Redactor, report: BackfillRe
     return True
 
 
-def _change_comment(row: FeedbackModel, redactor: Redactor, report: BackfillReport) -> bool:
-    new = _redact(row.comment, redactor, report)
-    if new is None:
-        return False
-    row.comment = new
-    return True
+def _comment_changer(
+    withhold_from_score: int | None, ruleset: RuleSet
+) -> Callable[[FeedbackModel, Redactor, BackfillReport], bool]:
+    def change(row: FeedbackModel, redactor: Redactor, report: BackfillReport) -> bool:
+        current = row.comment
+        if not current or current == WITHHELD_TEXT:
+            return False
+        if withhold_from_score is not None:
+            result = scan_text(current, ruleset)
+            if max(result.injection_score, result.encoded_score) >= withhold_from_score:
+                row.comment = WITHHELD_TEXT
+                report.withheld += 1
+                return True
+        new = _redact(current, redactor, report)
+        if new is None:
+            return False
+        row.comment = new
+        return True
+
+    return change
 
 
 async def backfill_redact(
@@ -144,6 +164,7 @@ async def backfill_redact(
     apply: bool = False,
     limit: int | None = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    withhold_from_score: int | None = None,
 ) -> BackfillReport:
     """Redact stored user text in batches.
 
@@ -153,6 +174,8 @@ async def backfill_redact(
         apply: Write the changes. False leaves every row untouched and only counts.
         limit: Most rows to scan per target (None scans everything).
         batch_size: Rows per transaction.
+        withhold_from_score: Injection score from which a feedback comment is withheld
+            (the guard's review threshold); None only redacts.
 
     Returns:
         Counts of rows scanned and changed per target and entities found per type.
@@ -191,7 +214,7 @@ async def backfill_redact(
         session_factory,
         name="feedback.comment",
         model=FeedbackModel,
-        changer=_change_comment,
+        changer=_comment_changer(withhold_from_score, default_ruleset()),
         **common,  # type: ignore[arg-type]
     )
     return report

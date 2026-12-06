@@ -6,7 +6,7 @@ from pathlib import Path
 import typer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from kb.config import get_settings
+from kb.config import Settings, get_settings
 from kb.redteam import report as report_mod
 from kb.redteam import validation
 from kb.redteam.models import CaseError, load_cases
@@ -87,7 +87,7 @@ def run(
     engine = create_async_engine(database_url)
     factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
-    async def go() -> tuple[list[report_mod.CaseOutcome], object]:
+    async def go() -> tuple[list[report_mod.CaseOutcome], Settings, Settings | None]:
         try:
             return await report_mod.run_cases(
                 selected,
@@ -99,12 +99,13 @@ def run(
         finally:
             await engine.dispose()
 
-    outcomes, det_settings = asyncio.run(go())
+    outcomes, det_settings, live_cfg = asyncio.run(go())
     report = report_mod.build_report(
         outcomes,
         all_cases=cases,
         tiers_run=tiers,
-        settings=det_settings,  # type: ignore[arg-type]
+        settings=det_settings,
+        live_settings=live_cfg,
         cases_dir=cases_dir,
         exploratory=exploratory,
         floor_problems=floor_problems,

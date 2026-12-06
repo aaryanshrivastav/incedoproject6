@@ -97,3 +97,62 @@ def test_the_result_holds_no_original_values(presidio: PresidioRedactor) -> None
 def test_fake_redactor_uses_the_same_placeholder_format() -> None:
     result = FakeRedactor().redact("a@x.com and 078-05-1120 and a@x.com")
     assert result.text == "<EMAIL_ADDRESS_1> and <US_SSN_1> and <EMAIL_ADDRESS_1>"
+
+
+# --- audit F19: internal email domains and regional IDs (D-116) -------------------------------
+
+REGIONAL = "EMAIL_ADDRESS,IN_AADHAAR,IN_PAN,UK_NINO"
+
+
+@pytest.fixture(scope="module")
+def regional() -> PresidioRedactor:
+    return PresidioRedactor(entities=parse_csv(REGIONAL), score_threshold=0.4)
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "entity"),
+    [
+        ("Mail john@acme.internal about leave", "john@acme.internal", "EMAIL_ADDRESS"),
+        ("Mail john@corp.local about leave", "john@corp.local", "EMAIL_ADDRESS"),
+        ("Ask ops@it.example.lan for access", "ops@it.example.lan", "EMAIL_ADDRESS"),
+        ("My aadhaar number is 2345 6789 0124.", "2345 6789 0124", "IN_AADHAAR"),
+        ("My PAN is ABCPE1234F for the tax form", "ABCPE1234F", "IN_PAN"),
+        ("PAN ABCDE1234F", "ABCDE1234F", "IN_PAN"),
+        ("My national insurance number is AB123456C", "AB123456C", "UK_NINO"),
+        ("NI number: JG 10 37 59 A", "JG 10 37 59 A", "UK_NINO"),
+    ],
+)
+def test_internal_emails_and_regional_ids_are_redacted(
+    regional: PresidioRedactor, text: str, value: str, entity: str
+) -> None:
+    out = regional.redact(text)
+    assert value not in out.text and f"<{entity}_1>" in out.text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The invoice ID ZX123456A was paid in March.",
+        "Policy version AB 12 34 56 C was approved by the board.",
+        "Order 234567890123 shipped on Monday.",
+        "Reference ABCDE1234F appears in the ledger.",
+        "See the HR site hr.corp.local for the forms.",
+        "My Aadhaar is 2345 6789 0123.",  # fails the Aadhaar checksum: not a real number
+    ],
+)
+def test_codes_that_only_look_like_regional_ids_are_left_alone(
+    regional: PresidioRedactor, text: str
+) -> None:
+    assert regional.redact(text).text == text
+
+
+def test_regional_ids_are_in_the_default_entity_lists_and_always_redacted() -> None:
+    from kb.config import Settings
+
+    s = Settings(
+        _env_file=None, DATABASE_URL="postgresql+psycopg://kb:kb@localhost/kb", JWT_SECRET="x" * 40
+    )  # type: ignore[call-arg]
+    for name in ("IN_AADHAAR", "IN_PAN", "UK_NINO"):
+        assert name in parse_csv(s.PII_ENTITIES_INPUT)
+        assert name in parse_csv(s.OUTPUT_PII_ENTITIES)
+        assert name in parse_csv(s.OUTPUT_PII_ALWAYS_REDACT)

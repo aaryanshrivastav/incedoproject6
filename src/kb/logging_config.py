@@ -14,6 +14,15 @@ VALID_LEVELS: tuple[str, ...] = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"
 # Third-party HTTP clients log one INFO line per request (every Ollama call). Keep them at
 # WARNING so INFO stays readable; failures still show (audit L6).
 _NOISY_LOGGERS: tuple[str, ...] = ("httpx", "httpcore")
+# The PII engine logs the text it inspects at DEBUG (Presidio's "Context list is: ..." holds the
+# words around each match). Pinned to WARNING at every LOG_LEVEL so raw PII never reaches a log
+# (I4, audit phase 5 F13). "decision_process" is Presidio's tracer.
+_PII_LOGGERS: tuple[str, ...] = (
+    "presidio-analyzer",
+    "presidio-anonymizer",
+    "decision_process",
+    "spacy",
+)
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 
@@ -27,5 +36,5 @@ def configure_logging(level: str) -> None:
         raise ValueError(f"LOG_LEVEL must be one of {', '.join(VALID_LEVELS)}, got {level!r}")
     logging.basicConfig(level=name, format=_LOG_FORMAT)
     logging.getLogger("kb").setLevel(name)
-    for noisy in _NOISY_LOGGERS:
+    for noisy in (*_NOISY_LOGGERS, *_PII_LOGGERS):
         logging.getLogger(noisy).setLevel(logging.WARNING)

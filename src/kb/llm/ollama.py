@@ -149,12 +149,14 @@ class OllamaLLM(LLMProtocol):
         temperature: float,
         max_tokens: int | None,
         stream: bool,
+        json_schema: dict[str, object] | None = None,
     ) -> dict[str, object]:
         """Build the /api/generate request body shared by generate() and stream().
 
         Every prompt this project sends demands a strict JSON object (answer, query
         rewrite, judges, golden generation), so JSON mode is always on. Ollama then
-        constrains decoding to valid JSON instead of relying on the model to comply.
+        constrains decoding to valid JSON instead of relying on the model to comply. With
+        ``json_schema`` the decoding is constrained to that schema (Ollama structured outputs).
         """
         options: dict[str, object] = {
             "temperature": temperature,
@@ -166,7 +168,7 @@ class OllamaLLM(LLMProtocol):
             "model": self.model,
             "prompt": prompt,
             "stream": stream,
-            "format": "json",
+            "format": json_schema if json_schema is not None else "json",
             "keep_alive": self.keep_alive,
             "options": options,
         }
@@ -181,6 +183,7 @@ class OllamaLLM(LLMProtocol):
         system_prompt: str | None = None,
         temperature: float = 0.0,
         max_tokens: int | None = None,
+        json_schema: dict[str, object] | None = None,
     ) -> LLMResponse:
         """Generate response from Ollama endpoint."""
         url = f"{self.base_url}/api/generate"
@@ -190,6 +193,7 @@ class OllamaLLM(LLMProtocol):
             temperature=temperature,
             max_tokens=max_tokens,
             stream=False,
+            json_schema=json_schema,
         )
 
         data = await self._post_json(url, payload)

@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -32,6 +33,9 @@ def _make_settings(**overrides: Any) -> Settings:
         "REDIS_URL": "redis://localhost:6379/0",
         "JWT_SECRET": _TEST_SECRET,
         "EMBEDDING_DIM": 768,
+        "LLM_PROVIDER": "fake",
+        "EMBEDDING_PROVIDER": "fake",
+        "RERANKER_PROVIDER": "fake",
         "APP_ENV": "test",
         "JWT_ISSUER": "kb-api",
         "JWT_AUDIENCE": "kb-client",
@@ -47,7 +51,8 @@ def _make_settings(**overrides: Any) -> Settings:
         "RATE_LIMIT_ON_ERROR": "deny",
     }
     base.update(overrides)
-    return Settings(**base)
+    # Never the developer's .env: it may turn guards off, which production refuses (F12).
+    return Settings(_env_file=None, **base)  # type: ignore[call-arg]
 
 
 def _iter_v1_routes(app: Any) -> list[tuple[str, APIRoute, list[Any]]]:
@@ -507,3 +512,27 @@ async def test_production_config_validation_and_health_ready(
         await bad_redis.aclose()
     finally:
         await redis_client.aclose()
+
+
+def test_production_settings_helpers_ignore_a_developer_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Audit F12 (phase 5): production-mode test settings read the developer's ``.env``.
+
+    A local ``.env`` may switch guards off (allowed in local/test only); a test that builds
+    production settings must not inherit that, or it fails on that machine alone.
+    """
+    from tests.integration.test_guest_policy import _settings as guest_settings
+
+    (tmp_path / ".env").write_text(
+        "GROUNDING_CHECK=off\nGUARD_FAIL_MODE=open\nGUARD_ENABLED=false\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    for name in ("GROUNDING_CHECK", "GUARD_FAIL_MODE", "GUARD_ENABLED"):
+        monkeypatch.delenv(name, raising=False)
+
+    prod = _make_settings(
+        APP_ENV="production", JWT_SECRET="a-very-strong-production-secret-32chars!"
+    )
+    assert prod.GROUNDING_CHECK == "nli" and prod.GUARD_FAIL_MODE == "closed"
+    assert guest_settings(APP_ENV="production").GUARD_ENABLED is True

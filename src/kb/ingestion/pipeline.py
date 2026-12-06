@@ -363,7 +363,11 @@ class IngestionPipeline:
             # Metadata only (D-093): not part of the content hash, so it never forces a new
             # version or a re-embedding, and unchanged documents are still skipped (I5).
             meta["guard"] = guard_metadata(
-                draft.text, drop=self.guard_thresholds[0], flag=self.guard_thresholds[1]
+                draft.text,
+                title=parsed.title,
+                section=draft.section,
+                drop=self.guard_thresholds[0],
+                flag=self.guard_thresholds[1],
             )
             new_chunks.append(
                 NewChunk(

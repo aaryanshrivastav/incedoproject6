@@ -3,9 +3,14 @@
 import logging
 
 from kb.config import Settings, get_settings
-from kb.domain.protocols import EmbedderProtocol, LLMProtocol, RerankerProtocol
+from kb.domain.protocols import (
+    EmbedderProtocol,
+    LLMProtocol,
+    NLIScorerProtocol,
+    RerankerProtocol,
+)
 from kb.llm.bm25_reranker import BM25Reranker
-from kb.llm.fakes import FakeEmbedder, FakeLLM, FakeReranker
+from kb.llm.fakes import FakeEmbedder, FakeLLM, FakeNLI, FakeReranker
 from kb.llm.ollama import OllamaLLM
 
 logger = logging.getLogger(__name__)
@@ -202,3 +207,20 @@ def build_guard_llm(settings: Settings | None = None) -> LLMProtocol:
     raise ConfigError(
         f"Unsupported guard LLM provider '{provider}'. Supported providers: 'fake', 'ollama'."
     )
+
+
+def build_nli_scorer(settings: Settings | None = None) -> NLIScorerProtocol:
+    """The NLI model for ``GROUNDING_CHECK=nli`` (D-113); ``fake`` gives a word-overlap double.
+
+    The real model is loaded on its first use, not here.
+    """
+    if settings is None:
+        settings = get_settings()
+    model = settings.GROUNDING_NLI_MODEL.strip()
+    if not model:
+        raise ConfigError("GROUNDING_NLI_MODEL is required when GROUNDING_CHECK=nli.")
+    if model.lower() == "fake":
+        return FakeNLI()
+    from kb.llm.nli import SentenceTransformersNLI
+
+    return SentenceTransformersNLI(model)

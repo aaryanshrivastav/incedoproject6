@@ -26,6 +26,7 @@ from kb.guardrails.classifier import (
     Verdict,
 )
 from kb.guardrails.injection import RuleSet, ScanResult, default_ruleset, scan_text
+from kb.guardrails.normalize import strip_tag_characters
 from kb.guardrails.pii import PresidioRedactor, Redactor, parse_csv
 from kb.guardrails.types import EntitySummary, GuardAction, GuardDecision
 
@@ -93,7 +94,7 @@ class InputGuard:
         block_threshold: int = 80,
         review_threshold: int = 40,
         topic_threshold: int = 70,
-        gray_policy: str = "allow",
+        gray_policy: str = "block",
     ) -> None:
         self._redactor = redactor
         self._classifier: InjectionClassifier = classifier or NullClassifier()
@@ -131,6 +132,8 @@ class InputGuard:
                 started,
                 request_id,
             )
+        # The rules never see tag characters, so nothing downstream may see them either (F3).
+        text = strip_tag_characters(text)
         try:
             redaction = self._redactor.redact(text)
         except Exception:
@@ -162,9 +165,32 @@ class InputGuard:
         if not self._enabled:
             return text
         try:
-            return self._redactor.redact(text).text
+            return self._redactor.redact(strip_tag_characters(text)).text
         except Exception:
             return WITHHELD_TEXT
+
+    def screen_for_storage(self, text: str) -> str:
+        """Redact ``text`` and withhold it when it reads as an injection (audit F21).
+
+        For text that is stored and may later be read by a model or a reviewer (feedback
+        comments). A score at or above the review threshold, or a screening error, stores
+        ``WITHHELD_TEXT`` instead; the rule that fired is logged by ID only, never returned.
+        """
+        safe = self.redact_for_storage(text)
+        if not self._enabled or safe == WITHHELD_TEXT:
+            return safe
+        try:
+            result = scan_text(safe, self._ruleset)
+        except Exception:
+            logger.info("guard_decision stage=storage action=withhold reasons=%s", REASON_ERROR)
+            return WITHHELD_TEXT
+        if max(result.injection_score, result.encoded_score) >= self._review:
+            logger.info(
+                "guard_decision stage=storage action=withhold reasons=injection_detected rules=%s",
+                ",".join(result.rule_ids) or "-",
+            )
+            return WITHHELD_TEXT
+        return safe
 
     def screen_rewrite(self, text: str) -> bool:
         """True when a rewritten question looks like an injection (rewrite output is untrusted)."""

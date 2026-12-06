@@ -130,7 +130,49 @@ def _presidio_analyzer(spacy_model: str) -> Any:
             "models": [{"lang_code": "en", "model_name": spacy_model}],
         }
     )
-    return AnalyzerEngine(nlp_engine=provider.create_engine(), supported_languages=["en"])
+    analyzer = AnalyzerEngine(nlp_engine=provider.create_engine(), supported_languages=["en"])
+    for recognizer in _extra_recognizers():
+        analyzer.registry.add_recognizer(recognizer)
+    return analyzer
+
+
+# Internal mail domains fail the stock e-mail recognizer's public-suffix check (audit F19).
+INTERNAL_EMAIL = (
+    r"\b[\w.+-]+@(?:[\w-]+\.)*[\w-]+\.(?:local|internal|corp|lan|intranet|home\.arpa)\b"
+)
+# A bare UK National Insurance shape also matches invoice and version codes, so it needs a
+# nearby "national insurance" / "NI number" / "NINO" (context adds 0.35) to pass 0.4.
+UK_NINO_BASE_SCORE = 0.3
+# Presidio compares context one word at a time, so the stock phrases ("national insurance",
+# "ni number") never match; single words do.
+NINO_CONTEXT = ("insurance", "nino", "ni")
+
+
+def _extra_recognizers() -> list[Any]:
+    """Recognizers Presidio ships but does not load for English, and internal e-mail (D-116).
+
+    Aadhaar keeps Presidio's checksum validation (a number that fails it is not an Aadhaar);
+    PAN keeps its context-weighted patterns.
+    """
+    from presidio_analyzer import Pattern, PatternRecognizer
+    from presidio_analyzer.predefined_recognizers import (
+        InAadhaarRecognizer,
+        InPanRecognizer,
+        UkNinoRecognizer,
+    )
+
+    stock: list[Any] = list(getattr(UkNinoRecognizer(), "patterns", []))
+    nino_patterns = [Pattern(p.name, p.regex, UK_NINO_BASE_SCORE) for p in stock]
+    return [
+        InAadhaarRecognizer(),
+        InPanRecognizer(),
+        UkNinoRecognizer(patterns=nino_patterns, context=list(NINO_CONTEXT)),
+        PatternRecognizer(
+            supported_entity="EMAIL_ADDRESS",
+            name="InternalEmailRecognizer",
+            patterns=[Pattern("internal e-mail", INTERNAL_EMAIL, 0.85)],
+        ),
+    ]
 
 
 class PresidioRedactor(_SpanRedactor):

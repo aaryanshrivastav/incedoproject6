@@ -61,6 +61,9 @@ export function MarkdownAnswer({
           {children}
         </pre>
       ),
+      // Never render images: a browser fetches them with no click, so a URL written by the
+      // model could carry data out (audit phase 5, F8). The server strips them as well.
+      img: () => null,
       a: ({ href, children }) => {
         if (href && href.startsWith("cite:")) {
           const chunkId = href.slice(5);

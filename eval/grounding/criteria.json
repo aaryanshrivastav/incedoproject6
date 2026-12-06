@@ -1,0 +1,7 @@
+{
+  "_comment": "Acceptance criteria for a grounding checker (audit phase 5, F10; agreed 2026-12-06). latency_p95 must also stay within GROUNDING_TIMEOUT_SECONDS. Loosening any value is a reviewed change.",
+  "min_unsupported_caught": 0.85,
+  "max_supported_removed": 0.05,
+  "max_clean_refused": 0.02,
+  "max_unusable": 0.0
+}

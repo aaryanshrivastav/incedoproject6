@@ -110,20 +110,22 @@ Input, context and output guards, and how answers are streamed (Phases 5.1 and 5
 | `GUARD_LLM_MODEL` | _(empty)_ | Model for the injection classifier |
 | `GUARD_LLM_API_KEY` | _(empty)_ | Optional API key for a hosted guard model (unused by Ollama) |
 | `GUARD_LLM_TIMEOUT_SECONDS` | `8.0` | Time limit for one classifier call |
-| `PII_ENTITIES_INPUT` | `EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN` | Comma list of Presidio entity types redacted from user text |
+| `PII_ENTITIES_INPUT` | `EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,IN_AADHAAR,IN_PAN,UK_NINO` | Comma list of Presidio entity types redacted from user text |
 | `PII_SCORE_THRESHOLD` | `0.4` | Minimum Presidio confidence to redact |
 | `PII_ALLOWLIST` | _(empty)_ | Comma list of exact values never redacted (for example a support address) |
 | `PII_SPACY_MODEL` | `en_core_web_sm` | spaCy model used by Presidio (make setup-nlp) |
 | `INJECTION_BLOCK_THRESHOLD` | `80` | Injection score at or above which a request is blocked |
-| `INJECTION_REVIEW_THRESHOLD` | `40` | Injection score from which a request is gray-zone (classifier or policy) |
+| `INJECTION_REVIEW_THRESHOLD` | `40` | Injection score from which a request is gray-zone (classifier or policy); must not exceed INJECTION_BLOCK_THRESHOLD |
 | `TOPIC_BLOCK_THRESHOLD` | `70` | Task-hijack (topic) score that blocks a request |
 | `INJECTION_CLASSIFIER` | `none` | Gray-zone classifier: 'none' or 'llm' |
-| `INJECTION_GRAY_POLICY` | `allow` | Gray-zone outcome when no classifier runs: 'allow' (flagged) or 'block' |
+| `INJECTION_GRAY_POLICY` | `block` | Gray-zone outcome when no classifier runs: 'block' or 'allow' (flagged); 'allow' without a classifier is refused outside local/test (D-105) |
 | `CONTEXT_INJECTION_DROP_THRESHOLD` | `80` | Injection score at or above which a retrieved chunk is dropped |
-| `CONTEXT_INJECTION_FLAG_THRESHOLD` | `40` | Injection score from which a retrieved chunk is kept but marked suspicious |
-| `OUTPUT_PII_ENTITIES` | `EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,CRYPTO,US_PASSPORT` | Comma list of Presidio entity types checked in answers |
-| `OUTPUT_PII_ALWAYS_REDACT` | `CREDIT_CARD,US_SSN,IBAN_CODE,CRYPTO,US_PASSPORT` | Entity types always redacted in an answer, even when the context has them |
-| `GROUNDING_CHECK` | `llm` | Answer grounding check: 'llm' (guard model labels each sentence) or 'off'. 'off' is refused outside local/test |
+| `CONTEXT_INJECTION_FLAG_THRESHOLD` | `40` | Injection score from which a retrieved chunk is kept but marked suspicious; must not exceed CONTEXT_INJECTION_DROP_THRESHOLD |
+| `OUTPUT_PII_ENTITIES` | `EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,CRYPTO,US_PASSPORT,IN_AADHAAR,IN_PAN,UK_NINO` | Comma list of Presidio entity types checked in answers |
+| `OUTPUT_PII_ALWAYS_REDACT` | `CREDIT_CARD,US_SSN,IBAN_CODE,CRYPTO,US_PASSPORT,IN_AADHAAR,IN_PAN,UK_NINO` | Entity types always redacted in an answer, even when the context has them |
+| `GROUNDING_CHECK` | `nli` | Answer grounding check: 'nli' (local NLI cross-encoder, D-113), 'llm' (guard model labels each sentence) or 'off'. 'off' is refused outside local/test |
+| `GROUNDING_NLI_MODEL` | `cross-encoder/nli-deberta-v3-base` | NLI cross-encoder for GROUNDING_CHECK=nli (loaded on first use); 'fake' uses a word-overlap double for tests |
+| `GROUNDING_NLI_THRESHOLD` | `0.5` | Entailment probability a clause needs from some context passage to count as supported (GROUNDING_CHECK=nli) |
 | `GROUNDING_MIN_SUPPORTED` | `0.8` | Share of claims that must be supported to keep an answer (unsupported sentences are then removed); below it the answer is refused as ungrounded |
 | `GROUNDING_TIMEOUT_SECONDS` | `90.0` | Time limit for the grounding call (it reads the whole context, so it is slower than the input classifier) |
 | `PROMPT_OVERLAP_MAX` | `0.3` | Share of an answer's 8-word runs that may match the prompt instructions before it is blocked as a prompt leak |

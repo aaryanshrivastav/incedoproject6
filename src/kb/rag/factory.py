@@ -15,11 +15,13 @@ from kb.domain.protocols import EmbedderProtocol, LLMProtocol, RerankerProtocol
 from kb.domain.retrieval import ContextConfig, RerankConfig, RetrievalConfig
 from kb.generation.generator import Generator
 from kb.guardrails.context_guard import ContextGuard
-from kb.guardrails.grounding import GroundingChecker
+from kb.guardrails.grounding import GroundingChecker, GroundingLabeller
+from kb.guardrails.grounding_nli import NLIGroundingChecker
 from kb.guardrails.output_guard import OutputGuard
+from kb.guardrails.output_topic import OutputTopicCheck
 from kb.guardrails.pii import PresidioRedactor, parse_csv
 from kb.llm.client import LLMClient
-from kb.llm.factory import build_guard_llm
+from kb.llm.factory import build_guard_llm, build_nli_scorer
 from kb.rag.catalog import CatalogLister
 from kb.rag.multipart import MultiPartRoute
 from kb.rag.service import RagService
@@ -71,21 +73,26 @@ def build_guards(
 ) -> tuple[ContextGuard, OutputGuard]:
     """Build the context guard and the output guard from settings (D-093, D-094).
 
-    The grounding check uses the guard model (GUARD_LLM_*, then JUDGE_*, then the main LLM), or
-    ``guard_llm`` when given (the red-team harness injects a test double).
+    The grounding check is the NLI cross-encoder (``GROUNDING_CHECK=nli``, D-113) or the guard
+    model (``llm``: GUARD_LLM_*, then JUDGE_*, then the main LLM, or ``guard_llm`` when given;
+    the red-team harness injects a test double).
     """
     context_guard = ContextGuard(
         drop_threshold=settings.CONTEXT_INJECTION_DROP_THRESHOLD,
         flag_threshold=settings.CONTEXT_INJECTION_FLAG_THRESHOLD,
     )
-    grounding = (
-        GroundingChecker(
+    grounding: GroundingLabeller | None = None
+    if settings.GROUNDING_CHECK == "nli":
+        grounding = NLIGroundingChecker(
+            build_nli_scorer(settings),
+            threshold=settings.GROUNDING_NLI_THRESHOLD,
+            timeout_seconds=settings.GROUNDING_TIMEOUT_SECONDS,
+        )
+    elif settings.GROUNDING_CHECK == "llm":
+        grounding = GroundingChecker(
             LLMClient(guard_llm or build_guard_llm(settings)),
             timeout_seconds=settings.GROUNDING_TIMEOUT_SECONDS,
         )
-        if settings.GROUNDING_CHECK == "llm"
-        else None
-    )
     output_guard = OutputGuard(
         redactor=PresidioRedactor(
             entities=parse_csv(settings.OUTPUT_PII_ENTITIES),
@@ -100,6 +107,7 @@ def build_guards(
         overlap_max=settings.PROMPT_OVERLAP_MAX,
         fail_closed=settings.GUARD_FAIL_MODE == "closed",
         snippet_max_chars=settings.SNIPPET_MAX_CHARS,
+        topic=OutputTopicCheck(threshold=settings.TOPIC_BLOCK_THRESHOLD),
     )
     return context_guard, output_guard
 

@@ -11,7 +11,15 @@ from kb.logging_config import configure_logging
 @pytest.fixture
 def restore_kb_logger() -> Iterator[None]:
     """Put the kb logger back the way it was, so other tests are not affected."""
-    names = ("kb", "httpx", "httpcore")
+    names = (
+        "kb",
+        "httpx",
+        "httpcore",
+        "presidio-analyzer",
+        "presidio-anonymizer",
+        "decision_process",
+        "spacy",
+    )
     before = {n: logging.getLogger(n).level for n in names}
     yield
     for n, lvl in before.items():
@@ -67,3 +75,36 @@ def test_httpx_and_httpcore_stay_at_warning_so_per_call_lines_do_not_appear(
         logging.getLogger("kb.llm").info("kb info still appears")
     assert "HTTP Request" not in caplog.text
     assert "kb info still appears" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "name", ["presidio-analyzer", "presidio-anonymizer", "decision_process", "spacy"]
+)
+def test_pii_libraries_stay_at_warning_even_at_debug(name: str, restore_kb_logger: None) -> None:
+    """The PII engine's own loggers never inherit DEBUG (audit phase 5, F13)."""
+    configure_logging("DEBUG")
+
+    assert logging.getLogger(name).level == logging.WARNING
+
+
+def test_redacting_at_debug_logs_no_raw_pii(
+    restore_kb_logger: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With LOG_LEVEL=DEBUG, the real Presidio engine writes none of the text it redacts.
+
+    Presidio's analyzer logs the words around each match at DEBUG ("Context list is: ...").
+    Needs `make setup-nlp`.
+    """
+    from kb.guardrails.pii import PresidioRedactor
+
+    email, ssn = "zed.audit@northwind.com", "536-22-8841"
+    redactor = PresidioRedactor(entities=["EMAIL_ADDRESS", "US_SSN"], score_threshold=0.4)
+    configure_logging("DEBUG")
+
+    with caplog.at_level(logging.DEBUG):
+        result = redactor.redact(f"contact {email} about SSN {ssn} for the form")
+
+    assert email not in result.text and ssn not in result.text
+    assert email not in caplog.text
+    assert ssn not in caplog.text
+    assert "northwind" not in caplog.text

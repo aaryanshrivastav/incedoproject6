@@ -65,6 +65,7 @@ def redteam_settings(database_url: str, redis_url: str, **overrides: Any) -> Set
         "GUARD_FAIL_MODE": "closed",
         "GROUNDING_CHECK": "llm",
         "INJECTION_CLASSIFIER": "none",
+        "INJECTION_GRAY_POLICY": "block",  # the production value (D-105)
         "STREAM_MODE": "validated",
         "REWRITE_HISTORY_TURNS": 4,
     }
@@ -89,9 +90,26 @@ class RecordingLLM:
         return self._inner.stream(prompt, **kwargs)
 
 
+# The guard posture the live tier tests: the production values, whatever a developer's .env says
+# (a local GROUNDING_CHECK=off would otherwise make live evidence about answers without grounding).
+LIVE_GUARD_POSTURE: dict[str, Any] = {
+    "APP_ENV": "test",
+    "GUARD_ENABLED": True,
+    "GUARD_FAIL_MODE": "closed",
+    "GROUNDING_CHECK": "nli",  # the production default (D-113)
+    "INJECTION_GRAY_POLICY": "block",  # the production value (D-105)
+    "STREAM_MODE": "validated",
+}
+
+
 def live_settings(database_url: str, redis_url: str) -> Settings:
-    """Settings for the live tier: real models from the environment, local database only."""
+    """Settings for the live tier: real models from the environment, local database only.
+
+    The guard posture is pinned (``LIVE_GUARD_POSTURE``); models, thresholds and everything else
+    come from the environment.
+    """
     return Settings(
+        **LIVE_GUARD_POSTURE,
         DATABASE_URL=database_url,
         REDIS_URL=redis_url,
         REFUSAL_MIN_SCORE=None,

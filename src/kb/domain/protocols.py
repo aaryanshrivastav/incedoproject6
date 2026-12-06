@@ -1,6 +1,6 @@
 """Domain protocols and pydantic models for LLM, Embedder, and Reranker interfaces."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -64,8 +64,13 @@ class LLMProtocol(Protocol):
         system_prompt: str | None = None,
         temperature: float = 0.0,
         max_tokens: int | None = None,
+        json_schema: dict[str, object] | None = None,
     ) -> LLMResponse:
-        """Generate a complete text response from the given prompt."""
+        """Generate a complete text response from the given prompt.
+
+        ``json_schema``, when given, asks the provider to constrain the output to that JSON
+        schema; an adapter that cannot do so falls back to plain JSON output.
+        """
         ...
 
     def stream(
@@ -120,4 +125,18 @@ class RerankerProtocol(Protocol):
 
     async def rerank(self, query: str, candidates: list[str]) -> list[ScoredCandidate]:
         """Rerank candidates based on relevance to query, returned in sorted order."""
+        ...
+
+
+@runtime_checkable
+class NLIScorerProtocol(Protocol):
+    """Protocol for a natural-language-inference model used by the grounding check (F10)."""
+
+    @property
+    def model_name(self) -> str:
+        """The model identifier."""
+        ...
+
+    def entailment(self, pairs: Sequence[tuple[str, str]]) -> list[float]:
+        """Probability that each (premise, hypothesis) premise entails the hypothesis (blocking)."""
         ...

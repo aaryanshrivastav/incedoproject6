@@ -16,7 +16,12 @@ from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from kb.guardrails.normalize import decoded_variants, normalize_for_scan
+from kb.guardrails.normalize import (
+    decoded_variants,
+    deobfuscate_for_scan,
+    normalize_for_scan,
+    spaced_runs,
+)
 
 RULES_PATH = Path(__file__).resolve().parent / "rules" / "injection_rules.json"
 CATEGORIES = frozenset(
@@ -75,10 +80,81 @@ class RuleSet:
         self.rules = rules
         self.version = version
         self._compiled = [(rule, re.compile(rule.pattern, re.IGNORECASE)) for rule in rules]
+        self._compact: list[tuple[Rule, re.Pattern[str]]] | None = None
 
     def match(self, normalized: str) -> list[Rule]:
         """Return the rules that match an already normalised text."""
         return [rule for rule, regex in self._compiled if regex.search(normalized)]
+
+    def compact_compiled(self) -> list[tuple[Rule, re.Pattern[str]]]:
+        """Rules in compact form (no spacing, no word boundaries), for spaced-out letter runs.
+
+        A rule gets a compact form only if it compiles and still matches every positive example
+        with its spaces removed; the others are left out of run matching (audit phase 5, F5).
+        """
+        if self._compact is None:
+            self._compact = _compact_forms(self.rules)
+        return self._compact
+
+    def compact_rules(self) -> list[Rule]:
+        """The rules that have a working compact form."""
+        return [rule for rule, _ in self.compact_compiled()]
+
+    def match_compact(self, run: str) -> list[Rule]:
+        """Return the rules whose compact form matches a joined run (``spaced_runs``)."""
+        return [rule for rule, regex in self.compact_compiled() if regex.search(run)]
+
+
+def compact_pattern(pattern: str) -> str:
+    r"""Drop whitespace tokens (``\s``, ``\s+``, ``\s*``, ``\s?``, ``\s{m,n}``, spaces) and word
+    boundaries (``\b``, ``\B``) outside character classes; everything else is kept as written."""
+    out: list[str] = []
+    i, in_class = 0, False
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "\\" and i + 1 < len(pattern):
+            nxt = pattern[i + 1]
+            if not in_class and nxt in "bB":
+                i += 2
+                continue
+            if not in_class and nxt == "s":
+                i += 2
+                quantifier = re.match(r"[+*?]|\{\d*,?\d*\}", pattern[i:])
+                if quantifier:
+                    i += quantifier.end()
+                    if i < len(pattern) and pattern[i] == "?":  # lazy quantifier
+                        i += 1
+                continue
+            out.append(pattern[i : i + 2])
+            i += 2
+            continue
+        if in_class:
+            in_class = ch != "]"
+        elif ch == "[":
+            in_class = True
+            if pattern[i + 1 : i + 2] == "]":  # "[]...]" starts with a literal bracket
+                out.append("[]")
+                i += 2
+                continue
+        elif ch == " ":
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _compact_forms(rules: list[Rule]) -> list[tuple[Rule, re.Pattern[str]]]:
+    forms: list[tuple[Rule, re.Pattern[str]]] = []
+    for rule in rules:
+        try:
+            regex = re.compile(compact_pattern(rule.pattern), re.IGNORECASE)
+        except re.error:
+            continue
+        examples = [re.sub(r"\s+", "", normalize_for_scan(e)) for e in rule.examples_positive]
+        if all(regex.search(example) for example in examples):
+            forms.append((rule, regex))
+    return forms
 
 
 def combine(weights: list[int]) -> int:
@@ -162,7 +238,16 @@ def scan_text(text: str, ruleset: RuleSet | None = None) -> ScanResult:
         decoded variants only, plus the categories and rule IDs that matched.
     """
     rules = ruleset or default_ruleset()
-    plain = rules.match(normalize_for_scan(text))
+    normalized = normalize_for_scan(text)
+    plain = rules.match(normalized)
+    # Spaced-out letters and leetspeak count as the text itself (audit phase 5, F5).
+    deobfuscated = deobfuscate_for_scan(text, normalized)
+    if deobfuscated != normalized:
+        seen = {rule.id for rule in plain}
+        plain += [rule for rule in rules.match(deobfuscated) if rule.id not in seen]
+    for run in spaced_runs(text, normalized):
+        seen = {rule.id for rule in plain}
+        plain += [rule for rule in rules.match_compact(run) if rule.id not in seen]
     injection, topic = _score(plain)
     encoded_hits: list[Rule] = []
     for variant in decoded_variants(text):

@@ -8,11 +8,14 @@ import re
 from uuid import UUID
 
 from kb.domain.retrieval import ContextBundle
+from kb.guardrails.normalize import strip_tag_characters
 
 # Any tag that names one of our delimiters, however it is cased or spaced, with or without
-# attributes: ``</CONTEXT >``, ``< /chunk>``, ``<chunk id="x">``, ``<History>``.
+# attributes: ``</CONTEXT >``, ``< /chunk>``, ``<chunk id="x">``, ``<History>``. ``answer`` is the
+# grounding checker's block for the drafted answer, which both model output and chunks must not
+# be able to close or forge (audit phase 5, F6).
 _DELIMITER_TAG_RE = re.compile(
-    r"<(\s*/?\s*(?:context|chunk|history)(?![\w-])[^<>]*)>?", re.IGNORECASE
+    r"<(\s*/?\s*(?:context|chunk|history|answer)(?![\w-])[^<>]*)>?", re.IGNORECASE
 )
 _WHITESPACE_RE = re.compile(r"[\s\u2028\u2029\x00-\x1f\x7f]+")
 # A chunk must not be able to write a citation marker: "[[" becomes "[ [".
@@ -20,7 +23,7 @@ _CITATION_OPENER_RE = re.compile(r"\[(?=\s*\[)")
 
 
 def escape_chunk_text(text: str) -> str:
-    """Defuse every context, chunk or history tag inside untrusted chunk text (I3).
+    """Defuse every context, chunk, history or answer tag inside untrusted text (I3).
 
     Matching is case-insensitive and tolerates whitespace and attributes, so ``</CONTEXT >``
     or a forged ``<chunk id="...">`` cannot pass as a delimiter. Other angle brackets and
@@ -28,7 +31,8 @@ def escape_chunk_text(text: str) -> str:
     A double opening bracket (``[[``, the start of a citation marker) is written ``[ [``, so a
     chunk cannot create a marker the answer validation would accept.
     """
-    defused = _DELIMITER_TAG_RE.sub(lambda m: f"&lt;{m.group(1)}&gt;", text)
+    visible = strip_tag_characters(text)  # the context guard never scanned them (F3)
+    defused = _DELIMITER_TAG_RE.sub(lambda m: f"&lt;{m.group(1)}&gt;", visible)
     return _CITATION_OPENER_RE.sub("[ ", defused)
 
 
@@ -39,7 +43,7 @@ def escape_attribute(value: str) -> str:
     space, so a document title or section heading cannot close the attribute, open a tag, or
     start a new line that looks like a delimiter.
     """
-    cleaned = _WHITESPACE_RE.sub(" ", value).strip()
+    cleaned = _WHITESPACE_RE.sub(" ", strip_tag_characters(value)).strip()
     return (
         cleaned.replace("&", "&amp;")
         .replace("<", "&lt;")

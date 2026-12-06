@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -460,3 +461,33 @@ def test_eval_config_hash_changes_with_rules_version_thresholds_and_guard_model(
     assert _hash(base) != _hash({**base, "input_block_threshold": 70})
     assert _hash(base) != _hash({**base, "guard_llm_model": "other"})
     assert _hash(base) != _hash(None)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("PII_ENTITIES_INPUT", "EMAIL_ADDRESS"),
+        ("OUTPUT_PII_ENTITIES", "EMAIL_ADDRESS"),
+        ("OUTPUT_PII_ALWAYS_REDACT", "US_SSN"),
+        ("PII_SCORE_THRESHOLD", 0.7),
+        ("PII_ALLOWLIST", "help@example.com"),
+        ("PII_SPACY_MODEL", "en_core_web_lg"),
+        ("PROMPT_OVERLAP_MAX", 0.5),
+    ],
+)
+def test_pii_settings_and_the_prompt_overlap_limit_change_the_guard_config(
+    name: str, value: object
+) -> None:
+    """Audit F24: these settings change what the guards do but were not in the config hash."""
+    from kb.config import Settings
+    from kb.evaluation.runner import guard_eval_config
+
+    base: dict[str, Any] = {
+        "DATABASE_URL": "postgresql+psycopg://kb:kb@localhost:5433/kb",
+        "JWT_SECRET": "x" * 40,
+    }
+    before = guard_eval_config(Settings(_env_file=None, **base), "m")  # type: ignore[call-arg]
+    after = guard_eval_config(Settings(_env_file=None, **base, **{name: value}), "m")  # type: ignore[call-arg]
+    assert before != after
+    assert _hash(before) != _hash(after)
+    assert "help@example.com" not in str(after)  # the allowlist is recorded as a digest only

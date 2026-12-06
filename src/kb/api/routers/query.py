@@ -21,8 +21,8 @@ from kb.api.ratelimit import rate_limit
 from kb.api.schemas import CitationResponse, QueryRequest, QueryResponse
 from kb.config import Settings
 from kb.db.repositories import ConversationRepository
-from kb.domain.answers import AnswerResult
-from kb.guardrails.input_guard import InputGuard, blocked_answer
+from kb.domain.answers import AnswerResult, GuardrailAction, Usage
+from kb.guardrails.input_guard import GUARD_PROMPT_VERSION, InputGuard, blocked_answer
 from kb.guardrails.types import GuardDecision
 from kb.rag.service import RagService, RagTrace
 from kb.retrieval.rewrite import HistoryTurn, QueryRewriter, RewrittenQuery
@@ -215,6 +215,56 @@ async def _acquire_answer_slot(redis_client: Any, settings: Settings) -> SlotRes
     return result
 
 
+class _StreamSlots:
+    """The stream and answer slots one SSE request holds; released exactly once."""
+
+    def __init__(
+        self, redis_client: Any, user_id: str, stream_slot: SlotResult, answer_slot: SlotResult
+    ) -> None:
+        self._redis = redis_client
+        self._user_id = user_id
+        self._stream_slot = stream_slot
+        self._answer_slot = answer_slot
+        self._released = False
+
+    async def release(self) -> None:
+        """Give both slots back. Later calls do nothing; safe to call while being cancelled."""
+        if self._released:
+            return
+        self._released = True
+        with anyio.CancelScope(shield=True):
+            if self._stream_slot == "taken":
+                await _release_stream_slot(self._redis, self._user_id)
+            if self._answer_slot == "taken":
+                await _release_slot(self._redis, _ANSWER_SLOT_KEY)
+
+
+class _SlotStreamingResponse(StreamingResponse):
+    """An SSE response that always closes its body and returns its slots when it ends.
+
+    Starlette cancels the task that writes the response when the client disconnects, not the
+    body generator. A generator paused at ``yield`` (or never started) would then run its
+    ``finally`` only when garbage collected, holding the slots until then or until their Redis
+    TTL (audit phase 5, F9). Closing the body here runs that ``finally`` at once; releasing
+    the slots here covers a body that never started.
+    """
+
+    def __init__(self, content: AsyncIterator[str], slots: _StreamSlots, **kwargs: Any) -> None:
+        super().__init__(content, **kwargs)
+        self._body = content
+        self._slots = slots
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                aclose = getattr(self._body, "aclose", None)
+                if aclose is not None:
+                    await aclose()
+                await self._slots.release()
+
+
 def _focus_document_id(recent: list[Any]) -> UUID | None:
     """The one document the latest cited answer in a conversation drew on, if exactly one.
 
@@ -273,6 +323,13 @@ def _build_query_response(
     conversation_id: UUID,
     message_id: UUID,
 ) -> QueryResponse:
+    """The client's view of an answer.
+
+    A blocked answer reports zero usage and the guard's prompt version whichever stage blocked
+    it, so the response does not tell an input block from an output block (audit F20). The
+    stored row keeps the real values for observability.
+    """
+    blocked = result.guardrail.action is GuardrailAction.blocked
     return QueryResponse(
         answer=result.answer,
         citations=[CitationResponse.from_domain(c) for c in result.citations],
@@ -282,8 +339,8 @@ def _build_query_response(
         refusal_reason=result.refusal_reason,
         kind=result.kind,
         guardrail_action=result.guardrail.action,
-        usage=result.usage,
-        prompt_version=result.prompt_version,
+        usage=Usage() if blocked else result.usage,
+        prompt_version=GUARD_PROMPT_VERSION if blocked else result.prompt_version,
     )
 
 
@@ -503,6 +560,7 @@ async def query_hub(
         if stream_slot == "taken":
             await _release_stream_slot(redis_client, user_id)
         raise
+    slots = _StreamSlots(redis_client, user_id, stream_slot, answer_slot)
 
     async def _event_stream() -> AsyncIterator[str]:
         queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
@@ -641,13 +699,11 @@ async def query_hub(
                 if not producer.done():
                     producer.cancel()
                 await asyncio.gather(producer, return_exceptions=True)
-                if stream_slot == "taken":
-                    await _release_stream_slot(redis_client, user_id)
-                if answer_slot == "taken":
-                    await _release_slot(redis_client, _ANSWER_SLOT_KEY)
+                await slots.release()
 
-    return StreamingResponse(
+    return _SlotStreamingResponse(
         _event_stream(),
+        slots,
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

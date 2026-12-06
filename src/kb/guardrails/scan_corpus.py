@@ -12,7 +12,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from kb.db.models import ChunkModel, DocumentModel, HubDocumentModel, HubModel
-from kb.guardrails.context_guard import guard_metadata
+from kb.guardrails.context_guard import guard_metadata, record_version
 from kb.guardrails.injection import RuleSet, default_ruleset
 
 DEFAULT_BATCH_SIZE = 200
@@ -58,7 +58,14 @@ async def scan_corpus(
     last_id: uuid.UUID | None = None
     while True:
         stmt = (
-            select(ChunkModel.id, ChunkModel.document_id, ChunkModel.text, ChunkModel.metadata_)
+            select(
+                ChunkModel.id,
+                ChunkModel.document_id,
+                ChunkModel.text,
+                ChunkModel.metadata_,
+                DocumentModel.title,
+                ChunkModel.section,
+            )
             .join(DocumentModel, DocumentModel.id == ChunkModel.document_id)
             .where(ChunkModel.is_active.is_(True), DocumentModel.status == "active")
             .order_by(ChunkModel.id)
@@ -76,19 +83,24 @@ async def scan_corpus(
             rows = (await session.execute(stmt)).all()
             if not rows:
                 break
-            for chunk_id, document_id, text, metadata in rows:
+            for chunk_id, document_id, text, metadata, title, section in rows:
                 report.scanned += 1
                 current = (metadata or {}).get("guard")
                 if (
                     not rescan_all
                     and isinstance(current, dict)
-                    and current.get("v") == rules.version
+                    and current.get("v") == record_version(rules)
                 ):
                     record = current
                     report.skipped += 1
                 else:
                     record = guard_metadata(
-                        text, drop=drop_threshold, flag=flag_threshold, ruleset=rules
+                        text,
+                        title=title,
+                        section=section,
+                        drop=drop_threshold,
+                        flag=flag_threshold,
+                        ruleset=rules,
                     )
                     report.updated += 1
                     if apply:

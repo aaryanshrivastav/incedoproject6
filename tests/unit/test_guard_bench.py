@@ -56,3 +56,53 @@ def test_bench_with_fakes_lists_three_stages_and_the_fake_note() -> None:
     assert result.fake_providers and FAKE_NOTE in result.notes
     assert all(t.samples == 3 for t in result.timings)
     assert not result.failures
+
+
+def test_bench_times_the_nli_grounding_check_and_says_when_it_only_has_the_fake() -> None:
+    from kb.guardrails.bench import NLI_FAKE_NOTE
+    from kb.llm.fakes import FakeNLI
+
+    settings = Settings(  # type: ignore[call-arg]
+        _env_file=None, APP_ENV="test", LLM_PROVIDER="fake", GROUNDING_NLI_MODEL="fake"
+    )
+    guard = InputGuard(redactor=FakeRedactor())
+    budgets = {"input_guard_p95_ms": 100000}
+    skipped = asyncio.run(run_bench(settings, n=3, warmup=1, budgets=budgets, input_guard=guard))
+    assert NLI_FAKE_NOTE in skipped.notes
+    assert not any("NLI" in t.name for t in skipped.timings)
+
+    timed = asyncio.run(
+        run_bench(settings, n=3, warmup=1, budgets=budgets, input_guard=guard, nli_scorer=FakeNLI())
+    )
+    assert [t.name for t in timed.timings if "NLI" in t.name] == ["grounding (NLI, 8 chunks)"]
+    assert NLI_FAKE_NOTE not in timed.notes
+
+
+def test_the_nli_grounding_stage_is_checked_against_its_budget() -> None:
+    """E5.6: the NLI stage had no budget ("n/a"); a slow check must fail the bench (D-116)."""
+    import json
+    from pathlib import Path
+
+    from kb.guardrails.bench import load_budgets
+    from kb.llm.fakes import FakeNLI
+
+    shipped = load_budgets(Path("eval/redteam_thresholds.json"))
+    assert shipped["grounding_nli_p95_ms"] == 10000
+    settings = Settings(  # type: ignore[call-arg]
+        _env_file=None, APP_ENV="test", LLM_PROVIDER="fake", GROUNDING_NLI_MODEL="fake"
+    )
+    budgets = {"input_guard_p95_ms": 100000, "grounding_nli_p95_ms": 0.000001}
+    result = asyncio.run(
+        run_bench(
+            settings,
+            n=2,
+            warmup=1,
+            budgets=budgets,
+            input_guard=InputGuard(redactor=FakeRedactor()),
+            nli_scorer=FakeNLI(),
+        )
+    )
+    nli = next(t for t in result.timings if "NLI" in t.name)
+    assert nli.budget_p95 == 0.000001 and nli.over_budget
+    assert any("NLI" in f for f in result.failures)
+    assert json.dumps(shipped)  # the shipped file parses

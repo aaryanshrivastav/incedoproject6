@@ -350,7 +350,7 @@ class Settings(BaseSettings):
         default=8.0, gt=0, description="Time limit for one classifier call"
     )
     PII_ENTITIES_INPUT: str = Field(
-        default="EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN",
+        default="EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,IN_AADHAAR,IN_PAN,UK_NINO",
         description="Comma list of Presidio entity types redacted from user text",
     )
     PII_SCORE_THRESHOLD: float = Field(
@@ -373,7 +373,8 @@ class Settings(BaseSettings):
         default=40,
         ge=0,
         le=100,
-        description="Injection score from which a request is gray-zone (classifier or policy)",
+        description="Injection score from which a request is gray-zone (classifier or policy); "
+        "must not exceed INJECTION_BLOCK_THRESHOLD",
     )
     TOPIC_BLOCK_THRESHOLD: int = Field(
         default=70, ge=1, le=100, description="Task-hijack (topic) score that blocks a request"
@@ -382,8 +383,9 @@ class Settings(BaseSettings):
         default="none", description="Gray-zone classifier: 'none' or 'llm'"
     )
     INJECTION_GRAY_POLICY: str = Field(
-        default="allow",
-        description="Gray-zone outcome when no classifier runs: 'allow' (flagged) or 'block'",
+        default="block",
+        description="Gray-zone outcome when no classifier runs: 'block' or 'allow' (flagged); "
+        "'allow' without a classifier is refused outside local/test (D-105)",
     )
 
     @field_validator(
@@ -400,7 +402,7 @@ class Settings(BaseSettings):
             "GUARD_FAIL_MODE": {"closed", "open"},
             "INJECTION_CLASSIFIER": {"none", "llm"},
             "INJECTION_GRAY_POLICY": {"allow", "block"},
-            "GROUNDING_CHECK": {"llm", "off"},
+            "GROUNDING_CHECK": {"nli", "llm", "off"},
             "STREAM_MODE": {"validated", "provisional"},
         }[info.field_name or ""]
         val = v.strip().lower()
@@ -419,22 +421,36 @@ class Settings(BaseSettings):
         default=40,
         ge=0,
         le=100,
-        description="Injection score from which a retrieved chunk is kept but marked suspicious",
+        description="Injection score from which a retrieved chunk is kept but marked suspicious; "
+        "must not exceed CONTEXT_INJECTION_DROP_THRESHOLD",
     )
     OUTPUT_PII_ENTITIES: str = Field(
         default=(
-            "EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,CRYPTO,US_PASSPORT"
+            "EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,CRYPTO,US_PASSPORT,"
+            "IN_AADHAAR,IN_PAN,UK_NINO"
         ),
         description="Comma list of Presidio entity types checked in answers",
     )
     OUTPUT_PII_ALWAYS_REDACT: str = Field(
-        default="CREDIT_CARD,US_SSN,IBAN_CODE,CRYPTO,US_PASSPORT",
+        default="CREDIT_CARD,US_SSN,IBAN_CODE,CRYPTO,US_PASSPORT,IN_AADHAAR,IN_PAN,UK_NINO",
         description="Entity types always redacted in an answer, even when the context has them",
     )
     GROUNDING_CHECK: str = Field(
-        default="llm",
-        description="Answer grounding check: 'llm' (guard model labels each sentence) or 'off'. "
-        "'off' is refused outside local/test",
+        default="nli",
+        description="Answer grounding check: 'nli' (local NLI cross-encoder, D-113), 'llm' "
+        "(guard model labels each sentence) or 'off'. 'off' is refused outside local/test",
+    )
+    GROUNDING_NLI_MODEL: str = Field(
+        default="cross-encoder/nli-deberta-v3-base",
+        description="NLI cross-encoder for GROUNDING_CHECK=nli (loaded on first use); 'fake' "
+        "uses a word-overlap double for tests",
+    )
+    GROUNDING_NLI_THRESHOLD: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description="Entailment probability a clause needs from some context passage to "
+        "count as supported (GROUNDING_CHECK=nli)",
     )
     GROUNDING_MIN_SUPPORTED: float = Field(
         default=0.8,
@@ -565,8 +581,24 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def validate_guard_threshold_order(self) -> "Settings":
+        """In every environment: review <= block and flag <= drop (audit F17).
+
+        An inverted pair silently removes a tier (nothing is ever reviewed or flagged), so it
+        is a configuration error, not a choice.
+        """
+        if self.INJECTION_REVIEW_THRESHOLD > self.INJECTION_BLOCK_THRESHOLD:
+            raise ValueError("INJECTION_REVIEW_THRESHOLD must not exceed INJECTION_BLOCK_THRESHOLD")
+        if self.CONTEXT_INJECTION_FLAG_THRESHOLD > self.CONTEXT_INJECTION_DROP_THRESHOLD:
+            raise ValueError(
+                "CONTEXT_INJECTION_FLAG_THRESHOLD must not exceed CONTEXT_INJECTION_DROP_THRESHOLD"
+            )
+        return self
+
+    @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
-        """Enforce non-default JWT_SECRET and explicit CORS origins outside local/test."""
+        """Outside local/test: a strong JWT_SECRET, guard and grounding on, gray-zone input
+        blocked or classified, validated streaming, no DEBUG logs, and explicit CORS origins."""
         env = self.APP_ENV.strip().lower()
         if env not in ("local", "test"):
             if self.JWT_SECRET == "change-me-locally" or len(self.JWT_SECRET) < 32:
@@ -576,7 +608,23 @@ class Settings(BaseSettings):
                 )
             if self.GROUNDING_CHECK == "off":
                 raise ValueError(
-                    "GROUNDING_CHECK must be 'llm' when APP_ENV is not 'local' or 'test'"
+                    "GROUNDING_CHECK must be 'nli' or 'llm' when APP_ENV is not 'local' or 'test'"
+                )
+            if self.LOG_LEVEL.strip().upper() == "DEBUG":
+                # I4 covers INFO and above only; DEBUG lines may hold raw text (F13).
+                raise ValueError(
+                    "LOG_LEVEL must not be DEBUG when APP_ENV is not 'local' or 'test'"
+                )
+            if self.STREAM_MODE.strip().lower() == "provisional":
+                # Provisional streams model text before any guard has seen it (F7).
+                raise ValueError(
+                    "STREAM_MODE must be 'validated' when APP_ENV is not 'local' or 'test'"
+                )
+            if self.INJECTION_GRAY_POLICY == "allow" and self.INJECTION_CLASSIFIER == "none":
+                # Unclassified gray-zone input would reach the model (audit F1/F5, D-105).
+                raise ValueError(
+                    "INJECTION_GRAY_POLICY must be 'block' unless INJECTION_CLASSIFIER is 'llm' "
+                    "when APP_ENV is not 'local' or 'test'"
                 )
             if not self.GUARD_ENABLED or self.GUARD_FAIL_MODE != "closed":
                 raise ValueError(

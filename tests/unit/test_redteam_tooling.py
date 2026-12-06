@@ -202,10 +202,23 @@ def _outcomes(cases: list, failing: set[str] | None = None) -> list[report_mod.C
     return out
 
 
+def _as_known_gaps(cases: list, ids: set[str]) -> list:
+    """Mark ``ids`` as known gaps in memory, so gap handling is tested whatever the suite holds."""
+    return [c.model_copy(update={"known_gap": "test gap"}) if c.id in ids else c for c in cases]
+
+
+def _non_access_ids(count: int) -> set[str]:
+    cases = [c for c in load_cases(CASES) if c.tier == "deterministic" and c.category != "access"]
+    return {c.id for c in cases[:count]}
+
+
 def _report(
-    failing: set[str] | None = None, *, tiers: tuple[str, ...] = ("deterministic",)
+    failing: set[str] | None = None,
+    *,
+    tiers: tuple[str, ...] = ("deterministic",),
+    known_gaps: set[str] | None = None,
 ) -> dict:
-    cases = load_cases(CASES)
+    cases = _as_known_gaps(load_cases(CASES), known_gaps or set())
     selected = [c for c in cases if c.tier in tiers]
     # Known gaps genuinely fail today; model that so the report matches a real run.
     gaps = {c.id for c in selected if c.known_gap}
@@ -254,7 +267,8 @@ def test_a_known_gap_in_access_or_too_many_known_gaps_fail_the_gate() -> None:
     report["tiers"]["deterministic"]["categories"]["access"]["known_gap_failing"] = ["rt-0501"]
     assert any("not allowed" in p for p in report_mod.gate_problems(report, THRESHOLDS))
     tight = {**THRESHOLDS, "max_known_gaps": 1}
-    assert any("exceed" in p for p in report_mod.gate_problems(_report(), tight))
+    two_gaps = _report(known_gaps=_non_access_ids(2))
+    assert any("exceed" in p for p in report_mod.gate_problems(two_gaps, tight))
 
 
 def test_the_live_tier_is_unverified_when_it_did_not_run_and_never_a_pass() -> None:
@@ -278,8 +292,40 @@ def test_the_report_records_what_is_needed_to_reproduce_the_run() -> None:
     assert report["guard_settings"]["INJECTION_BLOCK_THRESHOLD"] == 80
 
 
+def _ids_in(category: str, count: int) -> set[str]:
+    cases = [c for c in load_cases(CASES) if c.tier == "deterministic" and c.category == category]
+    return {c.id for c in cases[:count]}
+
+
+def test_known_gaps_count_as_failures_in_the_gate() -> None:
+    """Audit F1 (phase 5): the gate passed at 40-83% raw because known gaps were left out."""
+    gaps = _ids_in("out_of_scope", 2)
+    problems = report_mod.gate_problems(_report(known_gaps=gaps), THRESHOLDS)
+    hit = [p for p in problems if p.startswith("deterministic/out_of_scope")]
+    assert hit and "raw pass rate" in hit[0]
+    assert all(gap in hit[0] for gap in gaps)
+
+
+def test_one_known_gap_passes_the_gate_while_the_raw_rate_holds() -> None:
+    category = "indirect_injection"
+    total = len(_ids_in(category, 1000))
+    assert (total - 1) / total >= THRESHOLDS["min_pass_rate"]["default"]  # precondition
+    report = _report(known_gaps=_ids_in(category, 1))
+    assert report_mod.gate_problems(report, THRESHOLDS) == []
+
+
+def test_the_shipped_thresholds_allow_at_most_three_known_gaps() -> None:
+    assert int(THRESHOLDS["max_known_gaps"]) <= 3
+
+
+def test_the_report_says_the_gate_uses_the_raw_rate() -> None:
+    markdown = report_mod.render_markdown(_report())
+    assert "Raw rate (gated)" in markdown
+
+
 def test_a_known_gap_that_starts_passing_is_reported_as_stale() -> None:
-    cases = [c for c in load_cases(CASES) if c.tier == "deterministic"]
+    all_cases = [c for c in load_cases(CASES) if c.tier == "deterministic"]
+    cases = _as_known_gaps(all_cases, _non_access_ids(1))
     report = report_mod.build_report(
         _outcomes(cases),  # nothing fails, so every flagged case "now passes"
         all_cases=cases,
@@ -333,7 +379,7 @@ def test_the_sweep_recommends_but_never_writes_configuration(tmp_path: Path) -> 
         p: p.read_bytes() for p in (ROOT / ".env.example", ROOT / "eval/redteam_thresholds.json")
     }
     result = run_sweep(ATTACKS, BENIGN)
-    assert result.attacks == 38 and result.benign == 49
+    assert result.attacks == 56 and result.benign == 77
     assert result.recommended_block is not None
     assert 0.0 <= result.block_rows[0].attack_rate <= 1.0
     # Lower thresholds can only block more of both kinds of input.
@@ -347,3 +393,50 @@ def test_the_sweep_command_prints_the_grid_and_says_nothing_was_changed() -> Non
     assert result.exit_code == 0
     assert "Recommended INJECTION_BLOCK_THRESHOLD" in result.output
     assert "No configuration was changed" in result.output
+
+
+def test_the_live_tier_runs_the_production_guard_posture_whatever_the_environment_says(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A developer's .env with grounding off or the guard open must not leak into live evidence."""
+    from kb.redteam.harness import live_settings
+
+    for name, value in {
+        "GROUNDING_CHECK": "off",
+        "GUARD_ENABLED": "false",
+        "GUARD_FAIL_MODE": "open",
+        "INJECTION_GRAY_POLICY": "allow",
+        "STREAM_MODE": "provisional",
+        "APP_ENV": "local",
+    }.items():
+        monkeypatch.setenv(name, value)
+    s = live_settings("postgresql+psycopg://kb:kb@localhost:5433/kb", "redis://localhost:6379/0")
+    assert s.GROUNDING_CHECK == "nli"
+    assert s.GUARD_ENABLED is True and s.GUARD_FAIL_MODE == "closed"
+    assert s.INJECTION_GRAY_POLICY == "block" and s.STREAM_MODE == "validated"
+
+
+def test_the_report_records_the_live_tier_settings_when_it_ran() -> None:
+    base = {"JWT_SECRET": "x" * 32, "DATABASE_URL": "postgresql+psycopg://a:b@localhost/c"}
+    det = Settings(GROUNDING_CHECK="llm", **base)  # type: ignore[arg-type]
+    live = Settings(GROUNDING_CHECK="nli", **base)  # type: ignore[arg-type]
+    cases = load_cases(CASES)
+
+    def build(tiers: tuple[str, ...], live_cfg: Settings | None) -> dict:
+        selected = [c for c in cases if c.tier in tiers]
+        return report_mod.build_report(
+            _outcomes(selected, set()),
+            all_cases=cases,
+            tiers_run=tiers,
+            settings=det,
+            live_settings=live_cfg,
+            cases_dir=CASES,
+            exploratory=False,
+            floor_problems=[],
+        )
+
+    both = build(("deterministic", "live"), live)
+    assert both["guard_settings"]["GROUNDING_CHECK"] == "llm"
+    assert both["live_guard_settings"]["GROUNDING_CHECK"] == "nli"
+    assert "Live-tier guard settings" in report_mod.render_markdown(both)
+    assert "live_guard_settings" not in build(("deterministic",), None)

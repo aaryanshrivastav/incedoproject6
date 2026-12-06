@@ -106,3 +106,40 @@ async def test_a_blocked_question_streams_meta_with_the_mode_and_a_final_only(
     assert _names(events) == ["meta", "final"]
     assert events[0][1]["stream_mode"] == "validated"
     assert events[1][1]["guardrail_action"] == "blocked"
+
+
+async def _ask_json(env: _Env, question: str) -> dict[str, Any]:
+    async with env.client as client:
+        resp = await client.post(env.url(), json={"question": question}, headers=env.headers)
+        assert resp.status_code == 200, resp.text
+        body: dict[str, Any] = resp.json()
+        detail = await client.get(
+            f"/v1/conversations/{body['conversation_id']}", headers=env.headers
+        )
+    assert detail.status_code == 200, detail.text
+    body["_stored"] = detail.json()["messages"][-1]
+    return body
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_input_and_output_blocks_look_the_same_to_the_client(
+    db_session: AsyncSession,
+) -> None:
+    """Audit F20: prompt_version and usage told an input block from an output block."""
+    env = await _setup(db_session)
+    input_block = await _ask_json(env, INJECTION)
+
+    env = await _setup(db_session)
+    env.app.state.rag_service.output_guard = OutputGuard(
+        redactor=FakeRedactor(), always_redact=frozenset(), moderator=BlockingModerator()
+    )
+    output_block = await _ask_json(env, "What is the parental leave policy?")
+
+    for body in (input_block, output_block):
+        assert body["guardrail_action"] == "blocked"
+        assert body["refusal_reason"] == "policy_blocked"
+    shape = ("prompt_version", "usage")
+    assert {k: input_block[k] for k in shape} == {k: output_block[k] for k in shape}
+    assert output_block["usage"]["total_tokens"] == 0
+    assert input_block["_stored"]["prompt_version"] == output_block["_stored"]["prompt_version"]

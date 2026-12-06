@@ -34,6 +34,7 @@ from kb.evaluation.metrics.behavior import (
 from kb.evaluation.metrics.judge import ItemJudgeResults, JudgeMetric
 from kb.evaluation.metrics.retrieval import compute_item_retrieval_metrics
 from kb.evaluation.resolve import resolve_item
+from kb.guardrails.grounding import PROMPT_VERSION as GROUNDING_PROMPT_VERSION
 from kb.guardrails.input_guard import InputGuard, blocked_answer
 from kb.rag.factory import pipeline_configs
 from kb.rag.service import RagService, RagTrace
@@ -174,12 +175,14 @@ def compute_eval_config_hash(
 
 
 def guard_eval_config(settings: Settings, guard_llm_model: str) -> dict[str, Any]:
-    """What identifies the guards in an eval run: rules version, thresholds, guard model (D-097)."""
+    """What identifies the guards in an eval run: rules, thresholds, models, PII (D-097, F24)."""
     from kb.guardrails.injection import default_ruleset
+    from kb.guardrails.output_topic import default_output_topic_ruleset
 
     return {
         "enabled": True,
         "rules_version": default_ruleset().version,
+        "output_topic_rules_version": default_output_topic_ruleset().version,
         "input_block_threshold": settings.INJECTION_BLOCK_THRESHOLD,
         "input_review_threshold": settings.INJECTION_REVIEW_THRESHOLD,
         "topic_block_threshold": settings.TOPIC_BLOCK_THRESHOLD,
@@ -189,7 +192,21 @@ def guard_eval_config(settings: Settings, guard_llm_model: str) -> dict[str, Any
         "context_flag_threshold": settings.CONTEXT_INJECTION_FLAG_THRESHOLD,
         "grounding_check": settings.GROUNDING_CHECK,
         "grounding_min_supported": settings.GROUNDING_MIN_SUPPORTED,
+        "grounding_nli_model": settings.GROUNDING_NLI_MODEL,
+        "grounding_nli_threshold": settings.GROUNDING_NLI_THRESHOLD,
+        "grounding_prompt_version": GROUNDING_PROMPT_VERSION,
         "guard_llm_model": guard_llm_model,
+        # PII handling and the leak check change answers too (audit F24). The allowlist can
+        # hold real addresses, so only its digest is recorded.
+        "pii_entities_input": settings.PII_ENTITIES_INPUT,
+        "output_pii_entities": settings.OUTPUT_PII_ENTITIES,
+        "output_pii_always_redact": settings.OUTPUT_PII_ALWAYS_REDACT,
+        "pii_score_threshold": settings.PII_SCORE_THRESHOLD,
+        "pii_allowlist_sha256": hashlib.sha256(settings.PII_ALLOWLIST.encode("utf-8")).hexdigest()[
+            :16
+        ],
+        "pii_spacy_model": settings.PII_SPACY_MODEL,
+        "prompt_overlap_max": settings.PROMPT_OVERLAP_MAX,
     }
 
 

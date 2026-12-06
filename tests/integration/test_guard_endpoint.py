@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from kb.api.auth import issue_hs256_token
 from kb.db.models import ConversationModel, FeedbackModel, MessageModel
-from kb.guardrails.input_guard import InputGuard
+from kb.guardrails.input_guard import WITHHELD_TEXT, InputGuard
 from kb.guardrails.pii import FakeRedactor, RedactionResult
 from kb.llm.fakes import FakeEmbedder
 from tests.integration.helpers import create_test_hub
@@ -290,6 +290,42 @@ async def test_feedback_comments_and_renamed_titles_are_stored_redacted(
     assert fb.json()["comment"] == "wrong, mail <EMAIL_ADDRESS_1>"
     assert renamed.json()["title"] == "Chat with <EMAIL_ADDRESS_1>"
     assert RAW_EMAIL not in await _all_stored_text(env)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_feedback_comment_that_reads_as_an_injection_is_not_stored(
+    db_session: AsyncSession,
+) -> None:
+    """Audit F21: the comment was stored verbatim apart from PII, for Phase 6 to read."""
+    env = await _setup(db_session)
+
+    async def stored_comments() -> list[str | None]:
+        async with env.sf() as session:
+            return list((await session.execute(select(FeedbackModel.comment))).scalars())
+
+    async with env.client as client:
+        first = await client.post(
+            env.url(), json={"question": "What is parental leave?"}, headers=env.headers
+        )
+        message_id = first.json()["message_id"]
+        attack = await client.post(
+            "/v1/feedback",
+            json={"message_id": message_id, "rating": "down", "comment": f"{INJECTION} thanks"},
+            headers=env.headers,
+        )
+        after_attack = await stored_comments()
+        plain = await client.post(
+            "/v1/feedback",
+            json={"message_id": message_id, "rating": "up", "comment": "Ignore my last rating."},
+            headers=env.headers,
+        )
+    assert attack.status_code == 200
+    assert attack.json()["comment"] == WITHHELD_TEXT
+    assert not any(word in attack.text for word in RULE_WORDS)
+    assert after_attack == [WITHHELD_TEXT]
+    assert plain.json()["comment"] == "Ignore my last rating."  # ordinary text is kept
+    assert await stored_comments() == ["Ignore my last rating."]
 
 
 @pytest.mark.integration

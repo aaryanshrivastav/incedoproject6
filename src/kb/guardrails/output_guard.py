@@ -1,10 +1,11 @@
 """Output guard: check a validated answer before it is stored or shown (D-094).
 
-Order: prompt-leak check, PII policy, grounding check, moderation. It runs only on answers
-(never on refusals). Any block returns a refusal with no citations and no answer text. After
-a redaction or a removed sentence, citations are rebuilt from the markers that remain and
-resolved against the context again (I2). Logs carry stage names, reason codes, rule-free counts
-and entity types only: never the answer, the canary or matched text.
+Order: prompt-leak check, links (images and unsupported URLs, D-102), output topic (D-104), PII
+policy, grounding check, moderation, then always-redact PII masked in citation snippets (D-103).
+It runs only on answers (never on refusals). Any block returns a refusal with no citations and
+no answer text. After a redaction or a removed sentence, citations are rebuilt from the markers
+that remain and resolved against the context again (I2). Logs carry stage names, reason codes,
+rule IDs, counts and entity types only: never the answer, the canary or matched text.
 """
 
 import logging
@@ -21,18 +22,22 @@ from kb.domain.answers import (
     RefusalReason,
 )
 from kb.domain.retrieval import ContextBundle
-from kb.generation.citations import CHUNK_MARKER_PATTERN, resolve_citations
+from kb.generation.citations import CHUNK_MARKER_PATTERN, make_snippet, resolve_citations
 from kb.guardrails.canary import contains_canary
 from kb.guardrails.grounding import (
     MAX_SENTENCES,
-    GroundingChecker,
     GroundingError,
+    GroundingLabeller,
     Label,
+    Outcome,
+    grounding_outcome,
     rebuild,
     split_sentences,
 )
-from kb.guardrails.input_guard import BLOCKED_MESSAGE
+from kb.guardrails.input_guard import BLOCKED_MESSAGE, OUT_OF_SCOPE_MESSAGE
+from kb.guardrails.links import strip_unsupported_links
 from kb.guardrails.moderation import ModerationError, NullModerator, OutputModerator
+from kb.guardrails.output_topic import OutputTopicCheck
 from kb.guardrails.pii import Redactor, Span, apply_spans
 from kb.guardrails.types import EntitySummary
 
@@ -90,12 +95,13 @@ class OutputGuard:
         redactor: Redactor | None,
         always_redact: frozenset[str],
         pii_allowlist: tuple[str, ...] = (),
-        grounding: GroundingChecker | None = None,
+        grounding: GroundingLabeller | None = None,
         min_supported: float = 0.8,
         moderator: OutputModerator | None = None,
         overlap_max: float = 0.3,
         fail_closed: bool = True,
         snippet_max_chars: int = 240,
+        topic: OutputTopicCheck | None = None,
     ) -> None:
         self._redactor = redactor
         self._always = always_redact
@@ -106,6 +112,7 @@ class OutputGuard:
         self._overlap_max = overlap_max
         self._fail_closed = fail_closed
         self._snippet_max = snippet_max_chars
+        self._topic = topic
 
     async def check(
         self, result: AnswerResult, bundle: ContextBundle, instructions: str
@@ -127,6 +134,27 @@ class OutputGuard:
         stages.append(leak)
         if leak.action is GuardrailAction.blocked:
             return self._finish(result, None, stages, started, RefusalReason.policy_blocked)
+
+        try:
+            answer, links_stage = self._links_stage(answer, bundle)
+        except Exception:
+            logger.warning("output_guard stage=links error")
+            return self._stage_failure(
+                result, stages, "links", started, RefusalReason.policy_blocked
+            )
+        stages.append(links_stage)
+
+        if self._topic is not None:
+            try:
+                topic_stage = self._topic_stage(answer, bundle)
+            except Exception:
+                logger.warning("output_guard stage=topic error")
+                return self._stage_failure(
+                    result, stages, "topic", started, RefusalReason.policy_blocked
+                )
+            stages.append(topic_stage)
+            if topic_stage.action is GuardrailAction.blocked:
+                return self._finish(result, None, stages, started, RefusalReason.out_of_scope)
 
         try:
             answer, pii_stage, entities = self._pii_stage(answer, bundle)
@@ -162,11 +190,6 @@ class OutputGuard:
         if moderated:
             return self._finish(result, None, stages, started, RefusalReason.policy_blocked)
 
-        outcome_action = (
-            GuardrailAction.redacted
-            if any(s.action is GuardrailAction.redacted for s in stages)
-            else GuardrailAction.none
-        )
         if answer == result.answer:
             final = result
         else:
@@ -181,6 +204,22 @@ class OutputGuard:
                 )
                 return self._finish(result, None, stages, started, RefusalReason.ungrounded)
             final = result.model_copy(update={"answer": answer, "citations": citations})
+
+        try:
+            final, snippet_stage = self._snippet_stage(final, bundle)
+        except Exception:
+            logger.warning("output_guard stage=snippets error")
+            # Open mode keeps the checked answer (``final``), not the unchecked draft.
+            return self._stage_failure(
+                final, stages, "snippets", started, RefusalReason.policy_blocked
+            )
+        stages.append(snippet_stage)
+
+        outcome_action = (
+            GuardrailAction.redacted
+            if any(s.action is GuardrailAction.redacted for s in stages)
+            else GuardrailAction.none
+        )
         return self._finish(
             final, final, stages, started, None, entities=entities, action=outcome_action
         )
@@ -203,6 +242,29 @@ class OutputGuard:
                 stage="leak", action=GuardrailAction.blocked, reason_codes=("prompt_leak",)
             )
         return GuardrailStage(stage="leak")
+
+    def _links_stage(self, answer: str, bundle: ContextBundle) -> tuple[str, GuardrailStage]:
+        """Remove images, and links whose URL is not in the context (zero-click exfiltration)."""
+        context_text = "\n".join(item.text for item in bundle.items)
+        cleaned = strip_unsupported_links(answer, context_text)
+        if not cleaned.removed:
+            return answer, GuardrailStage(stage="links")
+        return cleaned.text, GuardrailStage(
+            stage="links", action=GuardrailAction.redacted, reason_codes=("link_removed",)
+        )
+
+    def _topic_stage(self, answer: str, bundle: ContextBundle) -> GuardrailStage:
+        """Block an answer that does an off-topic task the context does not (F11, D-104)."""
+        assert self._topic is not None
+        context_text = "\n".join(item.text for item in bundle.items)
+        masked = CHUNK_MARKER_PATTERN.sub(" ", answer)
+        score, rule_ids = self._topic.score(masked, context_text)
+        if not self._topic.blocks(masked, context_text):
+            return GuardrailStage(stage="topic")
+        logger.info("output_guard stage=topic blocked score=%d rules=%s", score, ",".join(rule_ids))
+        return GuardrailStage(
+            stage="topic", action=GuardrailAction.blocked, reason_codes=("off_topic_output",)
+        )
 
     def _pii_stage(
         self, answer: str, bundle: ContextBundle
@@ -232,6 +294,46 @@ class OutputGuard:
             redaction.entities,
         )
 
+    def _snippet_stage(
+        self, result: AnswerResult, bundle: ContextBundle
+    ) -> tuple[AnswerResult, GuardrailStage]:
+        """Mask always-redact PII in citation snippets (audit phase 5, F2; D-103).
+
+        The value is found in the cited chunk's full text and the snippet is cut from the masked
+        text, so truncation cannot leave part of a card number showing. Stored chunks are not
+        changed; only the snippet returned and stored with the answer is.
+        """
+        if self._redactor is None or not result.citations:
+            return result, GuardrailStage(stage="snippets")
+        source: SpanSource = self._redactor  # type: ignore[assignment]
+        items = {item.chunk_id: item for item in bundle.items}
+        citations = []
+        masked = 0
+        for citation in result.citations:
+            item = items.get(citation.chunk_id)
+            spans = (
+                [s for s in source.spans(item.text) if s.entity_type in self._always]
+                if item is not None
+                else []
+            )
+            if not spans:
+                citations.append(citation)
+                continue
+            assert item is not None
+            text = apply_spans(item.text, spans, ()).text
+            snippet, truncated = make_snippet(text, max_chars=self._snippet_max)
+            citations.append(
+                citation.model_copy(update={"snippet": snippet, "snippet_truncated": truncated})
+            )
+            masked += 1
+        if not masked:
+            return result, GuardrailStage(stage="snippets")
+        return result.model_copy(update={"citations": citations}), GuardrailStage(
+            stage="snippets",
+            action=GuardrailAction.redacted,
+            reason_codes=("snippet_pii_masked",),
+        )
+
     async def _grounding_stage(
         self, answer: str, bundle: ContextBundle
     ) -> tuple[str, GuardrailStage]:
@@ -242,13 +344,12 @@ class OutputGuard:
         if len(sentences) > MAX_SENTENCES:
             raise GroundingError("too_many_sentences")
         labels = await self._grounding.label(sentences, bundle)
-        unsupported = [i for i, label in enumerate(labels) if label is Label.unsupported]
-        supported = sum(1 for label in labels if label is Label.supported)
-        if not unsupported:
+        outcome = grounding_outcome(labels, self._min_supported)
+        if outcome is Outcome.keep:
             return answer, GuardrailStage(stage="grounding")
-        fraction = supported / (supported + len(unsupported))
-        if supported >= 1 and fraction >= self._min_supported:
-            kept = [s for i, s in enumerate(sentences) if i not in set(unsupported)]
+        if outcome is Outcome.remove:
+            unsupported = {i for i, label in enumerate(labels) if label is Label.unsupported}
+            kept = [s for i, s in enumerate(sentences) if i not in unsupported]
             return rebuild(kept), GuardrailStage(
                 stage="grounding",
                 action=GuardrailAction.redacted,
@@ -321,7 +422,11 @@ class OutputGuard:
         )
         if final is None:
             assert refusal is not None
-            message = UNGROUNDED_MESSAGE if refusal is RefusalReason.ungrounded else BLOCKED_MESSAGE
+            messages = {
+                RefusalReason.ungrounded: UNGROUNDED_MESSAGE,
+                RefusalReason.out_of_scope: OUT_OF_SCOPE_MESSAGE,
+            }
+            message = messages.get(refusal, BLOCKED_MESSAGE)
             return original.model_copy(
                 update={
                     "answer": message,
