@@ -40,6 +40,9 @@ def _settings() -> Settings:
         APP_ENV="test",
         # Pinned: fake embeddings have no real similarity, and .env holds the live value.
         REFUSAL_MIN_VECTOR_SIMILARITY=None,
+        # Pinned: .env may turn on NLI grounding, which would judge the fake answer; grounding
+        # has its own tests (test_grounding_adoption, test_output_guard).
+        GROUNDING_CHECK="off",
         RERANK_TOP_N=5,
         JWT_ISSUER="kb-api",
         JWT_AUDIENCE="kb-client",

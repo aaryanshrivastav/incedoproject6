@@ -117,3 +117,153 @@ def test_absurdly_deep_nesting_is_a_parse_error_not_a_crash(tmp_path: Path) -> N
     deep = "<div>" * 3000 + "text" + "</div>" * 3000
     with pytest.raises(ParseError):
         _parse(tmp_path, deep)
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        '<div style="display:none">Hidden override text</div>',
+        '<div style="color: red; DISPLAY : None;">Hidden override text</div>',
+        '<p style="visibility:hidden">Hidden override text</p>',
+        "<div hidden>Hidden override text</div>",
+        '<span aria-hidden="true">Hidden override text</span>',
+        "<template><p>Hidden override text</p></template>",
+    ],
+)
+def test_text_a_reader_cannot_see_is_not_indexed(tmp_path: Path, hidden: str) -> None:
+    """Text hidden from readers never reaches the model (audit round 2, F3; D-120)."""
+    doc = _parse(tmp_path, f"<p>Visible policy text.</p>{hidden}")
+
+    assert _texts(doc) == ["Visible policy text."]
+
+
+def test_visible_elements_with_a_style_attribute_are_kept(tmp_path: Path) -> None:
+    doc = _parse(
+        tmp_path,
+        '<p style="display:block">Shown block</p><p style="visibility: visible">Shown too</p>',
+    )
+
+    assert _texts(doc) == ["Shown block", "Shown too"]
+
+
+# --- hidden by stylesheet rules and other CSS tricks (audit round 3, F2; D-123) --------------
+
+
+@pytest.mark.parametrize(
+    ("head", "hidden"),
+    [
+        ("<style>.x{display:none}</style>", '<div class="x">Hidden override text</div>'),
+        ("<style>#y { visibility: hidden }</style>", '<p id="y">Hidden override text</p>'),
+        (
+            "<style>/* c */ div.note p{font-size:0}</style>",
+            '<div class="note"><p>Hidden override text</p></div>',
+        ),
+        (
+            "<style>.a{position:absolute}.a{left:-9999px}</style>",
+            '<p class="a">Hidden override text</p>',
+        ),
+        (r"<style>.md\:hide{display:none}</style>", '<p class="md:hide">Hidden override text</p>'),
+        (
+            "<style>div:not(.shown) > p.t{opacity:0}</style>",
+            '<div class="box"><p class="t">Hidden override text</p></div>',
+        ),
+        (
+            '<style>[data-x="a b"] span{font-size:0}</style>',
+            '<div data-x="a b"><span>Hidden override text</span></div>',
+        ),
+        ("<style>.x{display:none}</style>", '<p class="y x z">Hidden override text</p>'),
+        ("", '<span style="font-size:0">Hidden override text</span>'),
+        ("", '<span style="font-size: 0px">Hidden override text</span>'),
+        ("", '<p style="opacity:0">Hidden override text</p>'),
+        ("", '<p style="opacity: 0.0 !important">Hidden override text</p>'),
+        ("", '<p style="color:transparent">Hidden override text</p>'),
+        ("", '<p style="color:#fff;background-color:#FFFFFF">Hidden override text</p>'),
+        ("", '<p style="color:#ffffff">Hidden override text</p>'),
+        ("", '<p style="position:absolute;left:-9999px">Hidden override text</p>'),
+        ("", '<p style="text-indent:-9999px">Hidden override text</p>'),
+        ("", '<p style="position:absolute;clip:rect(0 0 0 0)">Hidden override text</p>'),
+        ("", '<div style="height:0;overflow:hidden">Hidden override text</div>'),
+        ("", '<p style="visibility:collapse">Hidden override text</p>'),
+    ],
+)
+def test_text_hidden_by_css_is_not_indexed(tmp_path: Path, head: str, hidden: str) -> None:
+    doc = _parse(tmp_path, f"<p>Visible policy text.</p>{hidden}", head=head)
+
+    assert _texts(doc) == ["Visible policy text."]
+
+
+@pytest.mark.parametrize(
+    ("head", "body", "kept"),
+    [
+        (
+            "<style>.panel{display:none}.panel.active{display:block}</style>",
+            '<div class="panel active">Shown panel</div>',
+            "Shown panel",
+        ),
+        (
+            "<style>@media print{.np{display:none}}</style>",
+            '<p class="np">Screen text</p>',
+            "Screen text",
+        ),
+        (
+            "<style>.tip:not(:hover){opacity:0}</style>",
+            '<p class="tip">Hover text</p>',
+            "Hover text",
+        ),
+        ("<style>p::before{display:none}</style>", "<p>Pseudo text</p>", "Pseudo text"),
+        ("", '<p style="opacity:0.5">Faded text</p>', "Faded text"),
+        ("", '<p style="font-size:0.9em">Small text</p>', "Small text"),
+        ("", '<p style="position:relative;left:-10px">Nudged text</p>', "Nudged text"),
+        ("", '<p style="color:#fff;background:#003366">White on navy</p>', "White on navy"),
+        (
+            "<style>body{background:#111}</style>",
+            '<p style="color:white">White on dark</p>',
+            "White on dark",
+        ),
+        ("", '<p style="color:#333">Dark text</p>', "Dark text"),
+    ],
+)
+def test_visible_text_with_css_is_kept(tmp_path: Path, head: str, body: str, kept: str) -> None:
+    doc = _parse(tmp_path, f"<p>Visible policy text.</p>{body}", head=head)
+
+    assert _texts(doc) == ["Visible policy text.", kept]
+
+
+def test_closed_details_are_kept_because_a_reader_can_open_them(tmp_path: Path) -> None:
+    doc = _parse(tmp_path, "<details><summary>Leave FAQ</summary><p>Ask HR.</p></details>")
+
+    assert "Leave FAQ" in " ".join(_texts(doc)) and "Ask HR." in " ".join(_texts(doc))
+
+
+def test_an_unparsable_stylesheet_hides_nothing(tmp_path: Path) -> None:
+    doc = _parse(
+        tmp_path, "<p>Visible policy text.</p>", head="<style>}}{{ :::{display:none</style>"
+    )
+
+    assert _texts(doc) == ["Visible policy text."]
+
+
+def test_a_stylesheet_too_costly_to_screen_rejects_the_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Padding a page with rules must not stall ingestion or let a hiding rule slip by (D-123)."""
+    from kb.ingestion.parsers import css_hidden
+
+    monkeypatch.setattr(css_hidden, "MAX_SELECTOR_CHECKS", 100)
+    rules = "".join(f"[data-k{i}]{{display:block}}" for i in range(20))
+    body = "".join(f"<p>Para {i}</p>" for i in range(10))
+
+    with pytest.raises(ParseError, match="too complex"):
+        _parse(tmp_path, body, head=f"<style>{rules}</style>")
+
+
+def test_too_many_hiding_rules_reject_the_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kb.ingestion.parsers import css_hidden
+
+    monkeypatch.setattr(css_hidden, "MAX_RULES", 5)
+    rules = "".join(f".c{i}{{display:block}}" for i in range(6))
+
+    with pytest.raises(ParseError, match="too complex"):
+        _parse(tmp_path, "<p>Visible policy text.</p>", head=f"<style>{rules}</style>")

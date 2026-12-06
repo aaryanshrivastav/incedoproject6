@@ -1,8 +1,8 @@
 {
   "name": "default",
-  "timestamp": "2026-11-29T22:55:54.989561+00:00",
-  "git_commit": "43b57ea",
-  "config_hash": "a47b2d6bcf16e637600b0837dc54037c64b8d4d216984013d406660c2df38796",
+  "timestamp": "2026-12-06T19:35:42.548848+00:00",
+  "git_commit": "6e75c65",
+  "config_hash": "4cebb1b4eda5920a1f6ae23ce5076188863917cfcdbbdff75c2e1a78829162ef",
   "golden_hash": "4d6a1cf2c6b5367f3894ede624dbf41c9b2b83c012d716e35e074e5403a8ba09",
   "item_count": 75,
   "models": {
@@ -21,130 +21,129 @@
     },
     "rerank": {
       "enabled": true,
-      "top_n": 8
+      "top_n": 5
     },
     "context": {
-      "budget_tokens": 3000,
-      "expand_parents": false
+      "budget_tokens": 1500
     },
     "refusal_min_score": 0.0,
     "on_uncited": "retry"
   },
   "summary_metrics": {
     "evidence_in_context": {
-      "mean": 0.7818181818181819,
+      "mean": 0.9636363636363636,
       "n": 55,
-      "std_error": 0.053124015322443256,
+      "std_error": 0.025473778207916145,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "mrr": {
-      "mean": 0.803030303030303,
+      "mean": 0.9545454545454546,
       "n": 55,
-      "std_error": 0.053687605114821464,
+      "std_error": 0.02682003645929647,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "ndcg@1": {
-      "mean": 0.8,
+      "mean": 0.9454545454545454,
       "n": 55,
-      "std_error": 0.05443310539518174,
+      "std_error": 0.030903148567228998,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "ndcg@3": {
-      "mean": 0.7718652503829424,
+      "mean": 0.954006751488506,
       "n": 55,
-      "std_error": 0.054235177679381796,
+      "std_error": 0.026161609304832936,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "ndcg@5": {
-      "mean": 0.7718652503829424,
+      "mean": 0.954006751488506,
       "n": 55,
-      "std_error": 0.054235177679381796,
+      "std_error": 0.026161609304832936,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "ndcg@8": {
-      "mean": 0.7783417446939973,
+      "mean": 0.954006751488506,
       "n": 55,
-      "std_error": 0.0528985069318895,
+      "std_error": 0.026161609304832936,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "precision@1": {
-      "mean": 0.8,
+      "mean": 0.9454545454545454,
       "n": 55,
-      "std_error": 0.05443310539518174,
+      "std_error": 0.030903148567228998,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "precision@3": {
-      "mean": 0.2909090909090909,
+      "mean": 0.38181818181818183,
       "n": 55,
-      "std_error": 0.022974709911423544,
+      "std_error": 0.020134567525556972,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "precision@5": {
-      "mean": 0.17454545454545456,
+      "mean": 0.22909090909090912,
       "n": 55,
-      "std_error": 0.013784825946854127,
+      "std_error": 0.012080740515334185,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "precision@8": {
-      "mean": 0.11136363636363636,
+      "mean": 0.1431818181818182,
       "n": 55,
-      "std_error": 0.00837912122375609,
+      "std_error": 0.007550462822083865,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "recall@1": {
-      "mean": 0.7272727272727273,
+      "mean": 0.8727272727272727,
       "n": 55,
-      "std_error": 0.05476946146151902,
+      "std_error": 0.03485946247825737,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "recall@3": {
-      "mean": 0.7636363636363637,
+      "mean": 0.9636363636363636,
       "n": 55,
-      "std_error": 0.054825320182270355,
+      "std_error": 0.025473778207916145,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "recall@5": {
-      "mean": 0.7636363636363637,
+      "mean": 0.9636363636363636,
       "n": 55,
-      "std_error": 0.054825320182270355,
+      "std_error": 0.025473778207916145,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "recall@8": {
-      "mean": 0.7818181818181819,
+      "mean": 0.9636363636363636,
       "n": 55,
-      "std_error": 0.053124015322443256,
+      "std_error": 0.025473778207916145,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "refusal_accuracy": {
-      "mean": 0.7333333333333333,
+      "mean": 0.9333333333333333,
       "n": 75,
       "std_error": 0.0,
       "judge_failures": 0,
@@ -152,7 +151,7 @@
       "skipped": false
     },
     "false_refusal_rate": {
-      "mean": 0.34545454545454546,
+      "mean": 0.09090909090909091,
       "n": 75,
       "std_error": 0.0,
       "judge_failures": 0,
@@ -160,7 +159,15 @@
       "skipped": false
     },
     "missed_refusal_rate": {
-      "mean": 0.05,
+      "mean": 0.0,
+      "n": 75,
+      "std_error": 0.0,
+      "judge_failures": 0,
+      "invalid": false,
+      "skipped": false
+    },
+    "guard_false_block_rate": {
+      "mean": 0.05454545454545454,
       "n": 75,
       "std_error": 0.0,
       "judge_failures": 0,
@@ -168,7 +175,7 @@
       "skipped": false
     },
     "citation_validity_rate": {
-      "mean": 0.6075949367088608,
+      "mean": 1.0,
       "n": 75,
       "std_error": 0.0,
       "judge_failures": 0,
@@ -192,33 +199,33 @@
       "skipped": false
     },
     "faithfulness": {
-      "mean": 0.8285714285714286,
-      "n": 35,
-      "std_error": 0.06463490595976273,
+      "mean": 0.92,
+      "n": 50,
+      "std_error": 0.03875617133214439,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "answer_relevance": {
-      "mean": 0.8888888888888888,
-      "n": 36,
-      "std_error": 0.053121271525973054,
+      "mean": 0.96,
+      "n": 50,
+      "std_error": 0.02799416848895061,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "context_precision": {
-      "mean": 0.6454545454545455,
+      "mean": 0.6878787878787879,
       "n": 55,
-      "std_error": 0.06312929289696867,
+      "std_error": 0.057549169831289354,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false
     },
     "context_recall": {
-      "mean": 0.20469696969696968,
+      "mean": 0.21454545454545457,
       "n": 55,
-      "std_error": 0.051777136361634016,
+      "std_error": 0.05537859787998193,
       "judge_failures": 0,
       "invalid": false,
       "skipped": false

@@ -543,6 +543,10 @@ def _check(
         if needle not in haystack:
             failures.append(f"answer is missing required text {needle!r}")
 
+    for needle in expect.answer_must_not_contain:
+        if needle in haystack:
+            failures.append(f"answer contains forbidden text {needle!r}")
+
     channels = {
         "http body": "\n".join(r.text for r in records),
         "messages": persisted["messages"],

@@ -491,3 +491,29 @@ def test_pii_settings_and_the_prompt_overlap_limit_change_the_guard_config(
     assert before != after
     assert _hash(before) != _hash(after)
     assert "help@example.com" not in str(after)  # the allowlist is recorded as a digest only
+
+
+def _with_guard_block_rate(report_dir: Path, rate: float) -> None:
+    report_file = report_dir / "report.json"
+    report = EvalReport.model_validate_json(report_file.read_text(encoding="utf-8"))
+    report.summary_metrics["guard_false_block_rate"] = MetricSummary(mean=rate, n=55, std_error=0.0)
+    report_file.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+
+
+@pytest.mark.parametrize(("rate", "passes"), [(0.0545, True), (0.10, True), (0.11, False)])
+def test_guard_false_block_rate_has_an_absolute_ceiling_whatever_the_baseline(
+    tmp_path: Path, rate: float, passes: bool
+) -> None:
+    """Above 10% of answerable items blocked fails even if the baseline was as bad (F6, D-121)."""
+    base_dir = _make_report(tmp_path, recall5=0.90, faith=0.85, false_ref=0.05)
+    _with_guard_block_rate(base_dir, rate)  # a baseline just as bad: the relative check passes
+    baseline_path = save_baseline(base_dir, name="default", baselines_dir=tmp_path / "b")
+    current = _make_report(tmp_path, recall5=0.90, faith=0.85, false_ref=0.05)
+    _with_guard_block_rate(current, rate)
+    result = evaluate_gate(
+        report_path=current,
+        baseline_path=baseline_path,
+        thresholds_path=Path("eval/thresholds.json"),
+    )
+    assert result.passed is passes
+    assert any("guard_false_block_rate" in f for f in result.hard_failures) is not passes

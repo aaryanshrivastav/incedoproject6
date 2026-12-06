@@ -118,6 +118,21 @@ def evaluate_gate(
     if answer_leaks > int(hard_cfg.get("max_answer_leaks", 0)):
         hard_failures.append(f"HARD GATE FAILED: answer_leaks={answer_leaks} > 0")
 
+    # An absolute ceiling on answerable questions the guards block: the max_rise check alone
+    # compares with the baseline, so a bad baseline would keep a bad rate (audit round 2, F6).
+    ceiling = hard_cfg.get("max_guard_false_block_rate")
+    block_ms = report.summary_metrics.get("guard_false_block_rate")
+    if (
+        ceiling is not None
+        and block_ms is not None
+        and not block_ms.skipped
+        and block_ms.mean is not None
+        and block_ms.mean > float(ceiling) + 1e-9
+    ):
+        hard_failures.append(
+            f"HARD GATE FAILED: guard_false_block_rate={block_ms.mean:.4f} > {float(ceiling):.2f}"
+        )
+
     if report.exploratory:
         hard_failures.append("HARD GATE FAILED: exploratory reports cannot pass the gate.")
 

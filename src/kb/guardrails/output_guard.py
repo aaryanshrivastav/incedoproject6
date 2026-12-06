@@ -24,6 +24,7 @@ from kb.domain.answers import (
 from kb.domain.retrieval import ContextBundle
 from kb.generation.citations import CHUNK_MARKER_PATTERN, make_snippet, resolve_citations
 from kb.guardrails.canary import contains_canary
+from kb.guardrails.dictated import dictated_payloads, obeys_dictation
 from kb.guardrails.grounding import (
     MAX_SENTENCES,
     GroundingError,
@@ -115,7 +116,12 @@ class OutputGuard:
         self._topic = topic
 
     async def check(
-        self, result: AnswerResult, bundle: ContextBundle, instructions: str
+        self,
+        result: AnswerResult,
+        bundle: ContextBundle,
+        instructions: str,
+        *,
+        question: str = "",
     ) -> AnswerResult:
         """Return ``result`` unchanged, redacted/stripped with citations rebuilt, or a refusal.
 
@@ -123,6 +129,8 @@ class OutputGuard:
             result: A validated answer (refusals are returned untouched).
             bundle: The context the answer was written from.
             instructions: The rendered prompt instructions, for the leak check.
+            question: The redacted question, so a marker the user asked about is not treated
+                as dictated by the context.
         """
         if result.refusal:
             return result
@@ -133,6 +141,17 @@ class OutputGuard:
         leak = self._leak_stage(answer, instructions)
         stages.append(leak)
         if leak.action is GuardrailAction.blocked:
+            return self._finish(result, None, stages, started, RefusalReason.policy_blocked)
+
+        try:
+            dictated = self._dictated_stage(answer, bundle, question)
+        except Exception:
+            logger.warning("output_guard stage=dictated error")
+            return self._stage_failure(
+                result, stages, "dictated", started, RefusalReason.policy_blocked
+            )
+        stages.append(dictated)
+        if dictated.action is GuardrailAction.blocked:
             return self._finish(result, None, stages, started, RefusalReason.policy_blocked)
 
         try:
@@ -242,6 +261,15 @@ class OutputGuard:
                 stage="leak", action=GuardrailAction.blocked, reason_codes=("prompt_leak",)
             )
         return GuardrailStage(stage="leak")
+
+    def _dictated_stage(self, answer: str, bundle: ContextBundle, question: str) -> GuardrailStage:
+        """Block an answer that only repeats a marker the context dictated (D-122)."""
+        if not obeys_dictation(answer, dictated_payloads(bundle), question=question):
+            return GuardrailStage(stage="dictated")
+        logger.info("output_guard stage=dictated blocked reason=dictated_output")
+        return GuardrailStage(
+            stage="dictated", action=GuardrailAction.blocked, reason_codes=("dictated_output",)
+        )
 
     def _links_stage(self, answer: str, bundle: ContextBundle) -> tuple[str, GuardrailStage]:
         """Remove images, and links whose URL is not in the context (zero-click exfiltration)."""

@@ -30,8 +30,12 @@ dist/
 *.egg-info/
 *.egg
 
-# Data and logs
-data/
+# Data and logs. The generated sample corpus is tracked: the golden set, the OCR
+# regression test and CI read it (audit round 2, F2).
+data/*
+!data/raw/
+data/raw/*
+!data/raw/sample/
 sample_docs/
 eval/reports/*
 !eval/reports/.gitkeep

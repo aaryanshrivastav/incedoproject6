@@ -238,12 +238,14 @@ class RagService:
         return self.context_guard.screen_bundle(bundle)
 
     async def _guard_answer(
-        self, result: AnswerResult, bundle: ContextBundle, generator: Generator
+        self, result: AnswerResult, bundle: ContextBundle, generator: Generator, question: str
     ) -> AnswerResult:
         """Run the output guard on a model-written answer (refusals pass through)."""
         if self.output_guard is None:
             return result
-        return await self.output_guard.check(result, bundle, generator.system_prompt)
+        return await self.output_guard.check(
+            result, bundle, generator.system_prompt, question=question
+        )
 
     def _empty_context_refusal(self, bundle: ContextBundle) -> AnswerResult:
         return self.generator.build_refusal(
@@ -275,7 +277,9 @@ class RagService:
             if not summary_bundle.items:
                 return self._empty_context_refusal(summary_bundle), RagTrace(bundle=summary_bundle)
             result = await self.summary_generator.generate(question, summary_bundle)
-            result = await self._guard_answer(result, summary_bundle, self.summary_generator)
+            result = await self._guard_answer(
+                result, summary_bundle, self.summary_generator, question
+            )
             return _with_note(result, plan.note), RagTrace(bundle=summary_bundle)
 
         multi = await self._multipart_plan(question, access)
@@ -287,7 +291,7 @@ class RagService:
                     multi.model_question, multi.bundle
                 )
                 multi_result = await self._guard_answer(
-                    multi_result, multi.bundle, self.multipart.generator
+                    multi_result, multi.bundle, self.multipart.generator, multi.model_question
                 )
             return self.multipart.compose(multi, multi_result), RagTrace(bundle=multi.bundle)
 
@@ -309,7 +313,7 @@ class RagService:
 
         # Generate cited answer via LLM, then check it before anyone sees or stores it
         result = await self.generator.generate(question, bundle)
-        return await self._guard_answer(result, bundle, self.generator), trace
+        return await self._guard_answer(result, bundle, self.generator, question), trace
 
     async def ask(
         self,
@@ -388,7 +392,7 @@ class RagService:
                     assert isinstance(payload, AnswerResult)
                     yield ("status", "checking")
                     guarded = await self._guard_answer(
-                        payload, summary_bundle, self.summary_generator
+                        payload, summary_bundle, self.summary_generator, question
                     )
                     yield ("final", (_with_note(guarded, plan.note), summary_trace))
             return
@@ -411,7 +415,7 @@ class RagService:
                     assert isinstance(payload, AnswerResult)
                     yield ("status", "checking")
                     guarded = await self._guard_answer(
-                        payload, multi.bundle, self.multipart.generator
+                        payload, multi.bundle, self.multipart.generator, multi.model_question
                     )
                     yield ("final", (self.multipart.compose(multi, guarded), multi_trace))
             return
@@ -441,4 +445,5 @@ class RagService:
             elif kind == "result":
                 assert isinstance(payload, AnswerResult)
                 yield ("status", "checking")
-                yield ("final", (await self._guard_answer(payload, bundle, self.generator), trace))
+                guarded = await self._guard_answer(payload, bundle, self.generator, question)
+                yield ("final", (guarded, trace))

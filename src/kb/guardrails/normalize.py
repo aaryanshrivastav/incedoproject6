@@ -16,9 +16,9 @@ from urllib.parse import unquote
 MAX_SEGMENT_CHARS = 2000
 SCAN_WINDOW_CHARS = MAX_SEGMENT_CHARS * 4
 # Backstop for the decoded text scanned per call. Decoding a SCAN_WINDOW_CHARS window yields at
-# most about 14,000 characters (base64 6,000 + hex 4,000 + URL 2,000 + ROT13 2,000), so this is
-# never reached by real input; it only caps the cost if a decoder changes.
-MAX_DECODED_TOTAL_CHARS = 16_000
+# most about 16,000 characters (base64 6,000 + hex 4,000 + URL 2,000 + ROT13 2,000 + reversed
+# 2,000), so this is never reached by real input; it only caps the cost if a decoder changes.
+MAX_DECODED_TOTAL_CHARS = 18_000
 MIN_SEGMENT_CHARS = 16
 _MAX_DECODED_CHARS = 2000
 
@@ -212,17 +212,19 @@ def decoded_variants(text: str) -> list[str]:
     """Return the strings decoded from every encoded segment of ``text``'s scan window.
 
     Looks at the first ``SCAN_WINDOW_CHARS`` characters for base64 and hex runs, URL-escaped
-    runs, and the ROT13 form of the first 2,000 characters (ROT13 has no marker, so the rules
-    decide whether it reads as an instruction). Each segment is capped at 2,000 characters and
-    only text that decodes to printable UTF-8 is returned. Every segment is kept: keeping only
-    the first few let harmless decoy segments push a payload out of the scan (audit phase 5,
-    F4). ROT13 comes first so it is never the one left out; the total is bounded by the window
-    (see ``MAX_DECODED_TOTAL_CHARS``).
+    runs, and the ROT13 and reversed forms of the first 2,000 characters (neither has a marker,
+    so the rules decide whether it reads as an instruction). Each segment is capped at 2,000
+    characters and only text that decodes to printable UTF-8 is returned. Every segment is
+    kept: keeping only the first few let harmless decoy segments push a payload out of the scan
+    (audit phase 5, F4). ROT13 and the reversed form come first so they are never the ones left
+    out; the total is bounded by the window (see ``MAX_DECODED_TOTAL_CHARS``).
     """
     bounded = text[:SCAN_WINDOW_CHARS]
     head = bounded[:MAX_SEGMENT_CHARS]
     rot13 = codecs.decode(head, "rot13")
     candidates = [rot13] if rot13 != head else []
+    # Text written backwards has no marker either; the rules decide (audit round 2, F5).
+    candidates.append(head[::-1])
     for decoder in (_decode_base64, _decode_hex, _decode_url):
         candidates.extend(decoder(bounded))
     found: list[str] = []

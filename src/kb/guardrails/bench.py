@@ -229,7 +229,9 @@ async def run_bench(
     answer = make_answer(bundle)
 
     async def run_output() -> object:
-        return await output_guard.check(answer, bundle, "You answer from the context only.")
+        return await output_guard.check(
+            answer, bundle, "You answer from the context only.", question=BENIGN_QUESTION
+        )
 
     result.timings.append(
         summarize(

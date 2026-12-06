@@ -156,3 +156,35 @@ def test_regional_ids_are_in_the_default_entity_lists_and_always_redacted() -> N
         assert name in parse_csv(s.PII_ENTITIES_INPUT)
         assert name in parse_csv(s.OUTPUT_PII_ENTITIES)
         assert name in parse_csv(s.OUTPUT_PII_ALWAYS_REDACT)
+
+
+# --- audit round 2, F5: e-mail addresses spelled out in words (D-120) --------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("Write to jane dot doe at example dot com about leave", "jane dot doe at example dot com"),
+        ("Mail jane.doe at example dot com today", "jane.doe at example dot com"),
+        ("Contact jane [at] example [dot] com please", "jane [at] example [dot] com"),
+        ("Reach me: j.doe (at) corp (dot) co (dot) uk", "j.doe (at) corp (dot) co (dot) uk"),
+    ],
+)
+def test_an_email_spelled_out_in_words_is_redacted(
+    regional: PresidioRedactor, text: str, value: str
+) -> None:
+    out = regional.redact(text)
+    assert value not in out.text and "<EMAIL_ADDRESS_1>" in out.text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Meet at the office at noon.",
+        "The meeting is at building dot three, ask reception.",
+        "Look at section 4 dot 2 of the handbook.",
+        "Employees at Northwind dot not share passwords.",
+    ],
+)
+def test_sentences_with_at_and_dot_are_not_emails(regional: PresidioRedactor, text: str) -> None:
+    assert regional.redact(text).text == text

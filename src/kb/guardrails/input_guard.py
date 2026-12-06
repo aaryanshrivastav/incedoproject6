@@ -173,7 +173,8 @@ class InputGuard:
         """Redact ``text`` and withhold it when it reads as an injection (audit F21).
 
         For text that is stored and may later be read by a model or a reviewer (feedback
-        comments). A score at or above the review threshold, or a screening error, stores
+        comments, and blocked questions, which would otherwise feed the next turn's rewrite;
+        audit round 2, F4). A score at or above the review threshold, or a screening error, stores
         ``WITHHELD_TEXT`` instead; the rule that fired is logged by ID only, never returned.
         """
         safe = self.redact_for_storage(text)

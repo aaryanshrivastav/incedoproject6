@@ -189,7 +189,7 @@ Scanned-page detection, OCR resolution and page caps.
 |---|---|---|
 | `OCR_LANG` | `eng` | Language code for OCR fallback (default: eng) |
 | `OCR_CHAR_THRESHOLD` | `25` | Minimum character count per page before triggering OCR fallback |
-| `OCR_DPI` | `200` | Resolution in DPI used to render a page for OCR (higher is slower) |
+| `OCR_DPI` | `300` | Resolution in DPI used to render a page for OCR (higher is slower; small scanned pages need 300, D-117) |
 | `OCR_MAX_PAGES` | `40` | Most pages OCR'd in one document; a document needing more is indexed up to that point and flagged partial |
 | `OCR_MIN_IMAGE_COVERAGE` | `0.3` | A page is OCR'd only if its text layer is thin AND embedded images cover at least this fraction of the page, so blank pages and small logos are skipped |
 | `PDF_MAX_PAGES` | `300` | Most pages read from one PDF; the rest are skipped and the document is flagged partial |

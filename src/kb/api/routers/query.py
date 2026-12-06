@@ -501,7 +501,10 @@ async def query_hub(
             conv_id=conv_id,
             is_new_conversation=is_new_conversation,
             ha=ha,
-            question=question,
+            # A blocked question is stored the way feedback comments are: an injection is
+            # withheld, so it never becomes a title or history for the next turn's rewrite
+            # (audit round 2, F4; D-120).
+            question=guard.screen_for_storage(question),
             asked_at=asked_at,
             stream_mode=rag_service.stream_mode,
         )

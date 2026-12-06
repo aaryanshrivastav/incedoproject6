@@ -86,7 +86,7 @@ class PDFParser:
             defaults = {
                 "threshold": 25,
                 "lang": "eng",
-                "dpi": 200,
+                "dpi": 300,
                 "ocr_max_pages": 40,
                 "max_pages": 300,
                 "coverage": 0.3,

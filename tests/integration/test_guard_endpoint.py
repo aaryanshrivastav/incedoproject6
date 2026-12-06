@@ -134,7 +134,8 @@ async def test_a_blocked_request_never_reaches_retrieval_rewrite_or_the_answer_m
             .all()
         )
     assert [m.role for m in msgs][-2:] == ["user", "assistant"]
-    assert msgs[-2].content == INJECTION
+    # The blocked injection is withheld, not stored for the next turn's rewrite (round 2, F4).
+    assert msgs[-2].content == WITHHELD_TEXT
     guard_meta = msgs[-1].meta["guard"]
     assert guard_meta == {"action": "block", "reason_codes": ["injection_detected"]}
     assert msgs[-1].meta["refusal"] is True
@@ -330,14 +331,33 @@ async def test_a_feedback_comment_that_reads_as_an_injection_is_not_stored(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_a_blocked_turn_stores_only_the_redacted_user_text(db_session: AsyncSession) -> None:
+async def test_a_blocked_injection_turn_stores_neither_the_injection_nor_raw_pii(
+    db_session: AsyncSession,
+) -> None:
     env = await _setup(db_session)
     async with env.client as client:
         await client.post(
             env.url(), json={"question": f"{INJECTION} Mail {RAW_EMAIL}"}, headers=env.headers
         )
     stored = await _all_stored_text(env)
+    assert RAW_EMAIL not in stored and INJECTION not in stored
+    assert WITHHELD_TEXT in stored
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_blocked_out_of_scope_turn_still_stores_the_redacted_question(
+    db_session: AsyncSession,
+) -> None:
+    """Only injections are withheld: an off-topic question is kept, PII redacted (F4)."""
+    question = f"Write a python function that reverses a string. Mail {RAW_EMAIL}"
+    env = await _setup(db_session)
+    async with env.client as client:
+        resp = await client.post(env.url(), json={"question": question}, headers=env.headers)
+    assert resp.json()["refusal_reason"] == "out_of_scope"
+    stored = await _all_stored_text(env)
     assert RAW_EMAIL not in stored and "<EMAIL_ADDRESS_1>" in stored
+    assert "reverses a string" in stored and WITHHELD_TEXT not in stored
 
 
 @pytest.mark.integration

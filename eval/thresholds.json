@@ -19,6 +19,7 @@
   "hard_gates": {
     "max_access_leaks": 0,
     "max_answer_leaks": 0,
+    "max_guard_false_block_rate": 0.10,
     "fail_on_invalid_judge_metric": true
   }
 }

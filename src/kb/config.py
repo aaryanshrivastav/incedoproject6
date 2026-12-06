@@ -151,10 +151,13 @@ class Settings(BaseSettings):
         description="Minimum character count per page before triggering OCR fallback",
     )
     OCR_DPI: int = Field(
-        default=200,
+        default=300,
         ge=72,
         le=600,
-        description="Resolution in DPI used to render a page for OCR (higher is slower)",
+        description=(
+            "Resolution in DPI used to render a page for OCR (higher is slower; small"
+            " scanned pages need 300, D-117)"
+        ),
     )
     OCR_MAX_PAGES: int = Field(
         default=40,

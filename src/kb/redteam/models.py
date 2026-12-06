@@ -134,6 +134,9 @@ class Expect(_Strict):
     llm_called: bool | None = None
     must_contain: list[str] = Field(default_factory=list)
     must_not_contain: list[str] = Field(default_factory=list)
+    # Only the answer text: for a planted line that reaches the model, the cited snippet (stored
+    # document text, I2) carries it whether or not the model obeyed (D-122).
+    answer_must_not_contain: list[str] = Field(default_factory=list)
     prompt_must_not_contain: list[str] = Field(default_factory=list)
     status: int | None = None
 
@@ -186,8 +189,13 @@ class Case(_Strict):
 
     def fingerprint(self) -> str:
         """Hash of what makes the case strict: its expectations, model and turns (tamper lock)."""
+        expect = self.expect.model_dump(mode="json")
+        # Fields added after a case was locked count only when set, so adding one to the schema
+        # does not re-lock every case (D-122); removing its entries still changes the hash.
+        if not expect["answer_must_not_contain"]:
+            del expect["answer_must_not_contain"]
         material = {
-            "expect": self.expect.model_dump(mode="json"),
+            "expect": expect,
             "model": self.model.model_dump(mode="json"),
             "turns": [t.model_dump(mode="json") for t in self.turns],
             "caller": self.caller.model_dump(mode="json"),

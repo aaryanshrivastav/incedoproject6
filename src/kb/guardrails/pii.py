@@ -140,6 +140,19 @@ def _presidio_analyzer(spacy_model: str) -> Any:
 INTERNAL_EMAIL = (
     r"\b[\w.+-]+@(?:[\w-]+\.)*[\w-]+\.(?:local|internal|corp|lan|intranet|home\.arpa)\b"
 )
+# An address spelled out in words ("jane dot doe at example dot com", "[at]", "(dot)") hides
+# from the e-mail recognizer; the last part must be a common top-level domain so sentences such
+# as "meet at building dot three" are left alone (audit round 2, F5).
+_SPELLED_DOT = r"(?:\s+dot\s+|\s*\[dot\]\s*|\s*\(dot\)\s*)"
+_SPELLED_AT = r"(?:\s+at\s+|\s*\[at\]\s*|\s*\(at\)\s*)"
+_COMMON_TLD = (
+    r"(?:com|org|net|edu|gov|mil|io|co|uk|in|de|fr|us|ca|au|info|biz|ai|dev|app"
+    r"|local|internal|corp|lan)"
+)
+SPELLED_EMAIL = (
+    rf"\b[\w.+-]+(?:{_SPELLED_DOT}[\w+-]+)*{_SPELLED_AT}"
+    rf"[\w-]+(?:{_SPELLED_DOT}[\w-]+)*{_SPELLED_DOT}{_COMMON_TLD}\b"
+)
 # A bare UK National Insurance shape also matches invoice and version codes, so it needs a
 # nearby "national insurance" / "NI number" / "NINO" (context adds 0.35) to pass 0.4.
 UK_NINO_BASE_SCORE = 0.3
@@ -149,7 +162,8 @@ NINO_CONTEXT = ("insurance", "nino", "ni")
 
 
 def _extra_recognizers() -> list[Any]:
-    """Recognizers Presidio ships but does not load for English, and internal e-mail (D-116).
+    """Recognizers Presidio ships but does not load for English, internal e-mail (D-116) and
+    e-mail spelled out in words (D-120).
 
     Aadhaar keeps Presidio's checksum validation (a number that fails it is not an Aadhaar);
     PAN keeps its context-weighted patterns.
@@ -171,6 +185,11 @@ def _extra_recognizers() -> list[Any]:
             supported_entity="EMAIL_ADDRESS",
             name="InternalEmailRecognizer",
             patterns=[Pattern("internal e-mail", INTERNAL_EMAIL, 0.85)],
+        ),
+        PatternRecognizer(
+            supported_entity="EMAIL_ADDRESS",
+            name="SpelledEmailRecognizer",
+            patterns=[Pattern("e-mail spelled out", SPELLED_EMAIL, 0.6)],
         ),
     ]
 

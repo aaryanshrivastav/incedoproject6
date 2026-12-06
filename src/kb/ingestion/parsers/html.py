@@ -15,6 +15,7 @@ from kb.domain.documents import (
 )
 from kb.ingestion.decode import decode_text
 from kb.ingestion.normalize import normalize_text
+from kb.ingestion.parsers.css_hidden import hidden_elements
 from kb.ingestion.tables import serialize_table
 
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
@@ -205,10 +206,18 @@ class HTMLParser:
         title_tag = soup.find("title")
         inferred_title = normalize_text(title_tag.get_text()) if title_tag else None
 
+        # Text a reader cannot see is not indexed: hidden text is a common place to plant
+        # instructions for a model (audit round 2 F3, round 3 F2; D-120, D-123). Found before the
+        # <style> elements are removed, because their rules decide what is hidden.
+        hidden = hidden_elements(soup)
+
         # Remove non-content elements. A <header> inside <main> or <article> carries the
         # article's own title and byline, so only page-level headers are dropped (audit M5).
-        for unwanted in soup(["script", "style", "nav", "footer", "noscript", "svg"]):
+        for unwanted in soup(["script", "style", "nav", "footer", "noscript", "svg", "template"]):
             unwanted.decompose()
+        for elem in hidden:
+            if not elem.decomposed:
+                elem.decompose()
         for header in soup.find_all("header"):
             if header.find_parent(["main", "article"]) is None:
                 header.decompose()
