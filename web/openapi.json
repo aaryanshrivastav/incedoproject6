@@ -1613,7 +1613,7 @@
         ]
       },
       "post": {
-        "description": "Upload and synchronously ingest a document into a hub (editor+).",
+        "description": "Upload and synchronously ingest a document into a hub (editor+), traced as one request.",
         "operationId": "upload_hub_document_v1_hubs__hub_id__documents_post",
         "parameters": [
           {

@@ -7,7 +7,8 @@ container from ``docker compose`` and must point at this machine (audit C2).
 """
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from sqlalchemy.engine import make_url
 
@@ -48,3 +49,65 @@ def resolve_test_database_url(environ: Mapping[str, str] | None = None) -> str:
     env = os.environ if environ is None else environ
     url = env.get("TEST_DATABASE_URL", "").strip() or DEFAULT_TEST_DATABASE_URL
     return assert_local_database(url)
+
+
+NO_SCHEMA_MESSAGE = "database has no schema: run make db-migrate"
+# Tests that migrate the database themselves may start from an empty one.
+SELF_MIGRATING_TESTS = frozenset({"test_migrations.py", "test_migration_007.py"})
+
+
+def migration_head() -> str | None:
+    """The newest Alembic revision in ``migrations/`` (None if it cannot be read)."""
+    try:
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        return ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
+    except Exception:  # a broken alembic setup is reported by the migration tests themselves
+        return None
+
+
+def schema_problem(
+    url: str,
+    *,
+    expected_head: str | None = None,
+    connect: Callable[[str], Any] | None = None,
+) -> str | None:
+    """Why the test database cannot run the integration tests, or None if it can.
+
+    Checks, in order: the server answers, ``alembic_version`` exists (the schema was ever
+    created), and the stored revision is the newest one. Each failure names the command that
+    fixes it, so a fresh clone gets a readable message instead of a wall of
+    ``UndefinedTable`` errors (P5-F6).
+
+    Args:
+        url: The validated local test database URL (SQLAlchemy form).
+        expected_head: The newest revision; omit to skip the "out of date" check.
+        connect: Opens a synchronous connection from a plain ``postgresql://`` URL (tests inject
+            a fake; the default is psycopg).
+    """
+    if connect is None:
+        import psycopg
+
+        connect = psycopg.connect
+    plain = make_url(url).set(drivername="postgresql").render_as_string(hide_password=False)
+    try:
+        with connect(plain) as conn:
+            present = conn.execute("SELECT to_regclass('public.alembic_version')").fetchone()
+            if present is None or present[0] is None:
+                return NO_SCHEMA_MESSAGE
+            row = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+    except Exception as exc:
+        return (
+            "The local test database is unreachable "
+            f"({type(exc).__name__}). Start it with `docker compose up -d` (make up)."
+        )
+    current = row[0] if row else None
+    if current is None:
+        return NO_SCHEMA_MESSAGE
+    if expected_head is not None and current != expected_head:
+        return (
+            f"database schema is out of date (at {current}, newest is {expected_head}): "
+            "run make db-migrate"
+        )
+    return None

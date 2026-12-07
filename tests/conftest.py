@@ -21,14 +21,48 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from tests.db_guard import (
+    SELF_MIGRATING_TESTS,
     UnsafeTestDatabaseError,
     assert_local_database,
+    migration_head,
     resolve_test_database_url,
+    schema_problem,
 )
 
 # Ensure WindowsSelectorEventLoopPolicy is set on Windows (psycopg async needs it)
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Deselect ``perf`` tests unless the run asks for them with ``-m`` (7.1).
+
+    Absolute timings describe one machine, so they stay out of the blocking run. Deselecting
+    (not skipping) keeps them from showing up as skips; ``pytest -m perf`` runs them.
+    """
+    if "perf" in (config.getoption("markexpr") or ""):
+        return
+    kept = [item for item in items if item.get_closest_marker("perf") is None]
+    dropped = [item for item in items if item.get_closest_marker("perf") is not None]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Stop early, with the fix, when integration tests are selected but the database is not
+    migrated (P5-F6). Without this a fresh clone gets pages of ``UndefinedTable`` errors."""
+    needs_db = [
+        item
+        for item in session.items
+        if (item.get_closest_marker("integration") or "db_session" in item.fixturenames)
+        and item.path.name not in SELF_MIGRATING_TESTS
+    ]
+    if not needs_db:
+        return
+    problem = schema_problem(resolve_test_database_url(), expected_head=migration_head())
+    if problem is not None:
+        pytest.exit(problem, returncode=2)
 
 
 def pytest_configure(config: pytest.Config) -> None:

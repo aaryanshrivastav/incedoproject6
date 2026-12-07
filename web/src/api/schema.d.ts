@@ -230,7 +230,7 @@ export interface paths {
         put?: never;
         /**
          * Upload Hub Document
-         * @description Upload and synchronously ingest a document into a hub (editor+).
+         * @description Upload and synchronously ingest a document into a hub (editor+), traced as one request.
          */
         post: operations["upload_hub_document_v1_hubs__hub_id__documents_post"];
         delete?: never;

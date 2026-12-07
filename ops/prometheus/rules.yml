@@ -13,9 +13,9 @@ groups:
           / clamp_min(sum(rate(kb_requests_total[5m])), 1e-9)
       - record: kb:llm_cost_usd:rate1h
         expr: sum(increase(kb_llm_cost_usd_total[1h]))
-      # Cost per answer (F7, audit phase 6). Refused answers count in the denominator, so the
-      # figure is an average over all answers, not over model calls that were billed.
-      - record: kb:llm_cost_usd_per_answer:1h
+      # Cost per answered request (F7, audit phase 6; named per D-147). "Answered" means any query that
+      # got a response, refusals included, so the figure averages over all of them, not billed calls.
+      - record: kb:cost_per_answered_request
         expr: |
           sum(increase(kb_llm_cost_usd_total[1h]))
           / clamp_min(sum(increase(kb_answers_total[1h])), 1e-9)
@@ -35,7 +35,9 @@ groups:
           summary: "p95 query latency above 120 s for 10 minutes"
           runbook: "docs/RUNBOOK-observability.md#kbhighlatencyp95"
       - alert: KbHighErrorRatio
-        expr: kb:request_error_ratio:5m > 0.05
+        # A literal floor of 0.05 requests/s (3 per minute) so one 5xx among a few night-time
+        # requests cannot page (D-147).
+        expr: kb:request_error_ratio:5m > 0.05 and sum(rate(kb_requests_total[5m])) > 0.05
         for: 5m
         labels:
           severity: critical

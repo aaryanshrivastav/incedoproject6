@@ -1,19 +1,84 @@
 name: CI
 
+# Jobs: unit (no services), integration (pgvector 0.8 + Redis), perf (non-blocking) and ci-ok,
+# the one status to require on the branch. Each test job writes a JUnit file, prints the failing
+# tests and the tail of each traceback into the run summary, and uploads the JUnit file, so a
+# red run is readable without signing in to read the raw log.
+
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
 
-jobs:
-  check:
-    name: Code Quality and Tests
-    runs-on: ubuntu-latest
+permissions:
+  contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Lint, types and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Settings the tests need but that point at nothing: the unit job has no services.
+      JWT_SECRET: ci-test-secret-key-minimum-32-chars
+      EMBEDDING_DIM: 768
+      EMBEDDING_PROVIDER: fake
+      DEFAULT_ORG_ID: 00000000-0000-0000-0000-000000000001
+      OCR_LANG: eng
+      OCR_CHAR_THRESHOLD: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up the Python environment
+        uses: ./.github/actions/setup-python-env
+
+      - name: Lint and format check (make lint)
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Type check (make typecheck)
+        run: uv run mypy --strict src
+
+      - name: Validate the prompt registry
+        run: uv run kb prompts validate
+
+      - name: Unit tests (no services; live and perf tests are deselected)
+        run: >
+          uv run pytest -q -m "not integration and not live and not perf"
+          --junitxml=reports/junit-unit.xml -o junit_family=xunit2
+
+      - name: Write the failure summary
+        if: always()
+        run: >
+          uv run python scripts/ci_summary.py reports/junit-unit.xml
+          --title "Unit tests" --extra "$(grep '^Tesseract' reports/versions.txt)"
+
+      - name: Upload the JUnit file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-unit
+          path: |
+            reports/junit-unit.xml
+            reports/versions.txt
+          if-no-files-found: warn
+
+  integration:
+    name: Integration tests (Postgres + Redis)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        # pgvector 0.8 or newer is required (iterative scan, D-020); the tag is pinned and the
+        # version is checked below.
+        image: pgvector/pgvector:0.8.0-pg16
         env:
           POSTGRES_USER: kb
           POSTGRES_PASSWORD: kb
@@ -25,7 +90,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 5
-
       redis:
         image: redis:7-alpine
         ports:
@@ -35,7 +99,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 5
-
     env:
       DATABASE_URL: postgresql+psycopg://kb:kb@localhost:5433/kb
       REDIS_URL: redis://localhost:6379/0
@@ -45,44 +108,102 @@ jobs:
       DEFAULT_ORG_ID: 00000000-0000-0000-0000-000000000001
       OCR_LANG: eng
       OCR_CHAR_THRESHOLD: 25
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-          version: "latest"
+      - name: Set up the Python environment
+        uses: ./.github/actions/setup-python-env
 
-      - name: Set up Python
-        run: uv python install 3.12
-
-      - name: Install system dependencies (Tesseract OCR)
+      - name: Check the pgvector version is 0.8 or newer
         run: |
-          sudo apt-get update
-          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng
+          uv run python - <<'PY'
+          import psycopg
 
-      - name: Install dependencies
-        run: uv sync --all-groups
-
-      - name: Install the spaCy model for PII redaction (make setup-nlp)
-        run: make setup-nlp
-
-      - name: Lint and format check (make lint)
-        run: |
-          uv run ruff check .
-          uv run ruff format --check .
-
-      - name: Type check (make typecheck)
-        run: uv run mypy --strict src
-
-      - name: Validate the prompt registry (a released prompt must not change)
-        run: uv run kb prompts validate
+          with psycopg.connect("postgresql://kb:kb@localhost:5433/kb") as conn:
+              (version,) = conn.execute(
+                  "SELECT default_version FROM pg_available_extensions WHERE name = 'vector'"
+              ).fetchone()
+          major, minor = (int(x) for x in version.split(".")[:2])
+          print(f"pgvector {version}")
+          assert (major, minor) >= (0, 8), f"pgvector {version} is older than 0.8"
+          PY
 
       - name: Run database migrations
         run: uv run alembic upgrade head
 
-      - name: Test (make test)
-        run: uv run pytest -q
+      - name: Integration tests (live tests are deselected; none needs Ollama)
+        run: >
+          uv run pytest -q -m "integration and not live and not perf"
+          --junitxml=reports/junit-integration.xml -o junit_family=xunit2
+
+      - name: Write the failure summary
+        if: always()
+        run: >
+          uv run python scripts/ci_summary.py reports/junit-integration.xml
+          --title "Integration tests" --extra "$(grep '^Tesseract' reports/versions.txt)"
+
+      - name: Upload the JUnit file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-integration
+          path: |
+            reports/junit-integration.xml
+            reports/versions.txt
+          if-no-files-found: warn
+
+  perf:
+    name: Performance checks (non-blocking)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Absolute timings describe one machine, so a slow runner must not block a merge (7.1).
+    continue-on-error: true
+    env:
+      JWT_SECRET: ci-test-secret-key-minimum-32-chars
+      EMBEDDING_DIM: 768
+      EMBEDDING_PROVIDER: fake
+      LLM_PROVIDER: fake
+      RERANKER_PROVIDER: fake
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up the Python environment
+        uses: ./.github/actions/setup-python-env
+
+      - name: Absolute timing tests
+        run: >
+          uv run pytest -q -m perf tests/perf
+          --junitxml=reports/junit-perf.xml -o junit_family=xunit2
+
+      - name: Guard latency benchmark (kb guard bench)
+        run: uv run kb guard bench --n 100 --out reports
+
+      - name: Write the summary
+        if: always()
+        run: uv run python scripts/ci_summary.py reports/junit-perf.xml --title "Performance checks"
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-reports
+          path: reports
+          if-no-files-found: warn
+
+  ci-ok:
+    name: ci-ok
+    # The single check to require on the branch: green only when every blocking job is green.
+    if: always()
+    needs: [unit, integration]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every blocking job to have succeeded
+        env:
+          UNIT: ${{ needs.unit.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+        run: |
+          echo "unit: $UNIT"
+          echo "integration: $INTEGRATION"
+          test "$UNIT" = "success" && test "$INTEGRATION" = "success"

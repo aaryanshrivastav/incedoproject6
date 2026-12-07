@@ -94,7 +94,7 @@ class OnlineEvalScoreModel(Base):
         ),
         UniqueConstraint("request_id", "metric", name="uq_online_eval_scores_request_metric"),
         Index("ix_online_eval_scores_created_at", "created_at"),
-        Index("ix_online_eval_scores_prompt_version", "prompt_version", "created_at"),
+        Index("ix_online_eval_scores_prompt", "prompt_name", "prompt_version", "created_at"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=sa_text("gen_random_uuid()"))
@@ -108,6 +108,7 @@ class OnlineEvalScoreModel(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     judge_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     judge_prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    prompt_name: Mapped[str] = mapped_column(String(64), nullable=False)
     prompt_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=sa_text("now()"), nullable=False

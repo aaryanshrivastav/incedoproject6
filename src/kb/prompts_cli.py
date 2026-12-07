@@ -22,7 +22,7 @@ prompts_app = typer.Typer(
     help="Prompt registry: versions, comparison and promotion", no_args_is_help=True
 )
 
-_SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+_SEMVER = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)")
 _HEADER_VERSION = re.compile(r"^(version:\s*).*$", re.MULTILINE)
 _HEADER_CHANGELOG = re.compile(r"^changelog:.*$", re.MULTILINE)
 
@@ -34,7 +34,7 @@ def _fail(message: str, code: int = 1) -> typer.Exit:
 
 def bump_version(version: str, part: str) -> str:
     """The next semver after ``version`` for a ``patch``, ``minor`` or ``major`` bump."""
-    match = _SEMVER.match(version)
+    match = _SEMVER.fullmatch(version)
     if match is None:
         raise ValueError(f"'{version}' is not a semver version")
     major, minor, patch = (int(x) for x in match.groups())
@@ -55,10 +55,10 @@ def scaffold_new_version(registry: PromptRegistry, name: str, source: str, part:
         ValueError: ``part`` is not patch, minor or major.
     """
     new_version = bump_version(source, part)
-    src = registry.root / prompt_file_name(name, source)
+    src = registry.path_for(name, source)
     if not src.exists():
         raise PromptLoadError(f"Prompt file not found: {src.name}")
-    dest = registry.root / prompt_file_name(name, new_version)
+    dest = registry.path_for(name, new_version)
     if dest.exists():
         raise PromptLoadError(f"{dest.name} already exists; pick another bump")
     text = src.read_bytes().decode("utf-8").replace("\r\n", "\n")

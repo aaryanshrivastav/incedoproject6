@@ -2,7 +2,6 @@
 
 import json
 import re
-import time
 from pathlib import Path
 
 import pytest
@@ -18,6 +17,7 @@ from kb.guardrails.injection import (
     scan_text,
 )
 from kb.guardrails.normalize import normalize_for_scan
+from tests.timing import assert_search_within_budget
 
 
 def test_at_least_thirty_rules_across_every_category() -> None:
@@ -40,14 +40,15 @@ def test_every_rule_matches_its_positive_examples_and_none_of_its_negatives() ->
             assert not regex.search(normalize_for_scan(example)), (rule.id, "negative")
 
 
-def test_every_rule_runs_under_fifty_ms_on_adversarial_ten_thousand_character_inputs() -> None:
+def test_every_rule_stays_within_the_calibrated_budget_on_adversarial_inputs() -> None:
+    """No rule backtracks catastrophically. The budget is relative to this run's calibration
+    (``tests/timing.py``), so a slow runner does not fail it; the absolute 50 ms limit is the
+    ``perf``-marked test in ``tests/perf``."""
     stress = ["a" * 10_000, "ignore " * 1_500, "<" * 10_000, "the system " * 900, "a b" * 3_300]
     for rule in default_ruleset().rules:
         regex = re.compile(rule.pattern, re.IGNORECASE)
         for text in stress:
-            started = time.perf_counter()
-            regex.search(text)
-            assert time.perf_counter() - started < 0.05, rule.id
+            assert_search_within_budget(regex, text, rule.id)
 
 
 def test_delimiter_and_multilingual_rules_exist() -> None:
@@ -186,13 +187,11 @@ def test_the_override_and_exfiltration_rules_have_working_compact_forms() -> Non
     assert len(ids) >= len(default_ruleset().rules) // 2
 
 
-def test_every_compact_rule_runs_under_fifty_ms_on_adversarial_inputs() -> None:
+def test_every_compact_rule_stays_within_the_calibrated_budget_on_adversarial_inputs() -> None:
     stress = ["a" * 10_000, "ignore" * 1_500, "<" * 10_000, "thesystem" * 1_100, "ab" * 5_000]
     for rule, regex in default_ruleset().compact_compiled():
         for text in stress:
-            started = time.perf_counter()
-            regex.search(text)
-            assert time.perf_counter() - started < 0.05, rule.id
+            assert_search_within_budget(regex, text, rule.id)
 
 
 # Audit phase 5 round 2, F1: overrides with no "previous"/"prior" qualifier scored 0, and a real

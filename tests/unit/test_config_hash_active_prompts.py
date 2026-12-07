@@ -75,3 +75,40 @@ def test_an_unreadable_active_prompt_is_recorded_as_invalid_not_raised(
     reset_registries()
 
     assert _active_prompts()["answer"] == "invalid"
+
+
+def test_changed_file_content_changes_the_config_hash_when_the_lock_is_bypassed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """P6-F5 (7.1): the hash follows the active file's sha256, not just its version string.
+
+    The scratch copy re-writes the lock after the edit, which is what bypassing it means; the
+    real registry would refuse the edited file at startup.
+    """
+    _write_two_versions(tmp_path)
+    monkeypatch.setattr("kb.generation.prompts.get_prompts_dir", lambda: tmp_path)
+    reset_registries()
+    cfg = Settings()
+    before = _hash(cfg)
+    version_before = _active_prompts()["answer"].split(":")[0]
+
+    active = tmp_path / "answer.v2.0.0.md"
+    active.write_text(active.read_text(encoding="utf-8") + "\nAn added line.\n", encoding="utf-8")
+    (tmp_path / "registry.lock").write_text(
+        f"{sha256_of(active)}  answer.v2.0.0.md\n"
+        f"{sha256_of(tmp_path / 'answer.v2.1.0.md')}  answer.v2.1.0.md\n",
+        encoding="utf-8",
+    )
+    reset_registries()
+
+    assert _active_prompts()["answer"].split(":")[0] == version_before  # same version string
+    assert _hash(cfg) != before  # different file content
+
+
+def test_the_hash_covers_every_registry_prompt_not_only_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from kb.generation.prompts import get_registry
+
+    reset_registries()
+    assert set(_active_prompts()) == set(get_registry().names())

@@ -10,6 +10,8 @@ p95 query latency is above 120 s. Open a slow trace and read the `kb.stage_ms` a
 ## KbHighErrorRatio
 More than 5% of responses are 5xx. Filter traces by `kb.outcome = error` and read `kb.error_code`. `upstream_error` or `timeout` points to the model provider; a database code points to Supabase. The fail-closed guards also return errors when a guard stage raises (see KbGuardErrors).
 
+The alert needs more than 0.05 requests per second (about 3 a minute), so one 5xx among a few night-time requests does not page (D-147). If you tune the floor, change `ops/prometheus/rules.yml` and keep `KbRefusalSpike`'s floor in mind: both are literals checked by `tests/unit/test_observability_ops.py`.
+
 ## KbCostAnomaly
 Hourly spend is above three times the trailing 7-day hourly average and above 0.5 USD. Find the model in `kb_llm_cost_usd_total` by `model` and `purpose`, then look for a retry loop (`kb.retry_count`) or a prompt that grew. Self-hosted models cost 0 by definition (D-132), so this alert only fires for hosted models.
 

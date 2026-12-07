@@ -48,6 +48,7 @@ def _test_settings(org_id_str: str) -> Settings:
     )
 
 
+@pytest.mark.integration
 @pytest.mark.eval_fixture
 @pytest.mark.asyncio
 async def test_eval_fixture_end_to_end_and_degraded_gate_failure(

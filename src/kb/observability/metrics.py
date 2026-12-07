@@ -56,16 +56,15 @@ class Metrics:
         *,
         routes: set[str],
         models: set[str],
-        prompt_versions: set[str],
-        prompt_names: set[str] | None = None,
+        prompts: set[str],
     ) -> None:
         self.registry = CollectorRegistry()
         self._routes = routes | {"unmatched"}
         self._models = models
-        self._prompt_versions = prompt_versions
-        # The prompt name is part of the label (F6, audit phase 6): two prompts can share a
-        # version string, so the version alone does not say which prompt answered.
-        self._prompt_names = prompt_names if prompt_names is not None else {"answer"}
+        # Prompt metrics are keyed by ``name@version`` (P6-F6, D-144): two prompts can share a
+        # version string, so the version alone does not say which prompt answered. The set is
+        # every prompt file in the registry, so the label stays bounded.
+        self._prompts = prompts
         r = self.registry
         self.requests = Counter(
             "kb_requests", "HTTP requests", ["route", "method", "status_class"], registry=r
@@ -109,7 +108,7 @@ class Metrics:
         self.answers = Counter(
             "kb_answers",
             "Query requests by outcome",
-            ["outcome", "prompt", "prompt_version"],
+            ["outcome", "prompt"],
             registry=r,
         )
         self.refusals = Counter("kb_refusals", "Refusals by reason", ["reason"], registry=r)
@@ -124,7 +123,7 @@ class Metrics:
         self.online_faithfulness = Histogram(
             "kb_online_faithfulness",
             "Judge faithfulness of sampled live answers (0 to 1)",
-            ["prompt", "prompt_version"],
+            ["prompt"],
             buckets=(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0),
             registry=r,
         )
@@ -153,6 +152,11 @@ class Metrics:
         self, value: str | None, allowed: set[str] | frozenset[str] | tuple[str, ...]
     ) -> str:
         return value if value is not None and value in allowed else OTHER
+
+    def prompt_label(self, name: str | None, version: str | None) -> str:
+        """``name@version`` when that prompt file exists in the registry, else ``other``."""
+        label = f"{name}@{version}"
+        return label if name and version and label in self._prompts else OTHER
 
     def route(self, template: str | None) -> str:
         """A route template known to the app, else 'unmatched' (never a raw path)."""
@@ -276,9 +280,9 @@ def request_finished(
 ) -> None:
     """Count a finished query request by outcome (and refusals by reason)."""
     if route.endswith("/query"):
-        version = prompt_version if prompt_version in m._prompt_versions else OTHER
-        name = prompt_name if prompt_name in m._prompt_names else OTHER
-        m.answers.labels(outcome if outcome in OUTCOMES else OTHER, name, version).inc()
+        m.answers.labels(
+            outcome if outcome in OUTCOMES else OTHER, m.prompt_label(prompt_name, prompt_version)
+        ).inc()
     if refusal_reason:
         m.refusals.labels(refusal_reason if refusal_reason in _REFUSALS else OTHER).inc()
 
@@ -323,9 +327,7 @@ def online_eval_result(
     """Count one online evaluation job and record its faithfulness score when it has one."""
     m.online_eval_samples.labels(status if status in _ONLINE_STATUSES else OTHER).inc()
     if status == "ok" and score is not None:
-        version = prompt_version if prompt_version in m._prompt_versions else OTHER
-        name = prompt_name if prompt_name in m._prompt_names else OTHER
-        m.online_faithfulness.labels(name, version).observe(score)
+        m.online_faithfulness.labels(m.prompt_label(prompt_name, prompt_version)).observe(score)
 
 
 @_safe

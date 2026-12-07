@@ -7,8 +7,8 @@ from kb.api.app import create_app
 from kb.config import Settings
 
 
-def main() -> None:
-    """Build the FastAPI app with safe export-time settings and write web/openapi.json."""
+def build_schema() -> dict[str, object]:
+    """The OpenAPI document of the app built with safe export-time settings."""
     settings = Settings(
         DATABASE_URL="postgresql+psycopg://kb:kb@localhost:5433/kb",
         REDIS_URL="redis://localhost:6379/0",
@@ -20,8 +20,12 @@ def main() -> None:
         APP_ENV="local",
     )
     app = create_app(settings)
-    schema = app.openapi()
+    return app.openapi()
 
+
+def main() -> None:
+    """Write the schema to web/openapi.json (``npm run gen:api`` then regenerates the types)."""
+    schema = build_schema()
     out_path = Path(__file__).resolve().parent.parent / "web" / "openapi.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(

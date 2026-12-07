@@ -53,15 +53,31 @@ def test_parse_since() -> None:
 
 
 def test_summary_groups_by_prompt_and_lists_lowest_ids_only() -> None:
-    rows: list[tuple[str, str | None, float | None, str]] = [
-        (f"r{i}", "2.2.0", i / 20, "ok") for i in range(15)
-    ] + [("f1", "2.2.0", None, "judge_failure"), ("n1", "2.3.0", 1.0, "ok")]
+    rows: list[tuple[str, str, str | None, float | None, str]] = [
+        (f"r{i}", "answer", "2.2.0", i / 20, "ok") for i in range(15)
+    ] + [
+        ("f1", "answer", "2.2.0", None, "judge_failure"),
+        ("n1", "answer", "2.3.0", 1.0, "ok"),
+    ]
     by_prompt = {g["group"]: g for g in summarize(rows, by_prompt=True)}
-    g = by_prompt["2.2.0"]
+    g = by_prompt["answer@2.2.0"]
     assert g["n"] == 15 and g["judge_failure_rate"] == pytest.approx(1 / 16)
     lowest = g["lowest"]
     assert isinstance(lowest, list) and len(lowest) == 10
     assert [rid for rid, _ in lowest][:3] == ["r0", "r1", "r2"]
-    assert by_prompt["2.3.0"]["mean"] == 1.0
+    assert by_prompt["answer@2.3.0"]["mean"] == 1.0
     overall = summarize(rows, by_prompt=False)
     assert len(overall) == 1 and overall[0]["group"] == "all"
+
+
+def test_two_prompts_sharing_a_version_string_are_reported_separately() -> None:
+    """P6-F6: ``--by-prompt`` keys by name@version, so equal version strings do not merge."""
+    rows: list[tuple[str, str, str | None, float | None, str]] = [
+        ("a1", "answer", "1.0.0", 0.9, "ok"),
+        ("a2", "answer", "1.0.0", 0.7, "ok"),
+        ("g1", "answer_multi", "1.0.0", 0.2, "ok"),
+    ]
+    groups = {g["group"]: g for g in summarize(rows, by_prompt=True)}
+    assert set(groups) == {"answer@1.0.0", "answer_multi@1.0.0"}
+    assert groups["answer@1.0.0"]["n"] == 2
+    assert groups["answer_multi@1.0.0"]["mean"] == pytest.approx(0.2)

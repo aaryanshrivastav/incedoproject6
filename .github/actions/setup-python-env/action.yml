@@ -1,0 +1,39 @@
+name: Set up the Python environment
+description: uv, Python 3.12, Tesseract, locked dependencies and the spaCy model used by PII redaction.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+        version: "latest"
+
+    - name: Set up Python
+      shell: bash
+      run: uv python install 3.12
+
+    - name: Install system dependencies (Tesseract OCR)
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y tesseract-ocr tesseract-ocr-eng
+
+    - name: Install dependencies
+      shell: bash
+      run: uv sync --all-groups
+
+    - name: Install the spaCy model for PII redaction (make setup-nlp)
+      shell: bash
+      run: make setup-nlp
+
+    - name: Record tool versions
+      shell: bash
+      run: |
+        mkdir -p reports
+        {
+          echo "Runner OS: $(. /etc/os-release && echo "$PRETTY_NAME")"
+          echo "Python: $(uv run python --version)"
+          echo "Tesseract: $(tesseract --version 2>&1 | head -1)"
+        } | tee reports/versions.txt

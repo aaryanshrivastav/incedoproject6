@@ -602,8 +602,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (prompt, prompt_version) (increase(kb_answers_total[1h]))",
-          "legendFormat": "{{prompt_version}}",
+          "expr": "sum by (prompt) (increase(kb_answers_total[1h]))",
+          "legendFormat": "{{prompt}}",
           "datasource": {
             "type": "prometheus",
             "uid": "kb-prometheus"
@@ -634,7 +634,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "kb:llm_cost_usd_per_answer:1h",
+          "expr": "kb:cost_per_answered_request",
           "legendFormat": "USD / answer",
           "datasource": {
             "type": "prometheus",

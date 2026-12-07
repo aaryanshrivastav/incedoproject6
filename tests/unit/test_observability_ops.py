@@ -27,7 +27,7 @@ _FUNCS = {
 
 
 def _exposed() -> set[str]:
-    m = Metrics(routes=set(), models=set(), prompt_versions=set())
+    m = Metrics(routes=set(), models=set(), prompts=set())
     names: set[str] = set()
     for family in m.registry.collect():
         base = family.name
@@ -89,9 +89,20 @@ def test_dashboard_panels_have_titles_and_the_provisioned_datasource() -> None:
 
 def test_cost_per_answer_is_recorded_and_shown_on_the_dashboard() -> None:
     """F7 (audit phase 6): cost per answer divides priced cost by all answers; a panel shows it."""
-    rule = next(r for r in _rules() if r.get("record") == "kb:llm_cost_usd_per_answer:1h")
+    rule = next(r for r in _rules() if r.get("record") == "kb:cost_per_answered_request")
     expr = str(rule["expr"])
     assert "kb_llm_cost_usd_total" in expr and "kb_answers_total" in expr
     dash = json.loads(DASHBOARD.read_text(encoding="utf-8"))
     exprs = [t["expr"] for p in dash["panels"] for t in p["targets"]]
-    assert "kb:llm_cost_usd_per_answer:1h" in exprs
+    assert "kb:cost_per_answered_request" in exprs
+
+
+def test_error_and_refusal_alerts_have_a_minimum_traffic_floor() -> None:
+    """P6-F9: one 5xx among a few night-time requests must not page; the refusal alert has one."""
+    alerts = {str(r["alert"]): str(r["expr"]) for r in _rules() if "alert" in r}
+    for name in ("KbHighErrorRatio", "KbRefusalSpike"):
+        floor = re.search(
+            r"sum\(rate\((kb_requests|kb_answers)_total\[\w+\]\)\)\s*>\s*([0-9.]+)", alerts[name]
+        )
+        assert floor is not None, f"{name} has no literal traffic floor"
+        assert float(floor.group(2)) > 0

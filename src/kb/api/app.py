@@ -39,11 +39,11 @@ def _configured_models(cfg: Settings) -> set[str]:
     return {m for m in (cfg.LLM_MODEL, cfg.JUDGE_MODEL, cfg.EMBEDDING_MODEL) if m}
 
 
-def _prompt_versions() -> set[str]:
-    """Versions found in the prompts folder (``name.vX.Y.Z.md`` gives ``X.Y.Z``)."""
+def _prompt_ids() -> set[str]:
+    """Every prompt file in the registry as ``name@version`` (bounds the prompt label)."""
     from kb.generation.prompts import get_registry
 
-    return get_registry().known_versions()
+    return {f"{name}@{version}" for name, version in get_registry().files()}
 
 
 def _active_prompts() -> dict[str, str]:
@@ -242,8 +242,7 @@ def create_app(
     metrics = obs_metrics.Metrics(
         routes=set(),  # templates are admitted as routes match (record_route)
         models=pricing.known_models() | _configured_models(cfg),
-        prompt_versions=_prompt_versions(),
-        prompt_names=set(get_registry().names()),
+        prompts=_prompt_ids(),
     )
     obs_metrics.install(metrics)
 

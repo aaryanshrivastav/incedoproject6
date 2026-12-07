@@ -109,4 +109,5 @@ markers = [
     "requires_tesseract: tests requiring local tesseract binary",
     "live: tests requiring live model services or local daemon",
     "eval_fixture: fixture-based end-to-end evaluation tests",
+    "perf: absolute wall-clock checks; deselected unless -m perf is given (make perf)",
 ]

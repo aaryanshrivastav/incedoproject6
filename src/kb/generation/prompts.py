@@ -35,7 +35,11 @@ DEFAULT_PROMPTS_DIR = _ROOT / "prompts"
 REGISTRY_FILE = "registry.json"
 LOCK_FILE = "registry.lock"
 
-_SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
+# ASCII digits only and matched with ``fullmatch`` ("$" would accept a trailing newline, and \d
+# accepts other scripts' digits). The length caps keep an absurd argument out of any path.
+_SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+MAX_VERSION_LENGTH = 32
+MAX_NAME_LENGTH = 64
 _FILE_RE = re.compile(r"^(?P<name>[a-z][a-z0-9_]*)\.v(?P<version>\d+\.\d+\.\d+)\.md$")
 _SLOT_RE = re.compile(r"\{\{([a-z_][a-z0-9_]*)\}\}")
 # Filled by the registry itself (the per-process secret marker, D-094); callers never pass it.
@@ -73,7 +77,7 @@ class ParsedPrompt:
     path: Path
 
 
-_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 
 def prompt_file_name(name: str, version: str) -> str:
@@ -86,11 +90,31 @@ def prompt_file_name(name: str, version: str) -> str:
     Raises:
         PromptLoadError: the name is not a lowercase identifier or the version not semver.
     """
-    if not _NAME.match(name):
-        raise PromptLoadError(f"Invalid prompt name: {name!r}")
-    if not _SEMVER.match(version):
-        raise PromptLoadError(f"Invalid prompt version: {version!r} (expected MAJOR.MINOR.PATCH)")
+    check_prompt_ref(name, version)
     return f"{name}.v{version}.md"
+
+
+def _shown(value: str) -> str:
+    """A bounded, printable form of an untrusted argument for an error message."""
+    return repr(value[:40]) + ("..." if len(value) > 40 else "")
+
+
+def check_prompt_ref(name: str, version: str) -> None:
+    """Validate a prompt name and version before either is used to build a path.
+
+    The messages depend only on the arguments, never on what exists on disk, so a probing
+    argument learns nothing about the filesystem (P6-F8).
+
+    Raises:
+        PromptLoadError: the name is not a lowercase identifier, the version is not
+            ``MAJOR.MINOR.PATCH`` in ASCII digits, or either is longer than its cap.
+    """
+    if len(name) > MAX_NAME_LENGTH or _NAME.fullmatch(name) is None:
+        raise PromptLoadError(f"Invalid prompt name: {_shown(name)}")
+    if len(version) > MAX_VERSION_LENGTH or _SEMVER.fullmatch(version) is None:
+        raise PromptLoadError(
+            f"Invalid prompt version: {_shown(version)} (expected MAJOR.MINOR.PATCH)"
+        )
 
 
 def _split_header(text: str, label: str) -> tuple[dict[str, str], str]:
@@ -136,7 +160,7 @@ def header_problems(path: Path, fields: dict[str, str], body: str) -> list[str]:
     if "name" in fields and name != match["name"]:
         problems.append(f"{path.name}: header name '{name}' does not match the file name")
     if "version" in fields:
-        if not _SEMVER.match(version):
+        if _SEMVER.fullmatch(version) is None:
             problems.append(f"{path.name}: version '{version}' is not semver (X.Y.Z)")
         elif version != match["version"]:
             problems.append(f"{path.name}: header version '{version}' does not match the file name")
@@ -296,6 +320,18 @@ class PromptRegistry:
         vs = [v for n, v in self.files() if n == name]
         return sorted(vs, key=lambda v: tuple(int(p) for p in v.split(".")))
 
+    def path_for(self, name: str, version: str) -> Path:
+        """The file of a prompt version, checked to lie directly inside the prompts folder.
+
+        Raises:
+            PromptLoadError: an invalid name or version (see :func:`check_prompt_ref`), or a
+                path that resolves outside the folder (for example through a symlink).
+        """
+        path = (self.root / prompt_file_name(name, version)).resolve()
+        if path.parent != self.root.resolve():
+            raise PromptLoadError(f"Invalid prompt version: {_shown(version)}")
+        return path
+
     def known_versions(self) -> set[str]:
         """Every version string found (bounds metric labels)."""
         return {v for _, v in self.files()}
@@ -339,7 +375,7 @@ class PromptRegistry:
             PromptLoadError: missing file, invalid header, or a released file that was edited.
         """
         resolved = self.resolve_version(name, version)
-        path = self.root / prompt_file_name(name, resolved)
+        path = self.path_for(name, resolved)
         if not path.exists():
             raise PromptLoadError(f"Prompt file not found: {path}")
         stat = path.stat()
@@ -447,7 +483,7 @@ class PromptRegistry:
 
     def release(self, name: str, version: str) -> None:
         """Add one file's current hash to the lock."""
-        path = self.root / prompt_file_name(name, version)
+        path = self.path_for(name, version)
         entries = self.lock()
         entries[path.name] = sha256_of(path)
         self.write_lock(entries)
@@ -551,7 +587,13 @@ def parse_prompt_overrides(args: list[str]) -> dict[str, str]:
     for raw in args:
         name, sep, version = raw.partition("=")
         name, version = name.strip(), version.strip()
-        if not sep or not name or not _SEMVER.match(version):
-            raise ValueError(f"Invalid --prompt '{raw}': expected NAME=X.Y.Z")
+        if (
+            not sep
+            or len(name) > MAX_NAME_LENGTH
+            or _NAME.fullmatch(name) is None
+            or len(version) > MAX_VERSION_LENGTH
+            or _SEMVER.fullmatch(version) is None
+        ):
+            raise ValueError(f"Invalid --prompt {_shown(raw)}: expected NAME=X.Y.Z")
         parsed[name] = version
     return parsed

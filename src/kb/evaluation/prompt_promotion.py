@@ -22,7 +22,6 @@ from kb.generation.prompts import (
     PromptLoadError,
     PromptRegistry,
     parse_prompt_file,
-    prompt_file_name,
 )
 
 CANONICAL_GOLDEN = Path("eval/golden/golden.jsonl")
@@ -60,7 +59,7 @@ def check_promotion(
         raise PromotionError("A comparison report is required (--report DIR).")
     try:
         active = registry.active(name)
-        candidate_path = registry.root / prompt_file_name(name, version)
+        candidate_path = registry.path_for(name, version)
         candidate = parse_prompt_file(candidate_path)
     except PromptLoadError as exc:
         raise PromotionError(str(exc)) from exc
@@ -77,7 +76,7 @@ def check_promotion(
             f"The report compares {report.a.version} -> {report.b.version}; promoting {name} "
             f"{version} needs a report for the active version {active} -> {version}."
         )
-    active_sha = parse_prompt_file(registry.root / prompt_file_name(name, active)).meta.sha256
+    active_sha = parse_prompt_file(registry.path_for(name, active)).meta.sha256
     if report.a.sha256 != active_sha:
         raise PromotionError("The active prompt file differs from the one the report measured.")
     if report.b.sha256 != candidate.meta.sha256:

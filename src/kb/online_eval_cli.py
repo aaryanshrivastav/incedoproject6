@@ -30,12 +30,17 @@ def parse_since(value: str, now: datetime | None = None) -> datetime:
 
 
 def summarize(
-    rows: list[tuple[str, str | None, float | None, str]], *, by_prompt: bool
+    rows: list[tuple[str, str, str | None, float | None, str]], *, by_prompt: bool
 ) -> list[dict[str, object]]:
-    """Group (request_id, prompt_version, score, status) rows into per-group statistics."""
+    """Group (request_id, prompt_name, prompt_version, score, status) rows into statistics.
+
+    With ``by_prompt`` the group key is ``name@version``, so two prompts that share a version
+    string are reported separately (P6-F6).
+    """
     groups: dict[str, list[tuple[str, float | None, str]]] = defaultdict(list)
-    for request_id, version, score, status in rows:
-        groups[(version or "unknown") if by_prompt else "all"].append((request_id, score, status))
+    for request_id, name, version, score, status in rows:
+        key = f"{name}@{version or 'unknown'}" if by_prompt else "all"
+        groups[key].append((request_id, score, status))
     out: list[dict[str, object]] = []
     for key in sorted(groups):
         items = groups[key]
@@ -58,7 +63,7 @@ def summarize(
 @online_eval_app.command("report")
 def report(
     since: str = typer.Option("24h", "--since", help="Window, e.g. 30m, 24h, 7d."),
-    by_prompt: bool = typer.Option(False, "--by-prompt", help="One block per prompt version."),
+    by_prompt: bool = typer.Option(False, "--by-prompt", help="One block per name@version."),
 ) -> None:
     """Show sample count, mean faithfulness, judge failure rate and the lowest request IDs."""
     try:
@@ -67,16 +72,19 @@ def report(
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=2) from exc
 
-    async def _load() -> list[tuple[str, str | None, float | None, str]]:
+    async def _load() -> list[tuple[str, str, str | None, float | None, str]]:
         async with session_scope() as session:
             stmt = select(
                 OnlineEvalScoreModel.request_id,
+                OnlineEvalScoreModel.prompt_name,
                 OnlineEvalScoreModel.prompt_version,
                 OnlineEvalScoreModel.score,
                 OnlineEvalScoreModel.status,
             ).where(OnlineEvalScoreModel.created_at >= cutoff)
             res = (await session.execute(stmt)).all()
-            return [(r[0], r[1], float(r[2]) if r[2] is not None else None, r[3]) for r in res]
+            return [
+                (r[0], r[1], r[2], float(r[3]) if r[3] is not None else None, r[4]) for r in res
+            ]
 
     rows = asyncio.run(_load())
     if not rows:

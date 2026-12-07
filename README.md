@@ -244,6 +244,11 @@ Evaluation reports are written to `eval/reports/` and are not committed. Baselin
 
 ```bash
 make check    # lint, type check and the full test run (needs docker compose up -d)
+make db-migrate   # first time, and after pulling a new migration: migrates the local TEST
+                  # database (never DATABASE_URL). The test run stops with this hint if it is missing.
+make perf         # absolute timing checks and the guard benchmark (machine-dependent, not in make check)
+make eval-baseline  # re-run the golden eval and gate it against the current baseline (about an hour on
+                  # CPU, needs Ollama); prints the command to set a new baseline, never runs it
 ```
 
 | Task | Command |

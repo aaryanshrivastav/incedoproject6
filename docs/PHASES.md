@@ -115,3 +115,5 @@ Prompts: 7.1 resilience, caching, tests. 7.2 CI/CD and documentation.
 - E7.5 CI runs lint, types, tests, eval gate, red-team suite, and container build.
 - E7.6 README quickstart works from a fresh clone, verified in a clean environment.
 - E7.7 Docs complete: architecture, eval report, known limitations, security notes.
+- E7.8 CI is green on GitHub, failures are readable, and carried-over findings P5-F2, P5-F6 and P6-F4 to P6-F9 are closed or explicitly re-deferred by the owner.
+- E7.9 A frozen, hash-locked held-out red-team set exists and is scored (P5-F3, D-124).

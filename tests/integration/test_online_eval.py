@@ -161,6 +161,7 @@ def test_a_job_carries_ids_only() -> None:
         "message_id",
         "hub_id",
         "prompt_version",
+        "prompt_name",
     }
 
 
@@ -197,7 +198,8 @@ async def test_answered_request_is_scored_from_the_database(world: World) -> Non
     row = rows[0]
     assert row.status == "ok" and float(row.score or 0) == pytest.approx(0.5)
     assert row.metric == "faithfulness" and row.judge_model == "judge-fake"
-    assert row.prompt_version and str(row.message_id) == r.json()["message_id"]
+    assert row.prompt_name == "answer" and row.prompt_version
+    assert str(row.message_id) == r.json()["message_id"]
     # The worker held IDs only: the chunk text in the judge prompt was read from the database.
     assert any(CHUNK_SENTENCE in p for p in seen)
 

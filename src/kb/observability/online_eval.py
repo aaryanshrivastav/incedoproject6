@@ -39,6 +39,7 @@ from kb.observability import metrics as obs_metrics
 logger = logging.getLogger("kb.observability.online_eval")
 
 METRIC_FAITHFULNESS = "faithfulness"
+ANSWER_PROMPT = "answer"
 MAX_PREEMPTIONS = 3
 BusyCheck = Callable[[], Awaitable[bool]]
 _BUCKETS = 1_000_000
@@ -66,6 +67,7 @@ class EvalJob:
     message_id: UUID
     hub_id: UUID
     prompt_version: str | None
+    prompt_name: str = ANSWER_PROMPT
 
 
 def eligible(result: AnswerResult) -> bool:
@@ -129,7 +131,7 @@ class OnlineEvaluator:
                 return False
             if not sampled(request_id, self._rate):
                 return False
-            job = EvalJob(request_id, message_id, hub_id, result.prompt_version)
+            job = EvalJob(request_id, message_id, hub_id, result.prompt_version, ANSWER_PROMPT)
             try:
                 self._queue.put_nowait(job)
             except asyncio.QueueFull:
@@ -255,7 +257,9 @@ class OnlineEvaluator:
                     status, score = "ok", res.score
                 break
         await self._store(job, status, score)
-        obs_metrics.online_eval_result(job.prompt_version, status, score, prompt_name="answer")
+        obs_metrics.online_eval_result(
+            job.prompt_version, status, score, prompt_name=job.prompt_name
+        )
 
     async def _store(self, job: EvalJob, status: str, score: float | None) -> None:
         assert self._evaluator is not None and self._client is not None
@@ -270,6 +274,7 @@ class OnlineEvaluator:
                 status=status,
                 judge_model=self._client.model_name,
                 judge_prompt_version=self._evaluator.prompt_versions.get("judge_faithfulness"),
+                prompt_name=job.prompt_name,
                 prompt_version=job.prompt_version,
             )
             .on_conflict_do_nothing(constraint="uq_online_eval_scores_request_metric")
