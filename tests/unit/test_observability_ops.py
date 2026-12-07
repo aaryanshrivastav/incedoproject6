@@ -11,7 +11,6 @@ from kb.observability.metrics import Metrics
 ROOT = Path(__file__).resolve().parents[2]
 RULES = ROOT / "ops" / "prometheus" / "rules.yml"
 DASHBOARD = ROOT / "ops" / "grafana" / "kb-dashboard.json"
-RUNBOOK = ROOT / "docs" / "RUNBOOK-observability.md"
 _FUNCS = {
     "sum",
     "rate",
@@ -59,10 +58,47 @@ def test_alert_rules_have_required_fields_and_unique_names() -> None:
 
 
 def test_every_alert_has_a_runbook_section() -> None:
-    text = RUNBOOK.read_text(encoding="utf-8").lower()
+    """The runbook link names a file in docs/ and a heading that exists in it (E6.5, E7.1)."""
     for r in _rules():
-        if "alert" in r:
-            assert f"## {str(r['alert']).lower()}" in text, r["alert"]
+        if "alert" not in r:
+            continue
+        link = str(r["annotations"]["runbook"])  # type: ignore[index]
+        path, _, anchor = link.partition("#")
+        assert path.startswith("docs/") and anchor, f"{r['alert']}: runbook must be docs/X.md#name"
+        text = (ROOT / path).read_text(encoding="utf-8").lower()
+        assert f"## {anchor}" in text, f"{r['alert']}: no '## {anchor}' in {path}"
+        assert anchor == str(r["alert"]).lower(), r["alert"]  # the heading is the alert's name
+
+
+def test_resilience_alerts_exist_with_for_severity_summary_and_a_traffic_floor() -> None:
+    """7.2: breaker open, fallback rate (with a floor), queue rejections, degraded components."""
+    alerts = {str(r["alert"]): r for r in _rules() if "alert" in r}
+    for name in (
+        "KbCircuitBreakerOpen",
+        "KbHighFallbackRate",
+        "KbQueueRejections",
+        "KbDegradedComponent",
+    ):
+        r = alerts[name]
+        assert r["for"] and r["labels"]["severity"] in {"warning", "critical"}  # type: ignore[index]
+        assert r["annotations"]["summary"]  # type: ignore[index]
+        assert r["annotations"]["runbook"].startswith("docs/RESILIENCE.md#")  # type: ignore[index]
+    assert alerts["KbCircuitBreakerOpen"]["for"] == "2m"
+    fallback = str(alerts["KbHighFallbackRate"]["expr"])
+    assert re.search(r"kb_llm_calls_total\{[^}]*\}\[10m\]\)\) > 0\.02", fallback)  # the floor
+
+
+def test_resilience_panels_are_on_the_dashboard() -> None:
+    dash = json.loads(DASHBOARD.read_text(encoding="utf-8"))
+    exprs = " ".join(t["expr"] for p in dash["panels"] for t in p["targets"])
+    for metric in (
+        "kb_circuit_state",
+        "kb_llm_retries_total",
+        "kb_llm_fallback_total",
+        "kb_queue_rejected_total",
+        "kb_degraded_total",
+    ):
+        assert metric in exprs, metric
 
 
 def test_rules_and_dashboard_use_only_metrics_the_code_exposes() -> None:

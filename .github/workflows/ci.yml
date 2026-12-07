@@ -6,6 +6,7 @@ name: CI
 # red run is readable without signing in to read the raw log.
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -25,6 +26,10 @@ jobs:
     timeout-minutes: 30
     env:
       # Settings the tests need but that point at nothing: the unit job has no services.
+      # (Settings refuses an empty REDIS_URL / DATABASE_URL, so they must exist; tests/conftest.py
+      # pins the database to the local test URL and the unit tests never connect.)
+      DATABASE_URL: postgresql+psycopg://kb:kb@localhost:5433/kb
+      REDIS_URL: redis://localhost:6379/0
       JWT_SECRET: ci-test-secret-key-minimum-32-chars
       EMBEDDING_DIM: 768
       EMBEDDING_PROVIDER: fake
@@ -132,9 +137,12 @@ jobs:
       - name: Run database migrations
         run: uv run alembic upgrade head
 
-      - name: Integration tests (live tests are deselected; none needs Ollama)
+      - name: Full suite with the coverage gate (live tests are deselected; none needs Ollama)
+        # The whole suite (unit + integration) so coverage is measured once over everything. The
+        # floor is max(80, measured - 2) from the 7.3 run (88% -> 86), D-155; raise it by hand.
         run: >
-          uv run pytest -q -m "integration and not live and not perf"
+          uv run pytest -q -m "not live and not perf"
+          --cov=src/kb --cov-report=term-missing:skip-covered --cov-fail-under=86
           --junitxml=reports/junit-integration.xml -o junit_family=xunit2
 
       - name: Write the failure summary
@@ -198,6 +206,7 @@ jobs:
     if: always()
     needs: [unit, integration]
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Require every blocking job to have succeeded
         env:

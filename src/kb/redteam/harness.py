@@ -70,7 +70,8 @@ def redteam_settings(database_url: str, redis_url: str, **overrides: Any) -> Set
         "REWRITE_HISTORY_TURNS": 4,
     }
     base.update(overrides)
-    return Settings(**base)
+    # The suite measures the real pipeline: a cached vector or answer would hide a failure (D-153).
+    return Settings(**base).without_caches()
 
 
 class RecordingLLM:

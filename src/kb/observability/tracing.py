@@ -122,6 +122,9 @@ ATTRIBUTES: dict[str, AttrSpec] = {
     "output_tokens": AttrSpec("gen_ai.usage.output_tokens", _INT),
     "tokens_estimated": AttrSpec("kb.tokens_estimated", _BOOL),
     "retry_count": AttrSpec("kb.retry_count", _INT),
+    "fallback": AttrSpec("kb.fallback", _BOOL),
+    "degraded": AttrSpec("kb.degraded", _BOOL),
+    "cache_hit": AttrSpec("kb.cache_hit", _BOOL),
     "streamed": AttrSpec("kb.streamed", _BOOL),
     "texts": AttrSpec("kb.embed.texts", _INT),
     "items": AttrSpec("kb.rerank.items", _INT),
@@ -416,6 +419,7 @@ class TraceState:
     conversation_id: str | None = None
     message_id: str | None = None
     stream_mode: str | None = None
+    cache_hit: bool | None = None
     query_redacted: str | None = None
     standalone_query_redacted: str | None = None
     config_hash: str | None = None
@@ -450,6 +454,7 @@ _NOTE_FIELDS = frozenset(
         "conversation_id",
         "message_id",
         "stream_mode",
+        "cache_hit",
         "query_redacted",
         "standalone_query_redacted",
         "config_hash",
@@ -683,6 +688,19 @@ class CallRecorder:
         self.started = time.perf_counter()
         self.ttft_ms: float | None = None
         self.done = False
+        self.retries = 0
+        self.fallback = False
+
+    def served_by(self, model: str, *, fallback: bool, retries: int) -> None:
+        """Record which model actually answered, whether it was the fallback, and the retries.
+
+        Called by the resilient client before ``finish``; the span's model, the cost and the
+        call counters then describe the model that really ran (D-149).
+        """
+        self.model = model
+        self.fallback = fallback
+        self.retries = retries
+        self._handle.set(model=model)
 
     def first_token(self) -> None:
         """Record time to first token once."""
@@ -708,7 +726,8 @@ class CallRecorder:
                 input_tokens=tokens_in,
                 output_tokens=tokens_out,
                 tokens_estimated=estimated or None,
-                retry_count=0,
+                retry_count=self.retries,
+                fallback=True if self.fallback else None,
             )
             if self.kind != "rerank":
                 self._handle.set(priced=priced)
@@ -982,6 +1001,7 @@ def _finalize(state: TraceState, exc: BaseException | None, status_code: int | N
         conversation_id=state.conversation_id,
         message_id=state.message_id,
         stream_mode=state.stream_mode,
+        cache_hit=state.cache_hit,
         query_redacted=state.query_redacted,
         standalone_query_redacted=state.standalone_query_redacted,
         config_hash=state.config_hash,

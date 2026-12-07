@@ -3,8 +3,11 @@
 import logging
 import time
 
+from kb.domain import degradation
 from kb.domain.protocols import RerankerProtocol
-from kb.domain.retrieval import RerankConfig, RerankError, RetrievedChunk, ScoredChunk
+from kb.domain.retrieval import RerankConfig, RetrievedChunk, ScoredChunk
+from kb.observability import metrics as obs_metrics
+from kb.observability.tracing import set_attrs
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +24,13 @@ class RerankStage:
         self.reranker = reranker
         self.config = config or RerankConfig()
 
+    def _fused_order(self, candidates: list[RetrievedChunk]) -> list[ScoredChunk]:
+        """The candidates in fused (RRF) order, cut to ``top_n``, with no rerank score."""
+        return [
+            ScoredChunk(**c.model_dump(), rerank_score=None, final_score=c.fused_score)
+            for c in candidates[: self.config.top_n]
+        ]
+
     async def rerank(
         self,
         query: str,
@@ -35,8 +45,9 @@ class RerankStage:
         Returns:
             List of ScoredChunks sorted by relevance, truncated to config.top_n.
 
-        Raises:
-            RerankError: If the reranker invocation fails.
+        A failing reranker does not fail the request: the fused order is kept, the span is
+        marked ``degraded`` and ``kb_degraded_total{component="rerank"}`` counts it (D-149). The
+        failure is logged with its class, never swallowed silently.
         """
         start_time = time.perf_counter()
 
@@ -45,23 +56,20 @@ class RerankStage:
 
         # 1. Ablation mode: reranking disabled -> preserve fused order and use fused_score
         if not self.config.enabled:
-            top_candidates = candidates[: self.config.top_n]
-            return [
-                ScoredChunk(
-                    **c.model_dump(),
-                    rerank_score=None,
-                    final_score=c.fused_score,
-                )
-                for c in top_candidates
-            ]
+            return self._fused_order(candidates)
 
         # 2. Reranking enabled -> batched call through RerankerProtocol
         candidate_texts = [c.text for c in candidates]
         try:
             scored_candidates = await self.reranker.rerank(query, candidate_texts)
         except Exception as e:
-            logger.error("Reranker invocation failed: %s", type(e).__name__)
-            raise RerankError(f"Reranker failed to score candidates: {e}") from e
+            logger.error(
+                "Reranker failed (%s); using the fused order for this request", type(e).__name__
+            )
+            obs_metrics.degraded("rerank")
+            degradation.mark("rerank")
+            set_attrs(degraded=True)
+            return self._fused_order(candidates)
 
         # Match scored results back to candidates by index
         scored_by_index = {sc.index: sc.score for sc in scored_candidates}

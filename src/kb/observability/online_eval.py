@@ -34,6 +34,7 @@ from kb.domain.answers import AnswerResult
 from kb.domain.protocols import LLMProtocol
 from kb.evaluation.metrics.judge import NativeJudgeEvaluator
 from kb.llm.client import LLMClient
+from kb.llm.resilience import Resilience
 from kb.observability import metrics as obs_metrics
 
 logger = logging.getLogger("kb.observability.online_eval")
@@ -89,11 +90,14 @@ class OnlineEvaluator:
         queue_max: int,
         timeout_seconds: float,
         busy: BusyCheck | None = None,
+        resilience: Resilience | None = None,
         idle_poll_seconds: float = 1.0,
     ) -> None:
         """Args:
         busy: Returns True while an answer is being generated; the judge waits for, and
             yields to, answers. None means the judge never waits (tests, separate hardware).
+        resilience: The app's shared retry, breaker and gate. Judge calls take the lowest gate
+            priority, never use a fallback model, and fail the job rather than a live request.
         idle_poll_seconds: How often ``busy`` is checked while waiting and while judging.
         """
         self._busy = busy
@@ -114,7 +118,7 @@ class OnlineEvaluator:
                 rate,
             )
             return
-        self._client = LLMClient(judge)
+        self._client = LLMClient(judge, resilience=resilience)
         self._evaluator = NativeJudgeEvaluator(self._client)
 
     @property

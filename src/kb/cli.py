@@ -80,6 +80,12 @@ from kb.online_eval_cli import online_eval_app  # noqa: E402
 
 app.add_typer(online_eval_app, name="online-eval")
 
+from kb.ops_cli import cache_app, guest_app, models_app  # noqa: E402
+
+app.add_typer(cache_app, name="cache")
+app.add_typer(guest_app, name="guest")
+app.add_typer(models_app, name="models")
+
 
 def _utf8_console() -> None:
     """Write stdout and stderr as UTF-8 (audit F22).
@@ -110,6 +116,20 @@ def main() -> None:
 def version() -> None:
     """Print the application version."""
     typer.echo(f"kb version {__version__}")
+
+
+@app.command(name="serve")
+def serve(
+    host: str = typer.Option("127.0.0.1", help="Address to listen on."),
+    port: int = typer.Option(8000, help="Port to listen on."),
+) -> None:
+    """Run the API; on SIGTERM stop being ready, finish in-flight work, then exit.
+
+    In-flight requests and streams get SHUTDOWN_GRACE_SECONDS; the rest are cancelled cleanly.
+    """
+    from kb.serve import run
+
+    run(get_settings(), host, port)
 
 
 @app.command(name="ingest")
@@ -918,6 +938,7 @@ def auth_issue_token(
         hubs=hub_uuids,
         roles=role,
         ttl_seconds=ttl,
+        quota_exempt="admin" in role,  # operator admin tokens are exempt from quotas (D-154)
     )
     typer.echo(token)
 

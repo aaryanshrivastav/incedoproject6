@@ -2,14 +2,20 @@
 
 import logging
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import Response
 
-from kb.domain.protocols import LLMError, LLMTimeoutError
+from kb.domain.protocols import (
+    EmbedderUnavailableError,
+    LLMError,
+    LLMTimeoutError,
+    ServiceBusyError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +29,7 @@ class ErrorCode(StrEnum):
     validation_error = "validation_error"
     conflict = "conflict"
     rate_limited = "rate_limited"
+    quota_exceeded = "quota_exceeded"
     payload_too_large = "payload_too_large"
     unsupported_media_type = "unsupported_media_type"
     unprocessable_document = "unprocessable_document"
@@ -125,6 +132,14 @@ def llm_error_response_parts(exc: BaseException) -> tuple[ErrorCode, int, str]:
     is a 500. The messages are fixed text, so no exception detail reaches the client. Used by
     the JSON exception handler and by the SSE ``error`` event, so both report the same code.
     """
+    if isinstance(exc, ServiceBusyError):
+        return (
+            ErrorCode.service_unavailable,
+            503,
+            "The model is busy answering other questions. Please retry shortly.",
+        )
+    if isinstance(exc, EmbedderUnavailableError):
+        return ErrorCode.upstream_error, 503, "The search service is temporarily unavailable."
     if isinstance(exc, LLMTimeoutError):
         return ErrorCode.timeout, 504, "The model did not answer in time."
     if isinstance(exc, LLMError):
@@ -168,7 +183,14 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(StarletteHTTPException)
     @app.exception_handler(HTTPException)
-    async def handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    async def handle_http_exception(request: Request, exc: StarletteHTTPException) -> Response:
+        if exc.status_code == 404:
+            # The web app (SERVE_WEB) answers unmatched GET/HEAD paths outside the API prefixes.
+            web = getattr(request.app.state, "web_fallback", None)
+            if web is not None:
+                served = web(request)
+                if served is not None:
+                    return cast(Response, served)
         code = _status_to_code(exc.status_code)
         msg = (
             "Not found."
@@ -192,7 +214,11 @@ def register_exception_handlers(app: FastAPI) -> None:
             "Model call failed [request_id=%s]: %s", req_id, type(exc).__name__, exc_info=exc
         )
         return error_response(
-            code=code, status_code=status_code, message=message, request_id=req_id
+            code=code,
+            status_code=status_code,
+            message=message,
+            request_id=req_id,
+            headers={"Retry-After": "5"} if status_code == 503 else None,
         )
 
     @app.exception_handler(Exception)

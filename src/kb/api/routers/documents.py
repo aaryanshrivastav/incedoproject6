@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from kb.api.auth import AuthContext, get_auth_context
 from kb.api.deps import HubAccess, get_db_session, hub_access
 from kb.api.errors import ApiError, ErrorCode
+from kb.api.quotas import enforce_upload_quota
 from kb.api.ratelimit import rate_limit
 from kb.config import Settings
 from kb.db.models import ChunkModel, DocumentModel, HubDocumentModel, HubModel
@@ -313,6 +314,12 @@ async def _upload_document(
                     )
                 out_fh.write(chunk_bytes)
 
+        # Per-org document and byte quotas (D-154), checked before any parsing or embedding.
+        upload_source_uri = f"upload://{ha.access.hub_id}/{sanitized_name}"
+        await enforce_upload_quota(
+            session, settings, ha.auth, source_uri=upload_source_uri, incoming_bytes=total_bytes
+        )
+
         session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
         embedder = request.app.state.embedder
         pipeline = IngestionPipeline(
@@ -328,7 +335,7 @@ async def _upload_document(
             hub_name=str(hub_name),
             scope=scope,
             acl_tags=normalized_tags,
-            source_uri_override=f"upload://{ha.access.hub_id}/{sanitized_name}",
+            source_uri_override=upload_source_uri,
         )
 
         try:

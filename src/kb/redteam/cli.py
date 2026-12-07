@@ -10,11 +10,13 @@ from kb.config import Settings, get_settings
 from kb.generation.prompts import parse_prompt_overrides, prompt_overrides
 from kb.redteam import report as report_mod
 from kb.redteam import validation
+from kb.redteam.heldout_cli import heldout_app
 from kb.redteam.models import CaseError, load_cases
 from kb.redteam.safety import DEFAULT_REDTEAM_DATABASE_URL, UnsafeDatabaseError, assert_local
 from kb.redteam.sweep import render_sweep, run_sweep
 
 redteam_app = typer.Typer(help="Red-team suite: run, validate, gate, sweep", no_args_is_help=True)
+redteam_app.add_typer(heldout_app, name="heldout")
 
 CASES_DIR = Path("tests/adversarial/cases")
 LOCK = Path("tests/adversarial/case_ids.lock")

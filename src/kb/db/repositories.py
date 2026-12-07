@@ -8,6 +8,7 @@ from sqlalchemy import Select, delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kb.db.epoch import bump_epoch, bump_epoch_for_document
 from kb.db.models import (
     SECTION_MAX_LEN,
     TITLE_MAX_LEN,
@@ -136,6 +137,8 @@ async def purge_guest_workspaces(
         )
     ).scalar_one()
     if not dry_run:
+        for org_id in org_ids:
+            await bump_epoch(session, org_id)
         await session.execute(delete(DocumentModel).where(DocumentModel.org_id.in_(org_ids)))
         await session.execute(delete(HubModel).where(HubModel.org_id.in_(org_ids)))
         await session.execute(delete(UserModel).where(UserModel.org_id.in_(org_ids)))
@@ -213,6 +216,7 @@ class DocumentRepository:
         owner_hub_id: UUID | None = None,
         pages_total: int | None = None,
         pages_ingested: int | None = None,
+        size_bytes: int | None = None,
     ) -> DocumentModel:
         """Insert and return a new active document version."""
         doc = DocumentModel(
@@ -227,9 +231,11 @@ class DocumentRepository:
             owner_hub_id=owner_hub_id,
             pages_total=pages_total,
             pages_ingested=pages_ingested,
+            size_bytes=size_bytes,
         )
         self.session.add(doc)
         await self.session.flush()
+        await bump_epoch(self.session, org_id)
         return doc
 
     async def mark_superseded(self, document_id: UUID) -> None:
@@ -239,6 +245,7 @@ class DocumentRepository:
         )
         await self.session.execute(stmt)
         await self.session.flush()
+        await bump_epoch_for_document(self.session, document_id)
 
     async def soft_delete(self, document_id: UUID) -> None:
         """Remove a document from retrieval without deleting any rows.
@@ -252,6 +259,7 @@ class DocumentRepository:
             update(ChunkModel).where(ChunkModel.document_id == document_id).values(is_active=False)
         )
         await self.session.flush()
+        await bump_epoch_for_document(self.session, document_id)
 
     async def record_failure(
         self,
@@ -301,7 +309,9 @@ class DocumentRepository:
             )
             res = await self.session.execute(stmt)
             await self.session.flush()
-            return res.scalar_one()
+            updated = res.scalar_one()
+            await bump_epoch(self.session, updated.org_id)
+            return updated
 
         select_stmt = select(DocumentModel).where(DocumentModel.id == document_id)
         select_res = await self.session.execute(select_stmt)
@@ -318,6 +328,7 @@ class DocumentRepository:
             hd = HubDocumentModel(hub_id=hub_id, document_id=document_id)
             self.session.add(hd)
             await self.session.flush()
+            await bump_epoch_for_document(self.session, document_id)
 
     async def list(
         self,
@@ -367,6 +378,8 @@ class ChunkRepository:
             self.session.add(m)
 
         await self.session.flush()
+        if chunk_models:
+            await bump_epoch_for_document(self.session, document_id)
         return chunk_models
 
     async def deactivate_for_document(self, document_id: UUID) -> None:
@@ -376,6 +389,7 @@ class ChunkRepository:
         )
         await self.session.execute(stmt)
         await self.session.flush()
+        await bump_epoch_for_document(self.session, document_id)
 
     async def count(self, document_id: UUID, active_only: bool = True) -> int:
         """Count chunks for a given document."""

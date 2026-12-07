@@ -6,7 +6,19 @@ from collections.abc import AsyncIterator
 from pydantic import BaseModel, ConfigDict, Field
 
 from kb.domain.protocols import LLMProtocol, LLMResponse, TokenUsage
+from kb.llm.resilience import (
+    FALLBACK_PURPOSES,
+    CallInfo,
+    Resilience,
+    Target,
+    reset_request_deadline,
+    set_request_deadline,
+)
 from kb.observability.tracing import model_call
+
+# The request deadline is part of this client's contract: the API sets it, the client enforces it.
+# resilience.py itself is imported only here and by the embedder/reranker wrappers (I7).
+__all__ = ["LLMClient", "LLMClientResult", "reset_request_deadline", "set_request_deadline"]
 
 
 class LLMClientResult(BaseModel):
@@ -25,9 +37,57 @@ class LLMClient:
     exposing hook points for guardrails, tracing, retries, and metrics.
     """
 
-    def __init__(self, llm: LLMProtocol) -> None:
-        """Initialize client with a concrete LLMProtocol implementation."""
+    def __init__(
+        self,
+        llm: LLMProtocol,
+        *,
+        resilience: Resilience | None = None,
+        fallback: LLMProtocol | None = None,
+    ) -> None:
+        """Initialize client with a concrete LLMProtocol implementation.
+
+        Args:
+            llm: The primary model.
+            resilience: Retries, breaker, gate and deadline (7.2). None passes calls straight
+                through, as offline tools (eval, red-team) and most unit tests want.
+            fallback: A second model for answer and rewrite calls when the primary is out of
+                retries or its breaker is open. Never used for guard or judge calls (D-149).
+        """
         self._llm = llm
+        self._resilience = resilience
+        self._fallback = fallback if resilience is not None else None
+
+    def _targets(self, purpose: str) -> list[Target]:
+        """The primary model, then the fallback if this purpose may use it."""
+        targets = [Target(self._llm, self.model_name)]
+        if self._fallback is not None and purpose in FALLBACK_PURPOSES:
+            name = str(getattr(self._fallback, "model_name", "unknown"))
+            targets.append(Target(self._fallback, name, fallback=True))
+        return targets
+
+    @property
+    def resilience(self) -> Resilience | None:
+        """The shared retry/breaker/gate state, or None for a pass-through client."""
+        return self._resilience
+
+    @property
+    def fallback_model_name(self) -> str | None:
+        """The fallback model's name, or None when no fallback is configured."""
+        if self._fallback is None:
+            return None
+        return str(getattr(self._fallback, "model_name", "unknown"))
+
+    async def fallback_health_check(self) -> bool | None:
+        """Whether the fallback model service answers; None when there is no fallback."""
+        if self._fallback is None:
+            return None
+        probe = getattr(self._fallback, "health_check", None)
+        if probe is None:
+            return True
+        try:
+            return bool(await probe())
+        except Exception:
+            return False
 
     @property
     def model_name(self) -> str:
@@ -74,23 +134,31 @@ class LLMClient:
         """
         await self._before_call(prompt, system_prompt)
 
+        async def invoke(llm: LLMProtocol) -> LLMResponse:
+            if json_schema is None:
+                return await llm.generate(
+                    prompt,
+                    system_prompt=system_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+            return await llm.generate(
+                prompt,
+                system_prompt=system_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                json_schema=json_schema,
+            )
+
         with model_call("llm", purpose, self.model_name) as call:
             start_time = time.perf_counter()
-            if json_schema is None:
-                response = await self._llm.generate(
-                    prompt,
-                    system_prompt=system_prompt,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                )
+            if self._resilience is None:
+                response = await invoke(self._llm)
             else:
-                response = await self._llm.generate(
-                    prompt,
-                    system_prompt=system_prompt,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    json_schema=json_schema,
+                response, info = await self._resilience.call(
+                    purpose, self._targets(purpose), lambda target: invoke(target.llm)
                 )
+                call.served_by(info.model, fallback=info.fallback, retries=info.retries)
             latency_ms = (time.perf_counter() - start_time) * 1000.0
             call.finish(
                 tokens_in=response.usage.prompt_tokens,
@@ -113,17 +181,36 @@ class LLMClient:
         """Delegate streaming to the underlying LLM (text chunks, then optional usage)."""
         await self._before_call(prompt, system_prompt)
 
-        with model_call("llm", purpose, self.model_name, streamed=True) as call:
-            usage = TokenUsage()
-            async for chunk in self._llm.stream(
+        def open_stream(llm: LLMProtocol) -> AsyncIterator[str | TokenUsage]:
+            return llm.stream(
                 prompt,
                 system_prompt=system_prompt,
                 temperature=temperature,
                 max_tokens=max_tokens,
-            ):
-                if isinstance(chunk, TokenUsage):
-                    usage = chunk
-                else:
-                    call.first_token()
-                yield chunk
+            )
+
+        with model_call("llm", purpose, self.model_name, streamed=True) as call:
+            usage = TokenUsage()
+            info = CallInfo(model=self.model_name)
+            source: AsyncIterator[str | TokenUsage]
+            if self._resilience is None:
+                source = open_stream(self._llm)
+            else:
+                source = self._resilience.stream(
+                    purpose, self._targets(purpose), lambda target: open_stream(target.llm), info
+                )
+            try:
+                async for chunk in source:
+                    if isinstance(chunk, TokenUsage):
+                        usage = chunk
+                    else:
+                        call.first_token()
+                    yield chunk
+            finally:
+                # A consumer that stops early must not leave the provider stream (and a gate
+                # slot) open until garbage collection.
+                aclose = getattr(source, "aclose", None)
+                if aclose is not None:
+                    await aclose()
+            call.served_by(info.model, fallback=info.fallback, retries=info.retries)
             call.finish(tokens_in=usage.prompt_tokens, tokens_out=usage.completion_tokens)

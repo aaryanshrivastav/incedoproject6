@@ -10,7 +10,6 @@ from kb.domain.protocols import RerankerProtocol, ScoredCandidate
 from kb.domain.retrieval import (
     ContextConfig,
     RerankConfig,
-    RerankError,
     RetrievedChunk,
     ScoredChunk,
 )
@@ -104,15 +103,25 @@ async def test_reranker_ablation_disabled() -> None:
 
 
 @pytest.mark.asyncio
-async def test_rerank_failure_raises_rerank_error() -> None:
-    """Verify that failure in the reranker model raises RerankError and is not swallowed."""
-    stage = RerankStage(FailingReranker(), RerankConfig(enabled=True))
-    c1 = _make_retrieved_chunk(text="text sample")
+async def test_rerank_failure_degrades_to_the_fused_order_and_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failing reranker no longer fails the request (7.2, D-149): the fused order is kept.
 
-    with pytest.raises(RerankError) as exc_info:
-        await stage.rerank("test query", [c1])
+    It is not silent: the failure is logged with its class and the degraded counter is raised
+    (the counter and trace flag are covered in tests/integration/test_resilience_*.py).
+    """
+    stage = RerankStage(FailingReranker(), RerankConfig(enabled=True, top_n=5))
+    high = _make_retrieved_chunk(text="first", fused_score=0.9)
+    low = _make_retrieved_chunk(text="second", fused_score=0.2)
 
-    assert "Reranker failed" in str(exc_info.value)
+    with caplog.at_level("ERROR"):
+        results = await stage.rerank("test query", [high, low])
+
+    assert [r.chunk_id for r in results] == [high.chunk_id, low.chunk_id]
+    assert all(r.rerank_score is None for r in results)
+    assert [r.final_score for r in results] == [0.9, 0.2]
+    assert "Reranker failed" in caplog.text
 
 
 @pytest.mark.asyncio

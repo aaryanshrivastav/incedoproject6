@@ -398,6 +398,155 @@ class Settings(BaseSettings):
         ),
     )
 
+    # Resilience (Phase 7.2; D-148 to D-151). Guard, grounding and judge calls keep their own
+    # time limits (GUARD_LLM_TIMEOUT_SECONDS, GROUNDING_TIMEOUT_SECONDS,
+    # ONLINE_EVAL_TIMEOUT_SECONDS); the four below cover the rest. Each limit is per attempt.
+    LLM_ANSWER_TIMEOUT_SECONDS: float = Field(
+        default=110.0, gt=0, description="Time limit for one answer-generation attempt"
+    )
+    LLM_REWRITE_TIMEOUT_SECONDS: float = Field(
+        default=60.0, gt=0, description="Time limit for one query-rewrite attempt"
+    )
+    EMBED_TIMEOUT_SECONDS: float = Field(
+        default=30.0, gt=0, description="Time limit for one query-embedding call"
+    )
+    RERANK_TIMEOUT_SECONDS: float = Field(
+        default=30.0,
+        gt=0,
+        description="Time limit for one rerank call; on failure the fused order is used",
+    )
+    LLM_RETRY_ATTEMPTS: int = Field(
+        default=2,
+        ge=1,
+        le=5,
+        description="Total attempts per model call, the first included (1 = no retry)",
+    )
+    LLM_BACKOFF_BASE_SECONDS: float = Field(
+        default=0.5, gt=0, description="Retry backoff base: the wait is random in [0, base * 2^n]"
+    )
+    LLM_BACKOFF_CAP_SECONDS: float = Field(
+        default=5.0, gt=0, description="Upper bound of one retry wait (full jitter)"
+    )
+    LLM_BREAKER_FAILURE_THRESHOLD: int = Field(
+        default=5,
+        ge=1,
+        description="Failures inside the window that open a provider/purpose circuit breaker",
+    )
+    LLM_BREAKER_WINDOW_SECONDS: float = Field(
+        default=60.0, gt=0, description="Window in which breaker failures are counted"
+    )
+    LLM_BREAKER_COOLDOWN_SECONDS: float = Field(
+        default=30.0, gt=0, description="How long an open breaker fails fast before probing"
+    )
+    LLM_BREAKER_HALF_OPEN_PROBES: int = Field(
+        default=1, ge=1, description="Concurrent probe calls a half-open breaker lets through"
+    )
+    LLM_FALLBACK_PROVIDER: str = Field(
+        default="",
+        description="Optional second provider for answer and rewrite calls when retries are "
+        "exhausted or the breaker is open ('ollama' or 'fake'). Empty = no fallback. Never used "
+        "for guard or judge calls",
+    )
+    LLM_FALLBACK_MODEL: str = Field(
+        default="qwen2.5:3b",
+        description="Model for the fallback provider; must differ from LLM_MODEL",
+    )
+    LLM_MAX_CONCURRENCY: int = Field(
+        default=2,
+        ge=1,
+        description="Model calls running at once in this process; live answer and rewrite calls "
+        "go first, then guard, then judge",
+    )
+    LLM_QUEUE_MAX_DEPTH: int = Field(
+        default=8, ge=0, description="Model calls allowed to wait for a slot before 503"
+    )
+    LLM_QUEUE_MAX_WAIT_SECONDS: float = Field(
+        default=30.0, gt=0, description="Longest wait for a model slot before 503"
+    )
+    WARMUP_TIMEOUT_SECONDS: float = Field(
+        default=300.0,
+        gt=0,
+        description="Time limit for loading the guard, grounding, embedding and rerank models "
+        "at startup; past it the service stays not ready",
+    )
+    SHUTDOWN_GRACE_SECONDS: float = Field(
+        default=30.0,
+        gt=0,
+        description="On SIGTERM, how long in-flight requests and streams may finish before "
+        "they are cancelled",
+    )
+
+    SERVE_WEB: bool = Field(
+        default=False,
+        description="Serve the built web app (WEB_DIST_DIR) from this process at / with a "
+        "Content-Security-Policy; false in development (Vite serves it), true in the image",
+    )
+    WEB_DIST_DIR: str = Field(
+        default="web/dist",
+        description="Directory holding the built web app (index.html and assets/); used when "
+        "SERVE_WEB is true",
+    )
+
+    FAULT_INJECTION: str = Field(
+        default="",
+        description="Test only: JSON plan that makes the app's models fail on a schedule, for "
+        'example {"llm": {"script": ["timeout", "ok"]}}. Refused unless APP_ENV is "test"',
+    )
+
+    # Caches (Phase 7.3; D-152, D-153). Redis holds only vectors (embedding cache) and signed,
+    # already-guarded answers (answer cache). Correctness never depends on Redis: a failure is a
+    # bypass, and the answer cache key carries the corpus epoch read from the database.
+    EMBED_CACHE_ENABLED: bool = Field(
+        default=True, description="Cache query embeddings in Redis (vectors only, never text)"
+    )
+    EMBED_CACHE_TTL_SECONDS: int = Field(
+        default=86_400, ge=1, description="Lifetime of a cached query embedding"
+    )
+    EMBED_CACHE_MAX_KEYS: int = Field(
+        default=50_000, ge=1, description="Most cached query embeddings kept; the oldest go first"
+    )
+    ANSWER_CACHE_ENABLED: bool = Field(
+        default=False,
+        description="Cache final guarded answers in Redis (opt-in). Never serves another "
+        "org, hub or tag set, nor an answer from before a corpus change",
+    )
+    ANSWER_CACHE_TTL_SECONDS: int = Field(
+        default=3_600, ge=1, description="Lifetime of a cached answer"
+    )
+    ANSWER_CACHE_MAX_KEYS: int = Field(
+        default=20_000, ge=1, description="Most cached answers kept; the oldest go first"
+    )
+    CACHE_HMAC_KEY: str = Field(
+        default="",
+        description="Key that signs cached answers (HMAC-SHA256). Required when "
+        "ANSWER_CACHE_ENABLED is true outside local/test; there an empty value derives a key "
+        "from JWT_SECRET",
+    )
+
+    # Abuse controls for open sign-up (Phase 7.3; D-154). Admin tokens issued by the CLI are
+    # exempt from the per-org and per-user quotas. 0 turns a limit off.
+    GUEST_SIGNUPS_PER_HOUR: int = Field(
+        default=60, ge=0, description="Guest sign-ins allowed per hour for the whole service"
+    )
+    GUEST_SESSION_TTL_SECONDS: int = Field(
+        default=1_800, ge=60, le=86_400, description="Guest token lifetime in seconds"
+    )
+    QUOTA_MAX_DOCUMENTS_PER_ORG: int = Field(
+        default=25, ge=0, description="Active documents one org may hold"
+    )
+    QUOTA_MAX_UPLOAD_BYTES_PER_ORG: int = Field(
+        default=52_428_800, ge=0, description="Total uploaded bytes one org may hold (50 MiB)"
+    )
+    QUOTA_MAX_CONVERSATIONS_PER_ORG: int = Field(
+        default=100, ge=0, description="Conversations one org may hold"
+    )
+    QUOTA_MAX_MESSAGES_PER_ORG: int = Field(
+        default=1_000, ge=0, description="Messages one org may hold"
+    )
+    QUOTA_MAX_QUERIES_PER_USER_PER_DAY: int = Field(
+        default=100, ge=0, description="Queries one user may ask per UTC day"
+    )
+
     # Guardrails (Phase 5.1): input guard, PII redaction, injection screening
     GUARD_ENABLED: bool = Field(
         default=True,
@@ -562,10 +711,16 @@ class Settings(BaseSettings):
             raise ValueError(f"{field_name} is required and cannot be empty")
         return val
 
-    @field_validator("REFUSAL_MIN_SCORE", "REFUSAL_MIN_VECTOR_SIMILARITY", mode="before")
+    @field_validator(
+        "REFUSAL_MIN_SCORE",
+        "REFUSAL_MIN_VECTOR_SIMILARITY",
+        "RETRIEVAL_HNSW_EF_SEARCH",
+        mode="before",
+    )
     @classmethod
-    def blank_refusal_threshold_means_off(cls, v: object) -> object:
-        """Treat an empty REFUSAL_MIN_SCORE (as shipped in .env.example) as unset (gating off)."""
+    def blank_optional_number_means_unset(cls, v: object) -> object:
+        """Treat an empty optional number (as shipped in .env.example) as unset: a refusal gate
+        is off, and the HNSW search width keeps the pgvector default."""
         if isinstance(v, str) and not v.strip():
             return None
         return v
@@ -652,6 +807,74 @@ class Settings(BaseSettings):
                 needed,
                 self.OLLAMA_NUM_CTX,
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_resilience(self) -> "Settings":
+        """Check the fallback and the retry budget (D-148, D-149).
+
+        A fallback that is the same model as the primary adds nothing and hides an outage, so
+        it is refused. A retry budget that cannot fit in ``QUERY_TIMEOUT_SECONDS`` is only
+        logged: the request deadline still bounds every attempt, but the last attempt would be
+        cut short.
+        """
+        provider = self.LLM_FALLBACK_PROVIDER.strip().lower()
+        if provider:
+            if provider not in ("ollama", "fake"):
+                raise ValueError("LLM_FALLBACK_PROVIDER must be empty, 'ollama' or 'fake'")
+            model = self.LLM_FALLBACK_MODEL.strip()
+            if not model:
+                raise ValueError("LLM_FALLBACK_MODEL is required when LLM_FALLBACK_PROVIDER is set")
+            if provider == self.LLM_PROVIDER.strip().lower() and model == self.LLM_MODEL.strip():
+                raise ValueError(
+                    "LLM_FALLBACK_PROVIDER and LLM_FALLBACK_MODEL must differ from LLM_PROVIDER "
+                    "and LLM_MODEL: a fallback to the same model cannot help"
+                )
+        for name, seconds in (
+            ("LLM_ANSWER_TIMEOUT_SECONDS", self.LLM_ANSWER_TIMEOUT_SECONDS),
+            ("LLM_REWRITE_TIMEOUT_SECONDS", self.LLM_REWRITE_TIMEOUT_SECONDS),
+        ):
+            if seconds * self.LLM_RETRY_ATTEMPTS > self.QUERY_TIMEOUT_SECONDS:
+                logger.warning(
+                    "%s (%s s) x LLM_RETRY_ATTEMPTS (%d) exceeds QUERY_TIMEOUT_SECONDS (%d): a "
+                    "retry may be cut short by the request deadline",
+                    name,
+                    seconds,
+                    self.LLM_RETRY_ATTEMPTS,
+                    self.QUERY_TIMEOUT_SECONDS,
+                )
+        if self.LLM_BACKOFF_CAP_SECONDS < self.LLM_BACKOFF_BASE_SECONDS:
+            raise ValueError("LLM_BACKOFF_CAP_SECONDS must be at least LLM_BACKOFF_BASE_SECONDS")
+        if self.FAULT_INJECTION.strip() and self.APP_ENV.strip().lower() != "test":
+            raise ValueError("FAULT_INJECTION is only allowed when APP_ENV is 'test'")
+        return self
+
+    def without_caches(self) -> "Settings":
+        """A copy with the embedding and answer caches off (D-153).
+
+        ``kb eval run``, ``kb redteam run`` and ``kb prompts compare`` measure the real pipeline;
+        a cached vector or answer would hide the change they exist to measure.
+        """
+        return self.model_copy(update={"EMBED_CACHE_ENABLED": False, "ANSWER_CACHE_ENABLED": False})
+
+    @model_validator(mode="after")
+    def validate_caches_and_quotas(self) -> "Settings":
+        """Check the answer cache signing key and the guest token lifetime (D-153, D-154).
+
+        Outside local/test an enabled answer cache needs ``CACHE_HMAC_KEY`` (at least 32
+        characters), because a cached answer is trusted on read and an unsigned entry in a
+        shared Redis would let anyone who can write there plant an answer. A guest token that
+        outlives the regular session token would defeat the point of the shorter lifetime.
+        """
+        env = self.APP_ENV.strip().lower()
+        if self.ANSWER_CACHE_ENABLED and env not in ("local", "test"):
+            if len(self.CACHE_HMAC_KEY) < 32:
+                raise ValueError(
+                    "CACHE_HMAC_KEY (at least 32 characters) is required when "
+                    "ANSWER_CACHE_ENABLED is true and APP_ENV is not 'local' or 'test'"
+                )
+        if self.GUEST_SESSION_TTL_SECONDS > self.AUTH_SESSION_TTL_SECONDS:
+            raise ValueError("GUEST_SESSION_TTL_SECONDS must not exceed AUTH_SESSION_TTL_SECONDS")
         return self
 
     @model_validator(mode="after")

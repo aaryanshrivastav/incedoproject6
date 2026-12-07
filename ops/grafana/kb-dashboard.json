@@ -2,7 +2,7 @@
   "uid": "kb-overview",
   "title": "KnowledgeHubris overview",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "timezone": "browser",
   "refresh": "30s",
   "time": {
@@ -636,6 +636,135 @@
           "refId": "A",
           "expr": "kb:cost_per_answered_request",
           "legendFormat": "USD / answer",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "kb-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Circuit breaker state (0 closed, 1 half-open, 2 open)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "kb-prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 48,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (model, purpose) (kb_circuit_state)",
+          "legendFormat": "{{model}} / {{purpose}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "kb-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Retries and fallbacks per second",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "kb-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 48,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (purpose) (rate(kb_llm_retries_total[5m]))",
+          "legendFormat": "retries: {{purpose}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "kb-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (purpose) (rate(kb_llm_fallback_total[5m]))",
+          "legendFormat": "fallback: {{purpose}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "kb-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Calls refused by the model queue (per 10 min)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "kb-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (reason) (increase(kb_queue_rejected_total[10m]))",
+          "legendFormat": "{{reason}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "kb-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Requests served degraded (per 10 min)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "kb-prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 56,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (component) (increase(kb_degraded_total[10m]))",
+          "legendFormat": "{{component}}",
           "datasource": {
             "type": "prometheus",
             "uid": "kb-prometheus"

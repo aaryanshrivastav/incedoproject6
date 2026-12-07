@@ -15,16 +15,23 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Concatenate
 
-from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
+from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 
 from kb.observability.names import (
+    CACHE_NAMES,
+    CACHE_RESULTS,
     CALL_OUTCOMES,
+    CIRCUIT_STATES,
+    DEGRADED_COMPONENTS,
     GUARD_ACTIONS,
     GUARD_STAGES,
     OTHER,
     OUTCOMES,
     PURPOSES,
+    QUEUE_REJECTIONS,
+    QUOTA_NAMES,
     RATE_BUCKETS,
+    RETRY_REASONS,
     STAGES,
     STREAM_MODES,
 )
@@ -134,6 +141,39 @@ class Metrics:
             "kb_online_eval_queue_dropped",
             "Sampled answers dropped because the online evaluation queue was full",
             registry=r,
+        )
+        self.llm_retries = Counter(
+            "kb_llm_retries", "Model call retries", ["purpose", "reason"], registry=r
+        )
+        self.llm_fallbacks = Counter(
+            "kb_llm_fallback", "Model calls served by the fallback model", ["purpose"], registry=r
+        )
+        self.circuit_state = Gauge(
+            "kb_circuit_state",
+            "Circuit breaker state per model and purpose (0 closed, 1 half-open, 2 open)",
+            ["model", "purpose"],
+            registry=r,
+        )
+        self.queue_rejected = Counter(
+            "kb_queue_rejected",
+            "Model calls refused because no slot was free in time",
+            ["purpose", "reason"],
+            registry=r,
+        )
+        self.cache_requests = Counter(
+            "kb_cache_requests",
+            "Cache lookups by cache and result (hit, miss, bypass, invalid)",
+            ["cache", "result"],
+            registry=r,
+        )
+        self.quota_rejections = Counter(
+            "kb_quota_rejections",
+            "Requests refused by an abuse quota or sign-up cap",
+            ["quota"],
+            registry=r,
+        )
+        self.degraded = Counter(
+            "kb_degraded", "Requests served with a component degraded", ["component"], registry=r
         )
         self.trace_export_failures = Counter(
             "kb_trace_export_failures", "Trace export batches that failed", registry=r
@@ -334,3 +374,53 @@ def online_eval_result(
 def online_eval_dropped(m: Metrics) -> None:
     """Count one sampled answer dropped by a full queue."""
     m.online_eval_dropped.inc()
+
+
+@_safe
+def llm_retry(m: Metrics, purpose: str, reason: str) -> None:
+    """Count one retry of a model call."""
+    m.llm_retries.labels(
+        purpose if purpose in PURPOSES else OTHER, reason if reason in RETRY_REASONS else OTHER
+    ).inc()
+
+
+@_safe
+def llm_fallback(m: Metrics, purpose: str) -> None:
+    """Count one call served by the fallback model."""
+    m.llm_fallbacks.labels(purpose if purpose in PURPOSES else OTHER).inc()
+
+
+@_safe
+def circuit_state(m: Metrics, model: str, purpose: str, state: str) -> None:
+    """Set a breaker's state gauge (closed 0, half_open 1, open 2)."""
+    m.circuit_state.labels(m.model(model), purpose if purpose in PURPOSES else OTHER).set(
+        CIRCUIT_STATES.get(state, 0)
+    )
+
+
+@_safe
+def queue_rejected(m: Metrics, purpose: str, reason: str) -> None:
+    """Count one model call the gate refused (queue full, or waited too long)."""
+    m.queue_rejected.labels(
+        purpose if purpose in PURPOSES else OTHER, reason if reason in QUEUE_REJECTIONS else OTHER
+    ).inc()
+
+
+@_safe
+def cache_request(m: Metrics, cache: str, result: str) -> None:
+    """Count one cache lookup (``cache`` and ``result`` come from bounded sets)."""
+    m.cache_requests.labels(
+        cache if cache in CACHE_NAMES else OTHER, result if result in CACHE_RESULTS else OTHER
+    ).inc()
+
+
+@_safe
+def quota_rejected(m: Metrics, quota: str) -> None:
+    """Count one request refused by a quota or the guest sign-up cap."""
+    m.quota_rejections.labels(quota if quota in QUOTA_NAMES else OTHER).inc()
+
+
+@_safe
+def degraded(m: Metrics, component: str) -> None:
+    """Count one request served with ``component`` degraded."""
+    m.degraded.labels(component if component in DEGRADED_COMPONENTS else OTHER).inc()

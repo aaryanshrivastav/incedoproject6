@@ -23,6 +23,36 @@ class LLMUnavailableError(LLMError):
     """The model service refused, failed, or sent an unusable reply. The API returns 502."""
 
 
+class LLMOverloadedError(LLMUnavailableError):
+    """The provider is up but shedding load (HTTP 429 or 503). Safe to retry after a wait."""
+
+
+class LLMRejectedError(LLMError):
+    """The provider refused the request itself (a 4xx other than 408 and 429).
+
+    Retrying the same request cannot help, so it is never retried and never sent to a fallback.
+    """
+
+
+class ServiceBusyError(LLMError):
+    """No model slot was free in time here (queue full or too long a wait). The API returns 503.
+
+    Raised by this service's own concurrency gate, not by a provider, so it is never retried.
+    """
+
+
+class EmbedderUnavailableError(LLMUnavailableError):
+    """The embedding model failed or timed out. The API returns 503 ``upstream_error``.
+
+    Retrieval cannot run without a query vector and there is no second embedder to fall back
+    to (a different model would put the query in a different vector space).
+    """
+
+
+class CircuitOpenError(LLMUnavailableError):
+    """A circuit breaker is open: the call failed fast without reaching the provider."""
+
+
 class TokenUsage(BaseModel):
     """Token usage details for LLM execution."""
 

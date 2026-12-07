@@ -129,6 +129,35 @@ def build_llm(settings: Settings | None = None) -> LLMProtocol:
     )
 
 
+def build_fallback_llm(settings: Settings | None = None) -> LLMProtocol | None:
+    """The fallback model for answer and rewrite calls, or None when none is configured (D-149).
+
+    ``LLM_FALLBACK_PROVIDER`` empty means no fallback. It runs on the same Ollama daemon as the
+    primary (``OLLAMA_BASE_URL``), so it protects against a model that fails or is overloaded,
+    not against the daemon being down.
+    """
+    if settings is None:
+        settings = get_settings()
+    provider = settings.LLM_FALLBACK_PROVIDER.strip().lower()
+    if not provider:
+        return None
+    model = settings.LLM_FALLBACK_MODEL.strip()
+    if provider == "fake":
+        return FakeLLM(model_name=model)
+    if provider == "ollama":
+        return OllamaLLM(
+            base_url=settings.OLLAMA_BASE_URL,
+            model=model,
+            num_ctx=settings.OLLAMA_NUM_CTX,
+            keep_alive=settings.OLLAMA_KEEP_ALIVE,
+            timeout_seconds=settings.OLLAMA_TIMEOUT_SECONDS,
+            default_max_tokens=settings.OLLAMA_MAX_TOKENS,
+        )
+    raise ConfigError(
+        f"Unsupported LLM_FALLBACK_PROVIDER '{provider}'. Supported providers: 'fake', 'ollama'."
+    )
+
+
 def build_judge(settings: Settings | None = None) -> LLMProtocol:
     """Select and instantiate an LLMProtocol judge implementation from configuration.
 

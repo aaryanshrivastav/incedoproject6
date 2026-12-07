@@ -32,6 +32,10 @@ class AuthContext(BaseModel):
     roles: frozenset[str] = Field(min_length=1)
     display_name: str | None = None
     """Optional first name for the UI only. Never used for authorization or logged."""
+    quota_exempt: bool = False
+    """True only for an admin token the operator issued with ``kb auth issue-token`` (D-154).
+    It exempts the caller from per-org and per-user quotas and from nothing else: access control
+    is unchanged. The server never sets it on guest, Google or dev tokens."""
 
     def has_role(self, minimum: str) -> bool:
         """Return True if caller holds at least the requested role level."""
@@ -136,6 +140,7 @@ class JwtVerifier:
                 hub_ids=hub_ids,
                 roles=roles,
                 display_name=clean_display_name(payload.get("name")),
+                quota_exempt=payload.get("quota_exempt") is True and "admin" in roles,
             )
         except Exception as exc:
             raise _unauthorized() from exc
@@ -151,8 +156,12 @@ def issue_hs256_token(
     roles: list[str] | None = None,
     ttl_seconds: int = 3600,
     display_name: str | None = None,
+    quota_exempt: bool = False,
 ) -> str:
     """Issue a signed HS256 JWT matching JwtVerifier requirements.
+
+    ``quota_exempt`` adds the claim the CLI sets on admin tokens (D-154); it has no effect unless
+    the token also carries the admin role.
 
     ``display_name`` is an optional first name carried in the ``name`` claim so the UI can greet
     the user. It is presentation only and is never used for authorization.
@@ -172,6 +181,8 @@ def issue_hs256_token(
     cleaned_name = clean_display_name(display_name)
     if cleaned_name is not None:
         payload["name"] = cleaned_name
+    if quota_exempt:
+        payload["quota_exempt"] = True
     return str(jwt.encode(payload, settings.JWT_SECRET, algorithm="HS256"))
 
 

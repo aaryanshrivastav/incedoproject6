@@ -1071,7 +1071,7 @@
     },
     "/health/ready": {
       "get": {
-        "description": "Readiness probe verifying Postgres, Redis and LLM connectivity without leaking details.",
+        "description": "Readiness probe: 200 when this instance can serve, 503 while warming up or shutting down.",
         "operationId": "health_ready_health_ready_get",
         "responses": {
           "200": {

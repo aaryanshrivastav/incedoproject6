@@ -12,7 +12,10 @@ from typing import Any
 import httpx
 
 from kb.domain.protocols import (
+    LLMError,
+    LLMOverloadedError,
     LLMProtocol,
+    LLMRejectedError,
     LLMResponse,
     LLMTimeoutError,
     LLMUnavailableError,
@@ -39,6 +42,21 @@ def _describe(exc: BaseException) -> str:
     """Return the exception type plus message; httpx timeouts have an empty message."""
     text = str(exc)
     return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
+def _status_error(exc: httpx.HTTPStatusError, base_url: str, what: str = "") -> LLMError:
+    """Map an HTTP error status to the error class that says whether a retry can help.
+
+    429 and 503 are overload (retry later); other 5xx and 408 are transient failures (retry);
+    any other 4xx means the request itself was refused, which a retry cannot fix (D-148).
+    """
+    status = exc.response.status_code
+    message = f"Ollama {what}connection error at {base_url}: HTTP {status}"
+    if status in (429, 503):
+        return LLMOverloadedError(message)
+    if 400 <= status < 500 and status != 408:
+        return LLMRejectedError(message)
+    return LLMUnavailableError(message)
 
 
 class OllamaLLM(LLMProtocol):
@@ -130,6 +148,9 @@ class OllamaLLM(LLMProtocol):
         except httpx.TimeoutException as e:
             logger.error("Ollama call timed out at %s: %s", url, _describe(e))
             raise LLMTimeoutError(f"Ollama timed out at {self.base_url}: {_describe(e)}") from e
+        except httpx.HTTPStatusError as e:
+            logger.error("Ollama answered HTTP %d at %s", e.response.status_code, url)
+            raise _status_error(e, self.base_url) from e
         except httpx.HTTPError as e:
             logger.error("Failed to connect to Ollama at %s: %s", url, _describe(e))
             raise LLMUnavailableError(
@@ -272,6 +293,9 @@ class OllamaLLM(LLMProtocol):
             raise LLMTimeoutError(
                 f"Ollama streaming timed out at {self.base_url}: {_describe(e)}"
             ) from e
+        except httpx.HTTPStatusError as e:
+            logger.error("Ollama answered HTTP %d at %s", e.response.status_code, url)
+            raise _status_error(e, self.base_url, "streaming ") from e
         except httpx.HTTPError as e:
             logger.error("Failed to stream from Ollama at %s: %s", url, _describe(e))
             raise LLMUnavailableError(

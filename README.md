@@ -10,7 +10,7 @@ It runs on local models by default (Ollama and sentence-transformers), so it has
 - **Idempotent ingestion.** Content hashing and versioning mean re-running ingestion never duplicates chunks.
 - **Evaluation built in.** A golden dataset, retrieval and generation metrics, and a regression gate that compares runs against a baseline.
 
-> **Status:** Phases 0–4 (ingestion, retrieval, cited generation, evaluation, API and the React web UI) are complete and audited. A pre-test remediation pass (access control, abuse limits, PDF/OCR bounds, refusal gating, row-level security) has since landed. Guardrails, observability and hardening (phases 5–7) are not yet built. See [Status and known limitations](#status-and-known-limitations).
+> **Status:** Phases 0–4 (ingestion, retrieval, cited generation, evaluation, API and the React web UI) are complete and audited. A pre-test remediation pass (access control, abuse limits, PDF/OCR bounds, refusal gating, row-level security) has since landed. Guardrails (phase 5) and observability (phase 6) are built and have passed audit; hardening (phase 7: resilience, caching, load testing, container image, CI/CD, docs) is in progress. See [Status and known limitations](#status-and-known-limitations).
 
 ---
 
@@ -18,6 +18,7 @@ It runs on local models by default (Ollama and sentence-transformers), so it has
 
 - [Architecture](#architecture)
 - [Quickstart](#quickstart)
+- [Full setup with real models](#full-setup-with-real-models)
 - [Using the web UI](#using-the-web-ui)
 - [Using the CLI](#using-the-cli)
 - [Using the API](#using-the-api)
@@ -58,7 +59,79 @@ The full design, data model and invariants are in [docs/ARCHITECTURE.md](docs/AR
 
 ## Quickstart
 
+This path uses **fake providers**: no model downloads and no Ollama, so it runs in a few minutes. Answers are canned, but ingestion, retrieval, citation checking and the API all run for real. [`scripts/verify_quickstart.sh`](scripts/verify_quickstart.sh) runs exactly the blocks below in a fresh clone and writes a transcript to `docs/verification/`. For real models and your own database, continue with [Full setup with real models](#full-setup-with-real-models).
+
 ### Prerequisites
+
+| Tool | Version | Used for |
+|---|---|---|
+| Docker with Compose v2 | Engine 24 or newer, Compose 2.20 or newer (verified with 29.5.2) | Redis and a local Postgres with pgvector |
+| [uv](https://docs.astral.sh/uv/) | 0.11 or newer (verified with 0.11.3) | Python 3.12 and the locked dependencies |
+| bash, curl, git | any recent | the commands below |
+| Node.js | 22 (`.nvmrc`), only to build the web UI | optional |
+| Tesseract OCR | 5.x, only for scanned PDFs | optional |
+
+Run the blocks from the repository root, in order, in one shell session.
+
+```bash quickstart
+# Ports can be overridden so a second copy can run next to another one.
+export KB_PG_PORT="${KB_PG_PORT:-5433}" KB_REDIS_PORT="${KB_REDIS_PORT:-6379}" KB_API_PORT="${KB_API_PORT:-8000}"
+docker compose up -d --wait postgres redis
+uv sync
+uv run python -m spacy download en_core_web_sm   # the model PII redaction needs
+```
+
+```bash quickstart
+# Configuration for this run: local services and fake providers. The last lines of .env win.
+cp .env.example .env
+cat >> .env <<EOF
+DATABASE_URL=postgresql+psycopg://kb:kb@localhost:${KB_PG_PORT}/kb
+REDIS_URL=redis://localhost:${KB_REDIS_PORT}/0
+JWT_SECRET=$(uv run python -c "import secrets; print(secrets.token_urlsafe(48))")
+EMBEDDING_PROVIDER=fake
+EMBEDDING_DIM=768
+RERANKER_PROVIDER=bm25
+LLM_PROVIDER=fake
+FAKE_LLM_MODE=cite_first
+GUARD_LLM_PROVIDER=fake
+GROUNDING_CHECK=off
+REFUSAL_MIN_SCORE=
+REFUSAL_MIN_VECTOR_SIMILARITY=
+EOF
+uv run alembic upgrade head
+```
+
+```bash quickstart
+# Start the API in the background and wait until it is ready.
+uv run kb serve --port "$KB_API_PORT" > kb-serve.log 2>&1 &
+until curl -fsS "http://127.0.0.1:${KB_API_PORT}/health/ready" > /dev/null; do sleep 3; done
+echo "ready"
+```
+
+```bash quickstart
+# Generate a sample corpus, ingest one document and ask about it.
+uv run python scripts/make_sample_corpus.py --out ./sample-corpus
+uv run kb ingest ./sample-corpus/hr_benefits_guide.pdf --hub default
+uv run kb ask "What percentage of dental expenses does standard employee health coverage pay?" --hub default
+```
+
+You should see an answer with a `[[chunk:...]]` citation. The API is at <http://127.0.0.1:8000/docs>. Stop it with `kill %1` (the background job) and `docker compose down`.
+
+### Container
+
+The image serves the API and the built web app on one port (`SERVE_WEB=true`). It does not contain Ollama or, by default, the large ML models (they download into `/models` on first use; mount a volume there, or build with `--build-arg BAKE_MODELS=true`).
+
+```bash
+export JWT_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+docker compose --profile app up -d --build     # postgres, redis, migrations, then the app on :8000
+curl -fsS http://localhost:8000/health/ready
+```
+
+The compose `app` service reaches Ollama at `http://host.docker.internal:11434`, which works on Docker Desktop (Windows, macOS) and, through `extra_hosts`, on Linux. Ollama listens on 127.0.0.1 by default; start it with `OLLAMA_HOST=0.0.0.0` so a container can reach it, or set `OLLAMA_BASE_URL` to its real address. For a quick look without Ollama, add `LLM_PROVIDER=fake EMBEDDING_PROVIDER=fake FAKE_LLM_MODE=cite_first` to the environment. No secrets live in the compose file: `JWT_SECRET` must come from your environment. See [docs/RUNBOOK.md](docs/RUNBOOK.md) for migrations, backups and key rotation.
+
+## Full setup with real models
+
+### Prerequisites for real models
 
 | Tool | Version | Used for |
 |---|---|---|
@@ -129,6 +202,10 @@ uv run uvicorn kb.api.app:create_app --factory --loop asyncio:SelectorEventLoop 
 ```
 
 `--loop asyncio:SelectorEventLoop` is needed on Windows: uvicorn otherwise uses the Proactor loop, which psycopg's async mode rejects (guest sign-in and every database call fail with a 500). It is harmless on Linux and macOS. For development, add `--reload --reload-dir src`; a reload drops any request in flight.
+
+For deployments use `uv run kb serve` instead: it handles SIGTERM gracefully (not ready at once, in-flight requests finish within `SHUTDOWN_GRACE_SECONDS`). `GET /health/ready` stays 503 `warming_up` until the models are loaded. Failure behavior, retries, fallback and runbooks: `docs/RESILIENCE.md`.
+
+Caches, abuse limits and capacity (Phase 7.3): query embeddings are cached in Redis (on by default); answers are cached only with `ANSWER_CACHE_ENABLED=true` and an entry is valid only for the org's current corpus epoch, the same hub, tags, prompt, models and guard rules (D-152; `kb cache flush` evicts). Guest sign-up, uploads, conversations, messages and daily queries are bounded per org or user (D-153; `kb guest prune` removes old guest workspaces). Capacity is measured per machine, not published: run `uv run python scripts/loadtest.py` (local database only; it refuses any other) and read the report in `eval/reports/loadtest/`.
 
 API docs are served at <http://127.0.0.1:8000/docs>.
 
@@ -274,7 +351,7 @@ For the workflow, conventions and pull-request checklist, see [CONTRIBUTING.md](
 - Rate limits are enforced per user and per IP, and fail closed by default. Guest sign-ins, guest queries and concurrent answers have their own caps (`RATE_LIMIT_GUEST_SIGNIN`, `RATE_LIMIT_GUEST_QUERY`, `MAX_INFLIGHT_ANSWERS`).
 - Uploads are size-capped, PDFs are page-capped and OCR is bounded, so a single file cannot exhaust the machine.
 
-Please read [SECURITY.md](SECURITY.md) for the security model, its limits and how to report a vulnerability. **Do not open a public issue for a security problem.**
+Please read [docs/SECURITY.md](docs/SECURITY.md) for the security model and its limits, and [SECURITY.md](SECURITY.md) for how to report a vulnerability. **Do not open a public issue for a security problem.**
 
 ---
 
@@ -330,21 +407,21 @@ Metrics: set `METRICS_TOKEN` and scrape `GET /metrics` with `Authorization: Bear
 | 2 | Retrieval and cited generation | Complete |
 | 3 | Evaluation harness and regression gate | Complete |
 | 4 | API, authentication and web UI | Complete |
-| 5 | Guardrails: input and output screening, PII redaction, red-team suite | Planned |
-| 6 | Observability: tracing, metrics, prompt registry | Planned |
-| 7 | Hardening: resilience, caching, load testing, asynchronous ingestion | Planned |
+| 5 | Guardrails: input and output screening, PII redaction, red-team suite | Audit passed, two owner-accepted deferrals (D-129) |
+| 6 | Observability: tracing, metrics, prompt registry | Audit passed, minors open |
+| 7 | Hardening: resilience, caching, load testing, container, CI/CD, docs | In progress (7.1 to 7.4 built) |
 
-Known limitations, which will be addressed in the phases above:
+Known limitations (the maintained list is [docs/LIMITATIONS.md](docs/LIMITATIONS.md)):
 
 - **Assistant answers are not backfilled.** Questions, titles and feedback comments are stored redacted (D-090); answers stored before the output guard existed keep their old text. Phase 5 closed with two audit findings deferred by the owner (D-129): CI's test step (after Phase 6) and the held-out red-team set (after Phase 7).
 - **Guest sessions are enabled by default** (`GUEST_AUTH_ENABLED=true`) and create an isolated workspace per session. Disable them outside local development.
-- **Uploads are synchronous** and capped by `MAX_UPLOAD_BYTES` and `INGEST_TIMEOUT_SECONDS`. Large scanned PDFs take a long time. Asynchronous ingestion is planned for Phase 7.
+- **Uploads are synchronous** and capped by `MAX_UPLOAD_BYTES` and `INGEST_TIMEOUT_SECONDS`. Large scanned PDFs take a long time. An asynchronous queue was deferred (see `docs/LIMITATIONS.md`).
 - **CPU-only inference is slow.** A full-context answer on a CPU-only machine can take a minute or more. On CPU, lower `CONTEXT_BUDGET_TOKENS` and `RERANK_TOP_N`, and raise `QUERY_TIMEOUT_SECONDS`; see `docs/CONFIGURATION.md`.
 - **Evaluation thresholds are provisional** until a calibrated baseline is recorded.
 - **Each Google user gets a private organization by default.** Set `SHARED_ORG_ID` to put signed-in users in one shared organization, where non-admin users are readers and cannot upload.
 - **Documents are soft-deleted only.** Superseded versions and deleted documents stay in the database; they are never retrieved.
 - **The default reranker is BM25.** It discards semantic ranking from the vector stage; a cross-encoder was measured and not adopted (see `docs/DECISIONS.md`).
-- **Guest cleanup is manual** (`kb auth purge-guests`) until a scheduler lands in Phase 7. Behind a reverse proxy, set `TRUSTED_PROXY_COUNT` or per-IP limits see only the proxy.
+- **Guest cleanup is manual** (`kb auth purge-guests`) until a scheduler exists (`kb guest prune --older-than 7d --apply` does the same by age). Behind a reverse proxy, set `TRUSTED_PROXY_COUNT` or per-IP limits see only the proxy.
 - **Migrations 004 and 005** (row-level security; users table, page counts, default-privilege revoke) must be applied to every database you run against: `uv run alembic upgrade head`.
 
 ---
@@ -359,7 +436,12 @@ Known limitations, which will be addressed in the phases above:
 | [docs/RUNBOOK-observability.md](docs/RUNBOOK-observability.md) | What each alert means and what to check |
 | [docs/PHASES.md](docs/PHASES.md) | Build phases and exit criteria |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development workflow, conventions and review checklist |
-| [SECURITY.md](SECURITY.md) | Security model, limits and vulnerability reporting |
+| [docs/SECURITY.md](docs/SECURITY.md) | Technical security model: trust boundaries, guards, auth, CSP, dependencies |
+| [SECURITY.md](SECURITY.md) | How to report a vulnerability |
+| [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | Known limitations with impact, mitigation and owner |
+| [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations: backup, migrations, rotation, cache flush, models, alerts |
+| [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md) | Generated evaluation, red-team, latency and load-test summary |
+| [docs/verification/](docs/verification/) | Fresh-clone quickstart transcripts |
 | [CHANGELOG.md](CHANGELOG.md) | Notable changes by release |
 
 ---

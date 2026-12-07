@@ -17,14 +17,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from kb.api.auth import get_auth_context
 from kb.api.deps import HubAccess, get_db_session, hub_access
 from kb.api.errors import ApiError, ErrorCode, error_envelope, llm_error_response_parts
+from kb.api.quotas import enforce_query_quotas
 from kb.api.ratelimit import rate_limit
 from kb.api.schemas import CitationResponse, QueryRequest, QueryResponse
 from kb.config import Settings
 from kb.db.repositories import ConversationRepository
+from kb.domain import degradation
 from kb.domain.answers import AnswerResult, GuardrailAction, Usage
 from kb.generation.refusal_messages import MODEL_DECLINED_MESSAGE
 from kb.guardrails.input_guard import GUARD_PROMPT_VERSION, InputGuard, blocked_answer
 from kb.guardrails.types import GuardAction, GuardDecision
+from kb.llm.client import reset_request_deadline, set_request_deadline
 from kb.observability.online_eval import OnlineEvaluator
 from kb.observability.tracing import (
     RequestTrace,
@@ -103,6 +106,7 @@ async def _persist_turn(
     guard: GuardDecision | None = None,
     request_id: str | None = None,
     online_eval: OnlineEvaluator | None = None,
+    cache_hit: bool = False,
 ) -> UUID:
     """Write a finished turn in one transaction and return the assistant message ID.
 
@@ -137,13 +141,17 @@ async def _persist_turn(
                 standalone_question=standalone_question,
                 original_question=question,
                 guard=guard,
+                cache_hit=cache_hit,
             ),
             created_at=max(datetime.now(UTC), asked_at + timedelta(microseconds=1)),
             trace_id=request_id or None,
         )
         await session.commit()
     _note_result(result, conv_id, assistant_msg.id)
-    if online_eval is not None:
+    note(cache_hit=cache_hit)
+    # A cached answer was already judged (or not) when it was made; replaying it must not add
+    # a sample for the same text (D-153).
+    if online_eval is not None and not cache_hit:
         online_eval.maybe_enqueue(request_id, assistant_msg.id, hub_id, result)
     return assistant_msg.id
 
@@ -358,6 +366,7 @@ def _assistant_meta(
     standalone_question: str,
     original_question: str,
     guard: GuardDecision | None = None,
+    cache_hit: bool = False,
 ) -> dict[str, Any]:
     meta: dict[str, Any] = {
         "refusal": result.refusal,
@@ -383,6 +392,8 @@ def _assistant_meta(
     if guard is not None:
         # Action and reason codes only: never rule IDs, scores or text (D-089).
         meta["guard"] = {"action": guard.action.value, "reason_codes": list(guard.reason_codes)}
+    if cache_hit:
+        meta["cache_hit"] = True
     return meta
 
 
@@ -563,6 +574,16 @@ async def _answer_query(
     online_eval: OnlineEvaluator | None = getattr(request.app.state, "online_eval", None)
     request_id: str = getattr(request.state, "request_id", "")
 
+    # Abuse quotas (D-154): daily budget, then the org's conversation and message limits. Before
+    # any model work, so a refused request costs a counter and two count queries.
+    await enforce_query_quotas(
+        session,
+        redis_client,
+        settings,
+        ha.auth,
+        new_conversation=body.conversation_id is None,
+    )
+
     # Every user text passes the guard first. From here on only the redacted text is used:
     # stored, titled, rewritten, retrieved, prompted and logged (D-089, D-090).
     with span("guard_input"):
@@ -645,6 +666,10 @@ async def _answer_query(
 
     if not body.stream:
         answer_slot = await _acquire_answer_slot(redis_client, settings)
+        # Every model call below shares this one deadline, so retries and fallbacks cannot
+        # outlast the query budget (D-148).
+        deadline_token = set_request_deadline(settings.QUERY_TIMEOUT_SECONDS)
+        degradation.begin()  # a fallback or degraded stage keeps this answer out of the cache
         try:
             with span("rewrite"):
                 rewritten = await asyncio.wait_for(
@@ -653,7 +678,7 @@ async def _answer_query(
                 )
             rewritten = _safe_rewrite(guard, rewritten, question)
             _trace_rewrite(guard, rewritten)
-            result, _trace = await asyncio.wait_for(
+            result, answer_trace = await asyncio.wait_for(
                 rag_service.ask_detailed(
                     rewritten.text, ha.access, focus_document_id=focus_document_id
                 ),
@@ -662,6 +687,7 @@ async def _answer_query(
         except TimeoutError as exc:
             raise _timeout_error() from exc
         finally:
+            reset_request_deadline(deadline_token)
             if answer_slot == "taken":
                 with anyio.CancelScope(shield=True):
                     await _release_slot(redis_client, _ANSWER_SLOT_KEY)
@@ -679,6 +705,7 @@ async def _answer_query(
             guard=decision,
             request_id=request_id,
             online_eval=online_eval,
+            cache_hit=answer_trace.cache_hit,
         )
         return _build_query_response(
             result,
@@ -710,6 +737,9 @@ async def _answer_query(
         first_token: list[float] = []  # seconds from request start to the first token event
 
         async def _produce() -> None:
+            # This task has its own context, so the deadline set here covers only this stream.
+            set_request_deadline(_remaining_budget(start_time, settings.QUERY_TIMEOUT_SECONDS))
+            degradation.begin()
             try:
                 try:
                     with span("rewrite"):
@@ -776,9 +806,7 @@ async def _answer_query(
                         "meta",
                         {
                             "conversation_id": str(conv_id),
-                            "context_chunk_ids": [
-                                str(item.chunk_id) for item in trace.bundle.items
-                            ],
+                            "context_chunk_ids": [str(c) for c in trace.context_chunk_ids()],
                             "stream_mode": rag_service.stream_mode,
                         },
                     )
@@ -795,7 +823,7 @@ async def _answer_query(
                         )
                     yield _format_sse("token", {"text": str(ev_payload)})
                 elif ev_kind == "final":
-                    result_obj, _trace = ev_payload
+                    result_obj, final_trace = ev_payload
                     assert isinstance(result_obj, AnswerResult)
                     async with session_factory() as persist_session:
                         assistant_msg_id = await _persist_turn(
@@ -811,6 +839,7 @@ async def _answer_query(
                             guard=decision,
                             request_id=request_id,
                             online_eval=online_eval,
+                            cache_hit=final_trace.cache_hit,
                         )
                     final_resp = _build_query_response(
                         result_obj,

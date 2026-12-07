@@ -7,6 +7,7 @@ from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Computed,
@@ -115,6 +116,25 @@ class OnlineEvalScoreModel(Base):
     )
 
 
+class CorpusEpochModel(Base):
+    """Per-org counter that rises with every change to what a user may see or read (D-152).
+
+    The answer cache key carries it, so a document, ACL, scope, hub-link or chunk change makes
+    every earlier cached answer of that org unreachable. It is bumped in the same transaction as
+    the change (``kb.db.epoch.bump_epoch``), so a rollback leaves it alone.
+    """
+
+    __tablename__ = "corpus_epochs"
+
+    org_id: Mapped[UUID] = mapped_column(primary_key=True)
+    epoch: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=sa_text("0")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("now()"), nullable=False
+    )
+
+
 class DocumentModel(Base):
     """Document metadata, versioning, status, and hub scope."""
 
@@ -145,6 +165,9 @@ class DocumentModel(Base):
     # Partial PDF ingest (audit M6): NULL means unknown; partial when the two differ.
     pages_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
     pages_ingested: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Size of the uploaded file, for the per-org upload quota (D-154). NULL on rows written
+    # before migration 008 and on failed attempts; the quota counts those as 0.
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     scope: Mapped[str] = mapped_column(String(32), nullable=False, default="hub")
     owner_hub_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("hubs.id", ondelete="SET NULL"),

@@ -63,6 +63,9 @@ CLAUDE.md
 .claude/
 docs/audits/
 ops/prometheus/metrics_token
+# Measured on one developer machine (hardware-stamped load-test numbers); regenerate with
+# scripts/loadtest.py. Kept locally, not published.
+docs/CAPACITY.md
 
 # CI/test run output (JUnit XML, versions, benchmark reports)
 /reports/

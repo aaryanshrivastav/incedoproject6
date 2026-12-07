@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kb.api.errors import ErrorCode, error_envelope
+from kb.api.errors import ErrorCode, error_envelope, error_response
 from kb.config import Settings
 from kb.observability import metrics as obs_metrics
 
@@ -34,7 +34,20 @@ class RequestContextAndSecurityMiddleware(BaseHTTPMiddleware):
         request.state.request_id = req_id
 
         t0 = time.perf_counter()
-        response = await call_next(request)
+        response: Response
+        if getattr(request.app.state, "shutting_down", False) and request.url.path.startswith(
+            "/v1"
+        ):
+            # The process is stopping: finish what is running, accept nothing new (D-150).
+            response = error_response(
+                code=ErrorCode.service_unavailable,
+                status_code=503,
+                message="The service is shutting down. Please retry shortly.",
+                request_id=req_id,
+                headers={"Retry-After": "5"},
+            )
+        else:
+            response = await call_next(request)
         duration_ms = (time.perf_counter() - t0) * 1000.0
 
         # Request ID header
@@ -42,7 +55,8 @@ class RequestContextAndSecurityMiddleware(BaseHTTPMiddleware):
 
         # Security headers on every response
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        # Web responses may set their own (Google sign-in wants strict-origin-when-cross-origin).
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers["X-Frame-Options"] = "DENY"
         if request.url.path.startswith("/v1"):
             response.headers["Cache-Control"] = "no-store"

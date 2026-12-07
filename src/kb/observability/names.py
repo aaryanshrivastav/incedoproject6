@@ -53,4 +53,22 @@ RATE_BUCKETS: tuple[str, ...] = (
     "guest_query",
 )
 STREAM_MODES: tuple[str, ...] = ("provisional", "validated", "none")
+# Resilience (7.2, D-148 to D-151). Why a model call was retried, why the gate refused one, and
+# which optional stage ran without its normal result.
+RETRY_REASONS: tuple[str, ...] = ("timeout", "overloaded", "unavailable")
+QUEUE_REJECTIONS: tuple[str, ...] = ("full", "timeout")
+DEGRADED_COMPONENTS: tuple[str, ...] = ("rerank",)
+# Caches and quotas (7.3, D-152 to D-154). ``bypass`` is a Redis failure, ``invalid`` a cached
+# value whose signature did not verify.
+CACHE_NAMES: tuple[str, ...] = ("embedding", "answer")
+CACHE_RESULTS: tuple[str, ...] = ("hit", "miss", "bypass", "invalid")
+QUOTA_NAMES: tuple[str, ...] = (
+    "guest_signups",
+    "documents",
+    "upload_bytes",
+    "conversations",
+    "messages",
+    "queries_daily",
+)
+CIRCUIT_STATES: dict[str, int] = {"closed": 0, "half_open": 1, "open": 2}
 OTHER = "other"

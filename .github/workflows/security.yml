@@ -1,0 +1,75 @@
+name: Security
+
+# Dependency audit (D-158). pip-audit scans the locked runtime dependencies and `npm audit` the web
+# app's production dependencies. A finding at high severity or above (every pip-audit finding, which
+# reports no severity) fails the run unless .security/allowlist.yml has an unexpired entry with a
+# reason for it; scripts/check_audit_allowlist.py decides. Equivalent to
+# `npm audit --omit=dev --audit-level=high` plus the allowlist. Also a weekly run, because a new
+# advisory can appear without any change to this repository.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: pip-audit and npm audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.3"
+          enable-cache: true
+
+      - name: Set up Python and the locked dependencies
+        run: |
+          uv python install 3.12
+          uv sync --frozen
+
+      - name: pip-audit on the locked runtime dependencies
+        run: |
+          uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements-audit.txt
+          # Exit 1 means "vulnerabilities found" (the JSON is still written); a missing file is a real error.
+          uv run pip-audit -r requirements-audit.txt --no-deps --disable-pip \
+            --format json -o pip-audit.json || test -s pip-audit.json
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: npm audit on the production dependencies
+        run: npm --prefix web audit --omit=dev --json > npm-audit.json || test -s npm-audit.json
+
+      - name: Apply the allowlist (fails on a high finding, an expired or reasonless entry)
+        run: uv run python scripts/check_audit_allowlist.py --npm npm-audit.json --pip pip-audit.json
+
+      - name: Upload the audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-reports
+          path: |
+            pip-audit.json
+            npm-audit.json
+          if-no-files-found: warn

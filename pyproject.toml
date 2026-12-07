@@ -41,6 +41,7 @@ kb = "kb.cli:app"
 dev = [
     "mypy",
     "pillow",
+    "pip-audit>=2.10.1",
     "pytest",
     "pytest-asyncio",
     "pytest-cov",
@@ -75,6 +76,7 @@ ignore = []
 [tool.ruff.lint.per-file-ignores]
 "src/kb/cli.py" = ["B008"]
 "src/kb/evaluation/cli.py" = ["B008"]
+"src/kb/ops_cli.py" = ["B008"]
 "scripts/make_sample_corpus.py" = ["E501"]
 
 [tool.mypy]
@@ -98,6 +100,14 @@ module = [
     "sentence_transformers.*",
 ]
 ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["src/kb"]
+
+[tool.coverage.report]
+# No fail_under here: partial runs (one test file, -m unit) must not fail. The gate is the
+# --cov-fail-under flag in the Makefile and CI full run (D-155).
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", '\.\.\.$']
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

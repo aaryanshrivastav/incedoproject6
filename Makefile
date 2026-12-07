@@ -7,7 +7,7 @@ down:
 	docker compose down
 
 test:
-	uv run pytest -q
+	uv run pytest -q --cov=src/kb --cov-report=term-missing:skip-covered --cov-fail-under=86
 
 lint:
 	uv run ruff check .

@@ -117,6 +117,17 @@ class OutputGuard:
         self._snippet_max = snippet_max_chars
         self._topic = topic
 
+    def warm_up(self) -> None:
+        """Load the PII engine and the grounding model now (app startup), not on the first answer.
+
+        A load failure is raised, so the readiness probe stays not-ready instead of the first
+        user paying (or failing) for it.
+        """
+        for part in (self._redactor, self._grounding):
+            warm = getattr(part, "warm_up", None)
+            if callable(warm):
+                warm()
+
     async def check(
         self,
         result: AnswerResult,

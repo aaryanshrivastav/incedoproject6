@@ -250,6 +250,7 @@ class IngestionPipeline:
             return await self._fail(request, source_uri, path.name, FailureReason.PARSE_ERROR.value)
 
         doc_hash = document_content_hash(parsed)
+        file_size = path.stat().st_size  # for the per-org upload quota (D-154)
 
         # 2. Check for existing active document
         async with _scoped_session(self.session_factory) as session:
@@ -419,6 +420,7 @@ class IngestionPipeline:
                         owner_hub_id=hub.id,
                         pages_total=pages_total,
                         pages_ingested=parsed.pages_ingested,
+                        size_bytes=file_size,
                     )
 
                     await doc_repo.add_to_hub(new_doc.id, hub.id)

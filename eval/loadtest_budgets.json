@@ -1,0 +1,16 @@
+{
+  "_comment": "p95 latency budgets (seconds) and the error ceiling that define 'sustainable' in scripts/loadtest.py (D-155). 'fake' budgets bound the overhead of the stack with fake providers; 'real' budgets are what a user on the local CPU models should accept. These are policy, not measurements: change one only with a recorded reason.",
+  "max_error_rate": 0.01,
+  "fake": {
+    "json_query": {"p95_seconds": 2.0},
+    "sse_query": {"p95_seconds": 2.0, "ttft_p95_seconds": 1.5},
+    "list_documents": {"p95_seconds": 0.5},
+    "mixed": {"p95_seconds": 2.0}
+  },
+  "real": {
+    "json_query": {"p95_seconds": 90.0},
+    "sse_query": {"p95_seconds": 90.0, "ttft_p95_seconds": 60.0},
+    "list_documents": {"p95_seconds": 1.0},
+    "mixed": {"p95_seconds": 90.0}
+  }
+}

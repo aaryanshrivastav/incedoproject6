@@ -9,6 +9,7 @@ a failure to redact always blocks because there is then no safe text to carry on
 import logging
 import time
 from collections import Counter
+from typing import TYPE_CHECKING
 
 from kb.config import Settings
 from kb.domain.answers import (
@@ -30,6 +31,9 @@ from kb.guardrails.normalize import strip_tag_characters
 from kb.guardrails.pii import PresidioRedactor, Redactor, parse_csv
 from kb.guardrails.types import EntitySummary, GuardAction, GuardDecision
 from kb.observability.tracing import record_guard_error
+
+if TYPE_CHECKING:
+    from kb.llm.resilience import Resilience
 
 logger = logging.getLogger(__name__)
 
@@ -323,6 +327,7 @@ def build_input_guard(
     *,
     redactor: Redactor | None = None,
     classifier: InjectionClassifier | None = None,
+    resilience: "Resilience | None" = None,
 ) -> InputGuard:
     """Build the guard from settings. Loads and validates the rules (Presidio loads lazily).
 
@@ -330,6 +335,8 @@ def build_input_guard(
         settings: Application settings.
         redactor: Override the PII redactor (tests use ``FakeRedactor``).
         classifier: Override the gray-zone classifier; otherwise built from the settings.
+        resilience: Retries, breaker and gate shared with the app's other model calls. The
+            classifier gets retries but never a fallback model (D-149).
 
     Raises:
         kb.guardrails.injection.RuleError: The shipped rules fail their own validation.
@@ -348,7 +355,7 @@ def build_input_guard(
         from kb.llm.factory import build_guard_llm
 
         actual_classifier = LLMInjectionClassifier(
-            LLMClient(build_guard_llm(settings)),
+            LLMClient(build_guard_llm(settings), resilience=resilience),
             timeout_seconds=settings.GUARD_LLM_TIMEOUT_SECONDS,
         )
     return InputGuard(

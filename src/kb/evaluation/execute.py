@@ -71,6 +71,7 @@ async def execute_eval(
         ValueError: the golden set or corpus preflight fails (see ``run_evaluation``).
     """
     overrides = set_overrides or {}
+    settings = settings.without_caches()  # a cache would hide the change under test (D-153)
     ret_cfg, rerank_cfg, ctx_cfg, min_score = apply_config_overrides(settings, overrides)
     emb = embedder if embedder is not None else build_embedder(settings)
     rer = reranker if reranker is not None else build_reranker(settings)

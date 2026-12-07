@@ -1,0 +1,14 @@
+# Accepted dependency-audit findings (security.yml). Every entry needs an id, an ecosystem
+# (npm or pip), a package, a reason and an expiry date (YYYY-MM-DD). An entry past its date no
+# longer suppresses the finding and the workflow fails until it is renewed (with a new reason) or
+# the dependency is fixed. scripts/check_audit_allowlist.py enforces this.
+entries:
+  - id: GHSA-x8j4-g9rr-8j87
+    ecosystem: npm
+    package: react-router
+    reason: >-
+      ReDoS in matchPath/matchRoutes trailing-slash handling, fixed only in react-router 7.18.3+
+      (a breaking major upgrade, out of scope for 7.4). The web app is a client-only SPA: a crafted
+      URL can only slow the visitor's own tab, and no server-side route matching exists. Plan the
+      react-router 7 migration before the expiry.
+    expires: 2027-03-07

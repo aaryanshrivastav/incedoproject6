@@ -99,6 +99,10 @@ class NLIGroundingChecker:
         self._timeout = timeout_seconds
         self._window = max(1, window)
 
+    def warm_up(self) -> None:
+        """Load the NLI model and run one tiny pair, so the first answer does not pay for it."""
+        self._scorer.entailment([("The sky is blue.", "The sky is blue.")])
+
     async def label(self, sentences: list[Sentence], bundle: ContextBundle) -> list[Label]:
         """Label every sentence against ``bundle``.
 

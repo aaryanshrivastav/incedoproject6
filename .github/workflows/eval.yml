@@ -1,16 +1,25 @@
 name: Evaluation
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   eval-fixture-gate:
     name: Fixture-Based Evaluation & Gate
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     services:
       postgres:
@@ -74,6 +83,7 @@ jobs:
     name: Live Evaluation & Regression Gate
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
 
     env:
       DATABASE_URL: ${{ secrets.EVAL_DATABASE_URL }}

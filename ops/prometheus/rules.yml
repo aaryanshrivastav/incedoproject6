@@ -113,3 +113,45 @@ groups:
         annotations:
           summary: "Sampled answers were dropped because the online evaluation queue was full"
           runbook: "docs/RUNBOOK-observability.md#kbonlineevalqueuedrops"
+      # Resilience (7.2, D-148 to D-151). Runbook: docs/RESILIENCE.md.
+      - alert: KbCircuitBreakerOpen
+        # The gauge is per process (0 closed, 1 half-open, 2 open); max keeps one series per model
+        # and purpose however many processes report it.
+        expr: max by (model, purpose) (kb_circuit_state) == 2
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A model circuit breaker has been open for more than 2 minutes (calls fail fast)"
+          runbook: "docs/RESILIENCE.md#kbcircuitbreakeropen"
+      - alert: KbHighFallbackRate
+        # Share of answer and rewrite calls served by the fallback model, with a literal floor of
+        # 0.02 calls/s (about 1 a minute) so a handful of night-time calls cannot alert.
+        expr: |
+          sum(rate(kb_llm_fallback_total[10m]))
+            / clamp_min(sum(rate(kb_llm_calls_total{purpose=~"answer|rewrite",outcome="ok"}[10m])), 0.001)
+            > 0.2
+          and
+          sum(rate(kb_llm_calls_total{purpose=~"answer|rewrite"}[10m])) > 0.02
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 20% of answer and rewrite calls were served by the fallback model for 10 minutes"
+          runbook: "docs/RESILIENCE.md#kbhighfallbackrate"
+      - alert: KbQueueRejections
+        expr: sum(increase(kb_queue_rejected_total[10m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Model calls are being refused (503) because the queue is full or the wait is too long"
+          runbook: "docs/RESILIENCE.md#kbqueuerejections"
+      - alert: KbDegradedComponent
+        expr: sum by (component) (increase(kb_degraded_total[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Requests are being served with a component degraded (for example the reranker)"
+          runbook: "docs/RESILIENCE.md#kbdegradedcomponent"

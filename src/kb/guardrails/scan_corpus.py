@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from kb.db.epoch import bump_epoch_for_document
 from kb.db.models import ChunkModel, DocumentModel, HubDocumentModel, HubModel
 from kb.guardrails.context_guard import guard_metadata, record_version
 from kb.guardrails.injection import RuleSet, default_ruleset
@@ -83,6 +84,7 @@ async def scan_corpus(
             rows = (await session.execute(stmt)).all()
             if not rows:
                 break
+            bumped: set[uuid.UUID] = set()
             for chunk_id, document_id, text, metadata, title, section in rows:
                 report.scanned += 1
                 current = (metadata or {}).get("guard")
@@ -110,6 +112,11 @@ async def scan_corpus(
                             .where(ChunkModel.id == chunk_id)
                             .values(metadata_=merged)
                         )
+                        # A new guard record can drop or flag the chunk, which changes answers
+                        # (D-152): the same transaction raises the org's corpus epoch.
+                        if document_id not in bumped:
+                            await bump_epoch_for_document(session, document_id)
+                            bumped.add(document_id)
                 flag = str(record.get("flag", "none"))
                 if flag in report.flagged:
                     report.flagged[flag] += 1

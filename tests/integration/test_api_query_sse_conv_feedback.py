@@ -893,10 +893,18 @@ async def test_authorization_matrix_all_routes(db_session: AsyncSession) -> None
     )
 
     try:
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
-            base_url="http://test",
-        ) as client:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+                base_url="http://test",
+            ) as client,
+        ):
+            # /health/ready is 503 until the warm-up is done; the matrix expects it ready.
+            for _ in range(240):
+                if (await client.get("/health/ready")).status_code == 200:
+                    break
+                await asyncio.sleep(0.5)
             up = await client.post(
                 f"/v1/hubs/{hub1.id}/documents",
                 files={"file": ("m.html", b"<html><body><p>Matrix</p></body></html>", "text/html")},

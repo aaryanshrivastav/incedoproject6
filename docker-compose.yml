@@ -1,10 +1,26 @@
+# Supporting services (always) and the API container (profile "app").
+#
+#   docker compose up -d                          # Redis + a local Postgres (kb-postgres, kb-redis)
+#   JWT_SECRET=... docker compose --profile app up -d --build   # also the API + web app on :8000
+#
+# Names, ports and the project name can be overridden (KB_PG_PORT, KB_REDIS_PORT, KB_APP_PORT,
+# KB_PG_CONTAINER, KB_REDIS_CONTAINER, KB_APP_CONTAINER, COMPOSE_PROJECT_NAME) so a second copy,
+# such as scripts/verify_quickstart.sh, never touches your running containers. No secrets live in
+# this file: JWT_SECRET must come from your environment (empty makes the app refuse to start;
+# it cannot be a required variable here because Compose reads every service, profile or not).
+#
+# Ollama runs on the host, not in compose. On Docker Desktop (Windows, macOS) the container reaches
+# it at host.docker.internal, the default below; on Linux the extra_hosts entry maps that name to
+# the host gateway. Ollama must listen beyond 127.0.0.1 for a container to reach it
+# (OLLAMA_HOST=0.0.0.0), or set OLLAMA_BASE_URL to wherever it is.
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
-    container_name: kb-postgres
+    container_name: ${KB_PG_CONTAINER:-kb-postgres}
     restart: unless-stopped
     ports:
-      - "5433:5432"
+      - "${KB_PG_PORT:-5433}:5432"
     environment:
       POSTGRES_USER: kb
       POSTGRES_PASSWORD: kb
@@ -20,10 +36,10 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: kb-redis
+    container_name: ${KB_REDIS_CONTAINER:-kb-redis}
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "${KB_REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -33,6 +49,66 @@ services:
       retries: 5
       start_period: 2s
 
+  # One-shot: applies the migrations to the database in KB_DATABASE_URL (the compose Postgres by
+  # default). If you point KB_DATABASE_URL at a shared database, this runs there: read RUNBOOK.md.
+  migrate:
+    profiles: ["app"]
+    build: .
+    image: knowledgehubris:local
+    command: ["alembic", "upgrade", "head"]
+    environment: &app-env
+      APP_ENV: ${KB_APP_ENV:-local}
+      DATABASE_URL: ${KB_DATABASE_URL:-postgresql+psycopg://kb:kb@postgres:5432/kb}
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:-}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-768}
+      DEFAULT_ORG_ID: ${DEFAULT_ORG_ID:-00000000-0000-0000-0000-000000000001}
+      OCR_LANG: eng
+      OCR_CHAR_THRESHOLD: "25"
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      LLM_MODEL: ${LLM_MODEL:-llama3.2:3b}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-sentence-transformers}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-base-en-v1.5}
+      RERANKER_PROVIDER: ${RERANKER_PROVIDER:-bm25}
+      RERANKER_MODEL: ${RERANKER_MODEL:-okapi-bm25}
+      GROUNDING_CHECK: ${GROUNDING_CHECK:-nli}
+      GROUNDING_NLI_MODEL: ${GROUNDING_NLI_MODEL:-cross-encoder/nli-deberta-v3-base}
+      REFUSAL_MIN_SCORE: ${REFUSAL_MIN_SCORE:-}
+      REFUSAL_MIN_VECTOR_SIMILARITY: ${REFUSAL_MIN_VECTOR_SIMILARITY-0.55}
+      FAKE_LLM_MODE: ${FAKE_LLM_MODE:-}
+      GUARD_LLM_PROVIDER: ${GUARD_LLM_PROVIDER:-}
+      GUARD_LLM_MODEL: ${GUARD_LLM_MODEL:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:8000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    profiles: ["app"]
+    build: .
+    image: knowledgehubris:local
+    container_name: ${KB_APP_CONTAINER:-kb-app}
+    restart: unless-stopped
+    ports:
+      - "${KB_APP_PORT:-8000}:8000"
+    environment: *app-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - hf_cache:/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   postgres_data:
   redis_data:
+  hf_cache:

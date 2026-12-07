@@ -17,10 +17,18 @@ on:
       - "tests/unit/test_observability_*.py"
       - ".github/workflows/observability.yml"
 
+permissions:
+  contents: read
+
+concurrency:
+  group: observability-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   observability:
     name: Observability definitions and unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       JWT_SECRET: ci-test-secret-key-minimum-32-chars
       EMBEDDING_DIM: 768

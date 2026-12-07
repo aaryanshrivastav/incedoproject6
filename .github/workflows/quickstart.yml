@@ -1,0 +1,56 @@
+name: Quickstart
+
+# Runs scripts/verify_quickstart.sh on a clean runner: a fresh copy of the commit, the README blocks
+# tagged `bash quickstart`, the answer checked, a transcript uploaded. Also weekly, because the
+# quickstart depends on upstream images and packages that change without a commit here.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - README.md
+      - .env.example
+      - docker-compose.yml
+      - pyproject.toml
+      - uv.lock
+      - scripts/verify_quickstart.sh
+      - scripts/quickstart_blocks.py
+      - scripts/smoke_container.py
+      - scripts/make_sample_corpus.py
+      - .github/workflows/quickstart.yml
+  schedule:
+    - cron: "43 4 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quickstart-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quickstart:
+    name: Quickstart from a fresh clone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.3"
+          enable-cache: true
+
+      - name: Run the quickstart verification
+        run: bash scripts/verify_quickstart.sh
+
+      - name: Upload the transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quickstart-transcript
+          path: docs/verification/quickstart-*.md
+          if-no-files-found: warn

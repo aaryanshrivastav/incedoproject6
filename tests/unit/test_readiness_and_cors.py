@@ -50,8 +50,9 @@ def _settings(**kw: Any) -> Settings:
 
 
 def _app(llm: Any) -> Any:
+    # Guards off: their models (Presidio, spaCy) take seconds to load and are not under test here.
     return create_app(
-        _settings(),
+        _settings(GUARD_ENABLED=False),
         session_factory=_session_factory(),
         redis_client=_Redis(),
         embedder=FakeEmbedder(dimension=768),
@@ -78,25 +79,38 @@ async def test_llm_client_counts_adapters_without_a_probe_as_ready() -> None:
     assert await LLMClient(FakeLLM()).health_check() is True
 
 
-async def test_readiness_reports_llm_ok() -> None:
+async def test_readiness_reports_every_component_once_warmed_up() -> None:
     app = _app(FakeLLM())
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-        r = await c.get("/health/ready")
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://t"
+        ) as c:
+            r = await c.get("/health/ready")
 
     assert r.status_code == 200
-    assert r.json()["checks"] == {"postgres": "ok", "redis": "ok", "llm": "ok"}
-
-
-async def test_readiness_fails_closed_when_ollama_is_down() -> None:
-    app = _app(_ollama(lambda r: httpx.Response(503)))
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-        r = await c.get("/health/ready")
-
-    assert r.status_code == 503
-    assert r.json() == {
-        "status": "fail",
-        "checks": {"postgres": "ok", "redis": "ok", "llm": "fail"},
+    body = r.json()
+    assert body["status"] == "ok"
+    assert body["checks"] == {
+        "postgres": "ok",
+        "redis": "ok",
+        "warming_up": "ok",
+        "embedder": "ok",
     }
+    assert body["components"] == {"llm": "ok", "reranker": "ok"}
+
+
+async def test_a_dead_llm_is_reported_degraded_but_does_not_fail_readiness() -> None:
+    """D-150: the LLM is informational, because refusals and a fallback can still serve."""
+    app = _app(_ollama(lambda r: httpx.Response(503)))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://t"
+        ) as c:
+            r = await c.get("/health/ready")
+
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+    assert r.json()["components"]["llm"] == "degraded"
 
 
 @pytest.mark.parametrize("path", ["/health", "/v1/dev/token"])

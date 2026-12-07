@@ -51,8 +51,9 @@ tests/{unit,integration,e2e,adversarial}/
 eval/{golden,baselines,reports}/
 web/                   # React UI; openapi.json and schema.d.ts are generated
 scripts/               # export_openapi.py, export_config_docs.py, sample-corpus and dev seeding tools
-.github/workflows/     # ci.yml, web.yml, eval.yml
+.github/workflows/     # ci, web, eval, redteam, observability, prompt-compare, security, docker, quickstart
 docs/{ARCHITECTURE.md,CONFIGURATION.md,PHASES.md,DECISIONS.md,EXPERIMENTS_D4_D5.md,DESIGN.md,ui/,audits/}  # DESIGN.md is reference only
+Dockerfile, .dockerignore, .security/allowlist.yml   # image and dependency-audit allowlist (reason + expiry)
 README.md, CONTRIBUTING.md, SECURITY.md, CHANGELOG.md, LICENSE   # public-facing root docs
 ```
 
@@ -87,6 +88,13 @@ uv run mypy src
 uv run alembic upgrade head
 uv run kb --help                  # project CLI (ingest, ask, eval)
 npm --prefix web run lint|typecheck|test|build
+uv run kb serve                   # API (and the built web app with SERVE_WEB=true), graceful shutdown
+uv run kb models download         # prefetch Hugging Face models into HF_HOME (--dry-run lists them)
+docker build -t knowledgehubris:local .                 # container image (BAKE_MODELS=true bakes models in)
+docker compose --profile app up -d --wait               # migrate + app next to postgres and redis
+uv run python scripts/smoke_container.py --base-url http://127.0.0.1:8000   # image smoke test
+bash scripts/verify_quickstart.sh [--worktree]          # README quickstart in a fresh clone; transcript in docs/verification/
+uv run python scripts/build_eval_summary.py [--check]   # docs/EVAL_REPORT.md from report files
 ```
 
 ## Slash workflows

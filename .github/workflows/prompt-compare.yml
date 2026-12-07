@@ -19,10 +19,18 @@ on:
         description: Runs per side
         default: "1"
 
+permissions:
+  contents: read
+
+concurrency:
+  group: prompt-compare-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   compare:
     name: Compare prompt versions
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     env:
       DATABASE_URL: ${{ secrets.EVAL_DATABASE_URL }}
       REDIS_URL: ${{ secrets.EVAL_REDIS_URL }}

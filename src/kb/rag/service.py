@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from kb.cache.answers import AnswerCache, CacheLookup
 from kb.domain.answers import AnswerResult, RefusalReason, ResponseKind
 from kb.domain.retrieval import AccessContext, ContextBundle, ScoredChunk
 from kb.generation.generator import Generator
@@ -67,6 +68,16 @@ class RagTrace(BaseModel):
     bundle: ContextBundle
     top_score: float | None = None
     top_vector_similarity: float | None = None
+    cache_hit: bool = False
+    """True when the answer came from the answer cache (D-153); the bundle is then empty."""
+    cached_chunk_ids: list[UUID] | None = None
+    """The context chunk IDs of a cached answer (the bundle itself is not stored)."""
+
+    def context_chunk_ids(self) -> list[UUID]:
+        """The chunk IDs the answer was built from: the bundle's, or the cached answer's."""
+        if self.cached_chunk_ids is not None:
+            return list(self.cached_chunk_ids)
+        return [item.chunk_id for item in self.bundle.items]
 
 
 class RagService:
@@ -86,6 +97,7 @@ class RagService:
         context_guard: ContextGuard | None = None,
         output_guard: OutputGuard | None = None,
         stream_mode: str = "provisional",
+        answer_cache: AnswerCache | None = None,
     ) -> None:
         """Initialize RAG service with retrieval, assembly, and generation components.
 
@@ -111,6 +123,9 @@ class RagService:
                 and the ``final`` event replaces it (D-095).
             multipart: Answers prompts that ask several questions, one retrieval per part
                 (D-087). ``None`` turns the multi-part route off.
+            answer_cache: Signed cache of final guarded answers, consulted after the guard and
+                rewrite and before retrieval, for the plain question route only (D-153).
+                ``None`` turns it off.
         """
         self.retriever = retriever
         self.assembler = assembler
@@ -124,6 +139,7 @@ class RagService:
         self.context_guard = context_guard
         self.output_guard = output_guard
         self.stream_mode = stream_mode
+        self.answer_cache = answer_cache
 
         if refusal_min_score is None:
             logger.warning(
@@ -261,6 +277,24 @@ class RagService:
             context_chunk_ids=[],
         )
 
+    async def _cache_lookup(self, question: str, access: AccessContext) -> CacheLookup:
+        """Look the question up in the answer cache (a no-op miss when it is off)."""
+        if self.answer_cache is None:
+            return CacheLookup(key=None)
+        return await self.answer_cache.lookup(access, question)
+
+    async def _cache_store(self, lookup: CacheLookup, result: AnswerResult) -> None:
+        """Store a finished, guarded result if the cache is on and the result may be cached."""
+        if self.answer_cache is not None and lookup.key is not None:
+            await self.answer_cache.store(lookup, result)
+
+    @staticmethod
+    def _cache_trace(result: AnswerResult) -> RagTrace:
+        """The trace of a cache hit: no retrieval happened, only the chunk IDs are known."""
+        return RagTrace(
+            bundle=ContextBundle(), cache_hit=True, cached_chunk_ids=list(result.context_chunk_ids)
+        )
+
     async def _retrieve_context(
         self, question: str, access: AccessContext
     ) -> tuple[RagTrace, ContextBundle, float | None]:
@@ -339,16 +373,23 @@ class RagService:
                 )
             return self.multipart.compose(multi, multi_result), RagTrace(bundle=multi.bundle)
 
+        lookup = await self._cache_lookup(question, access)
+        if lookup.result is not None:
+            return lookup.result, self._cache_trace(lookup.result)
+
         trace, bundle, top_vec = await self._retrieve_context(question, access)
 
         refusal = self._precheck(bundle, top_vec)
         if refusal is not None:
+            await self._cache_store(lookup, refusal)
             return refusal, trace
 
         # Generate cited answer via LLM, then check it before anyone sees or stores it
         with span("generate"):
             result = await self.generator.generate(question, bundle)
-        return await self._guard_answer(result, bundle, self.generator, question), trace
+        guarded = await self._guard_answer(result, bundle, self.generator, question)
+        await self._cache_store(lookup, guarded)
+        return guarded, trace
 
     async def ask(
         self,
@@ -465,11 +506,22 @@ class RagService:
             yield ("final", (self.multipart.compose(multi, guarded), multi_trace))
             return
 
+        lookup = await self._cache_lookup(question, access)
+        if lookup.result is not None:
+            hit_trace = self._cache_trace(lookup.result)
+            yield ("meta", hit_trace)
+            if not lookup.result.refusal:
+                for piece in token_pieces(lookup.result.answer):
+                    yield ("token", piece)
+            yield ("final", (lookup.result, hit_trace))
+            return
+
         trace, bundle, top_vec = await self._retrieve_context(question, access)
         yield ("meta", trace)
 
         refusal = self._precheck(bundle, top_vec)
         if refusal is not None:
+            await self._cache_store(lookup, refusal)
             yield ("final", (refusal, trace))
             return
 
@@ -486,4 +538,5 @@ class RagService:
             return
         yield ("status", "checking")
         guarded = await self._guard_answer(result_payload, bundle, self.generator, question)
+        await self._cache_store(lookup, guarded)
         yield ("final", (guarded, trace))

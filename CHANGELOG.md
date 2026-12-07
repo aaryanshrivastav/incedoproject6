@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added (Phase 7.4)
+
+- A multi-stage container image (non-root, Tesseract, CPU-only torch), `.dockerignore` and a compose `app` profile with a one-shot `migrate` service (D-156).
+- `SERVE_WEB` and `WEB_DIST_DIR`: the API serves the built web app with an SPA fallback, cache headers and a Content-Security-Policy (D-156).
+- `kb models download` to prefetch the Hugging Face models (D-157).
+- Workflows `security`, `docker` and `quickstart`; least-privilege permissions, concurrency and timeouts on every workflow; a dependency-audit allowlist that needs a reason and an expiry (D-158 to D-160).
+- `scripts/verify_quickstart.sh` and the README quickstart blocks it runs; transcript in `docs/verification/` (D-160).
+- `docs/SECURITY.md`, `docs/LIMITATIONS.md`, `docs/RUNBOOK.md`, and `docs/EVAL_REPORT.md` (generated) (D-162).
+
+### Changed (Phase 7.4)
+
+- `docs/ARCHITECTURE.md` brought in line with the code: migrations 001 to 008, the `corpus_epochs`, `online_eval_scores` and `size_bytes` schema items, `/metrics`, web serving, caches, models and deployment sections, and the stale known-limitations list.
+- The README status table and quickstart; compose service names `kb-postgres` and `kb-redis` are unchanged.
+
+### Fixed (Phase 7.4)
+
+- A fresh copy of `.env.example` failed to load because `RETRIEVAL_HNSW_EF_SEARCH=` was blank; blank optional numbers now mean unset.
+
+### Security (Phase 7.4)
+
+- High-severity `react-router` advisory GHSA-x8j4-g9rr-8j87 is allowlisted until 2027-03-07 pending a major-version migration.
+
 ### Security
 
 - Row-level security is enabled on every application table, and the `anon` and `authenticated` roles have no privileges on them (migration `004`).

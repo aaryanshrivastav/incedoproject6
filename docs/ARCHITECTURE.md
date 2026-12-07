@@ -22,7 +22,7 @@ CROSS-CUTTING: prompt registry, automated evaluation, observability
 
 | Component | Responsibility | Module |
 |---|---|---|
-| Gateway | Auth (JWT), rate limiting, streaming, error envelope | `api/` |
+| Gateway | Auth (JWT, Google and guest sign-in), rate limiting, per-org and per-user quotas, in-flight answer cap, streaming, error envelope, optional static serving of the web app (`SERVE_WEB`) | `api/`, `api/webapp.py`, `api/quotas.py` |
 | Input guard (Phase 5.1) | PII redaction, injection and topic screening, fail closed | `guardrails/input_guard.py` |
 | Rewrite | Turn follow-ups into standalone queries using conversation history | `retrieval/rewrite.py` |
 | Retrieve | Filtered hybrid search (vector + full-text, RRF fusion), rerank | `retrieval/` |
@@ -31,10 +31,12 @@ CROSS-CUTTING: prompt registry, automated evaluation, observability
 | Context guard (Phase 5.2) | Drops or marks injection-like chunks before the model sees them; renders chunk text safely | `guardrails/context_guard.py`, `generation/context_prompt.py` |
 | Output guard (Phase 5.2) | Prompt-leak (canary), answers that only repeat a reply dictated by the context (D-122), images and unsupported URLs removed (D-102), output topic policy (D-104), PII policy, sentence grounding, moderation hook; rebuilds citations; masks always-redact PII in snippets (D-103) | `guardrails/output_guard.py`, `dictated.py`, `links.py`, `output_topic.py`, `grounding.py`, `grounding_nli.py`, `canary.py`, `moderation.py`; NLI model in `llm/nli.py` |
 | Ingestion | Parse, chunk, embed, upsert | `ingestion/` |
+| Caches (Phase 7.3) | Redis embedding cache and optional answer cache, both fail-open, invalidated by a per-org corpus epoch | `cache/`, `db/epoch.py` |
+| Resilience (Phase 7.1 to 7.2) | Timeouts, circuit breakers, warm-up, graceful shutdown (`kb serve`) | `docs/RESILIENCE.md` |
 | Evaluation | Golden set, retrieval and generation metrics, CI gate | `evaluation/` |
 | Observability (Phase 6.1) | One OpenTelemetry trace per request (stage spans, model-call spans, guard decisions, tokens and cost) exported over OTLP to Langfuse Cloud, Prometheus metrics at `/metrics`, cost from `config/pricing.json`; alert and dashboard definitions in `ops/` (D-130 to D-133) | `observability/`, `llm/instrumented.py`, `api/routers/metrics.py` |
 
-## Data model (first migration; see invariants I5, I8)
+## Data model (migrations 001 to 008; see invariants I5, I8)
 
 ```
 hubs(id, org_id, name, created_at)
@@ -42,6 +44,7 @@ documents(id, org_id, source_uri, title, content_hash, version,
           status VARCHAR CHECK ('active','superseded','failed'),
           failure_reason TEXT NULL,
           pages_total INT NULL, pages_ingested INT NULL,   -- partial PDF ingest; NULL = unknown
+          size_bytes,                                      -- upload size, for quotas (D-154)
           scope VARCHAR CHECK ('hub','global'), owner_hub_id NULL, acl_tags TEXT[],
           created_at, updated_at)
 hub_documents(hub_id, document_id)                       -- many-to-many
@@ -53,7 +56,14 @@ messages(id, conversation_id, role, content, citations JSONB,
          prompt_version, trace_id, meta JSONB, created_at)
 feedback(id, message_id, user_id, rating, comment, created_at)
 users(user_id, org_id, is_guest, created_at, last_sign_in_at)  -- sign-in bookkeeping, never authz
+corpus_epochs(org_id, epoch, updated_at)                       -- bumped on every corpus change (D-152)
+online_eval_scores(id, request_id, message_id, hub_id, metric, score, status,
+                   judge_model, judge_prompt_version, prompt_name, prompt_version, created_at)
 ```
+
+Row-level security is enabled on every table (migration 004), and the `anon` and `authenticated` roles have no privileges. `chunks.parent_chunk_id` is still stored but retrieval no longer reads it (D-068).
+
+``````
 
 Indexes:
 - HNSW on `chunks.embedding` (cosine, `m=16, ef_construction=64`), GIN on `chunks.tsv`
@@ -106,7 +116,8 @@ The authoritative schema is served at `/openapi.json` (interactive docs at `/doc
 
 ```
 GET     /health
-GET     /health/ready                          readiness: Postgres, Redis and the model
+GET     /health/ready                          readiness: Postgres, Redis, the model and the warm-up (503 while warming up)
+GET     /metrics                               Prometheus scrape; bearer METRICS_TOKEN; not in the OpenAPI schema
 POST    /v1/auth/google                        Google ID token -> JWT (private org, or SHARED_ORG_ID)
 POST    /v1/auth/guest                         isolated guest session (see SECURITY.md)
 POST    /v1/dev/token                          local and test environments only
@@ -123,6 +134,8 @@ PATCH   /v1/conversations/{conversation_id}    owner only; rename (title 1-120 c
 GET     /v1/conversations/{conversation_id}
 POST    /v1/feedback
 ```
+
+With `SERVE_WEB=true` the same process also serves the built web app: `GET`/`HEAD` of a path outside `/v1`, `/health`, `/metrics`, `/docs` and `/openapi.json` returns a file from `WEB_DIST_DIR`, or `index.html` for an extensionless unknown path (SPA fallback); a missing file with an extension and any unknown `/v1/*` path return the JSON `404` envelope. Web responses carry a Content-Security-Policy (see [docs/SECURITY.md](SECURITY.md)).
 
 ## API: documents
 
@@ -159,11 +172,31 @@ Known gaps are recorded as `known_gap` cases; none are open after D-111 (gray-zo
 
 Every `/v1` query and upload opens one root span (`kb.request`) whose trace ID is the request ID (a stored assistant message keeps it as `trace_id`). Child spans: `guard_input`, `rewrite`, `embed_query`, `retrieve`, `rerank`, `context_guard`, `assemble`, `generate`, `citations`, `guard_output`, `persist`, plus one `llm.call`, `embed.call` or `rerank.call` span per provider call (uploads: `ingest_parse`, `ingest_chunk`, `ingest_embed`, `ingest_write`). The root carries the outcome (`answered`, `refused`, `blocked`, `error`, `cancelled`, `completed` for uploads), refusal reason, guard decisions, the redacted question, prompt versions, models, tokens, cost (null when a model is unpriced), per-stage milliseconds, time to first token and a config hash.
 
-Traces are exported by a bounded background queue to Langfuse Cloud over OTLP/HTTP (`TRACE_EXPORT=otlp`); there is no trace table. Metrics are in-process Prometheus collectors scraped at `GET /metrics` with a bearer token (`METRICS_TOKEN`). What may enter a span or a metric label is fixed by allowlists, and observability failures are counted, never raised (`.claude/rules/08-observability.md`, D-130 to D-133). Prometheus rules, a Grafana dashboard and a runbook are in `ops/` and `docs/RUNBOOK-observability.md`.
+Traces are exported by a bounded background queue to Langfuse Cloud over OTLP/HTTP (`TRACE_EXPORT=otlp`); there is no trace table. Metrics are in-process Prometheus collectors scraped at `GET /metrics` with a bearer token (`METRICS_TOKEN`). What may enter a span or a metric label is fixed by allowlists, and observability failures are counted, never raised (`.claude/rules/08-observability.md`, D-130 to D-133). Prometheus rules, a Grafana dashboard and a runbook are in `ops/`, `docs/RUNBOOK-observability.md` and `docs/RUNBOOK.md` (operations index).
 
 ## Prompt registry and online quality
 
 Prompts are files; `generation/prompts.py` is the only reader. `prompts/registry.json` holds the active version and history per prompt, `prompts/registry.lock` the sha256 of every released file, so a released prompt cannot change (D-134). `kb prompts compare` runs the golden set for the active and candidate versions with in-memory overrides, adds the deterministic red-team tier and writes a paired-delta report; `kb prompts promote` needs a fresh promotable report for exactly that pair (D-135); it re-derives the verdict from the report, which must come from the canonical golden set with items, metrics and every required condition, and `kb prompts validate` checks that the active version matches the registry history (D-137). Traces record prompts as `{name, version, sha256}`. A sampled share of live answers is scored for faithfulness off the request path by a background worker that reads the stored answer and chunk texts, and only scores are stored (`online_eval_scores`, D-136). The judge runs only while no answer is in flight and is cancelled when one starts (D-138). Workflow: `docs/PROMPTS.md`.
+
+## Caches and abuse limits (Phase 7.3)
+
+Two Redis caches, both fail-open (a Redis error is a miss, never a request error). The embedding
+cache (`src/kb/cache/embeddings.py`) holds query vectors only. The answer cache (`answers.py`,
+off by default) holds a signed `AnswerResult` under a key that includes org, hub, a hash of the
+caller's ACL tags, the normalized redacted question, prompt, model and guard identities and the
+org's **corpus epoch**. Every repository write that changes what an org can retrieve bumps
+`corpus_epochs` in the same transaction (`db/epoch.py`; an AST test fails when a new mutator
+forgets), so a stale answer cannot be served after an ingest, delete, metadata or membership change.
+Refusals, degraded answers and unvalidated output are never cached (D-152). Per-org and per-user
+quotas live in `api/quotas.py` (D-153); capacity is measured with `scripts/loadtest.py` (D-154).
+
+## Models
+
+Everything runs on local models by default ($0 budget, D-006 to D-009): Ollama serves the answer model (`llama3.2:3b`) and the judge (`qwen2.5:3b`); embeddings are `BAAI/bge-base-en-v1.5` (768 dimensions) through sentence-transformers; the default reranker is BM25 (D-053); grounding uses the `cross-encoder/nli-deberta-v3-base` model; PII detection uses Presidio with spaCy `en_core_web_sm`; OCR uses Tesseract. Vendor SDKs are imported only in `src/kb/llm/` (I6) and every model call goes through `LLMClient` (I7). `kb models download` prefetches the Hugging Face models into `HF_HOME`; the container image can bake them in (`BAKE_MODELS=true`). Ollama models are never baked in.
+
+## Deployment
+
+One container image (`Dockerfile`: web build stage, Python builder, slim non-root runtime with Tesseract) runs `kb serve` and serves the API and the built web app on port 8000. `docker compose --profile app up` adds a one-shot `migrate` service and the `app` service next to the existing `postgres` (`kb-postgres`) and `redis` (`kb-redis`) services; the app reaches Ollama through `OLLAMA_BASE_URL` (default `host.docker.internal`). Postgres is Supabase in production or the compose container locally. CI builds and smoke-tests the image (`docker.yml`); it is never pushed to a registry because the project is not distributed. Procedures: `docs/RUNBOOK.md`. Single node only; scaling out and per-process state (breakers, metrics) are listed in `docs/LIMITATIONS.md`.
 
 ## Multi-hub position
 
@@ -171,9 +204,9 @@ One physical index. Hubs are a logical layer (membership + scope + ACL). The sch
 
 ### Known limitations
 
-These are summarised for users in the README and, with the security model, in [SECURITY.md](../SECURITY.md).
+The maintained list, with impact, mitigation and owner for each item, is [docs/LIMITATIONS.md](LIMITATIONS.md); the security model is [docs/SECURITY.md](SECURITY.md) and the vulnerability-reporting policy is the root [SECURITY.md](../SECURITY.md). Headlines:
 
-- **PII in stored text:** user questions, titles and feedback comments are stored redacted (D-090), but assistant answers are stored after the output guard (D-094), which redacts PII that is not in the cited context. Rows written before Phase 5.1 stay unredacted until `kb guard backfill-redact --apply` is run.
-- **Guest sessions on by default:** `GUEST_AUTH_ENABLED=true` creates an organization per guest session.
-- **Synchronous ingestion:** uploads are parsed and embedded inside the request, bounded by `INGEST_TIMEOUT_SECONDS`. Parsing runs off the event loop; asynchronous ingestion is planned for Phase 7.
-- **Prompt injection is mitigated, not eliminated:** delimiting and citation validation limit what retrieved text can do; the context guard (D-093) and output guard (D-094) add screening and leak, PII and grounding checks, but a rule-based and model-based screen can still be evaded; the red-team suite is Phase 5.3.
+- **PII in stored text:** user questions, titles and feedback comments are stored redacted (D-090); assistant answers are stored after the output guard (D-094) and older rows are not backfilled.
+- **Guest sessions on by default:** `GUEST_AUTH_ENABLED=true` creates an organization per guest session; disable it outside demos.
+- **Synchronous ingestion:** uploads are parsed and embedded inside the request, bounded by `INGEST_TIMEOUT_SECONDS`; an asynchronous queue was deferred.
+- **Prompt injection is mitigated, not eliminated:** the guards reduce it, the rules mostly match known wordings, and the held-out red-team set does not exist yet (D-129).

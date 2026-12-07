@@ -189,7 +189,7 @@ def compare(
     from kb.llm.factory import ConfigError
     from kb.redteam.prompt_check import run_deterministic_tier
 
-    settings = get_settings()
+    settings = get_settings().without_caches()  # a cache would hide the change under test (D-153)
     _guard_eval_database(settings.DATABASE_URL, allow_remote=allow_remote_db)
     registry = get_registry()
     try:

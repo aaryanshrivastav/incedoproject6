@@ -482,17 +482,27 @@ async def test_production_config_validation_and_health_ready(
     )
 
     try:
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app_prod), base_url="http://test"
-        ) as client:
+        async with (
+            app_prod.router.lifespan_context(app_prod),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app_prod), base_url="http://test"
+            ) as client,
+        ):
             r_dev = await client.post("/v1/dev/token", json={"user_id": "u1"})
             assert r_dev.status_code == 404
 
+            # The real guards load in the warm-up; /health/ready is 503 until it is done.
             r_ready = await client.get("/health/ready")
+            for _ in range(240):
+                r_ready = await client.get("/health/ready")
+                if r_ready.status_code == 200:
+                    break
+                await asyncio.sleep(0.5)
             assert r_ready.status_code == 200
             assert r_ready.json() == {
                 "status": "ok",
-                "checks": {"postgres": "ok", "redis": "ok", "llm": "ok"},
+                "checks": {"postgres": "ok", "redis": "ok", "warming_up": "ok", "embedder": "ok"},
+                "components": {"llm": "ok", "reranker": "ok"},
             }
 
         # /health/ready fails closed when Redis is unreachable, with no internals
@@ -500,14 +510,18 @@ async def test_production_config_validation_and_health_ready(
         app_bad_redis = create_app(
             prod_settings, session_factory=sf, redis_client=bad_redis, llm=FakeLLM()
         )
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app_bad_redis), base_url="http://test"
-        ) as c_bad:
+        async with (
+            app_bad_redis.router.lifespan_context(app_bad_redis),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app_bad_redis), base_url="http://test"
+            ) as c_bad,
+        ):
             r_fail = await c_bad.get("/health/ready")
             assert r_fail.status_code == 503
             assert r_fail.json() == {
                 "status": "fail",
-                "checks": {"postgres": "ok", "redis": "fail", "llm": "ok"},
+                "checks": {"postgres": "ok", "redis": "fail", "warming_up": "ok", "embedder": "ok"},
+                "components": {"llm": "ok", "reranker": "ok"},
             }
         await bad_redis.aclose()
     finally:

@@ -33,7 +33,7 @@ export interface paths {
         };
         /**
          * Health Ready
-         * @description Readiness probe verifying Postgres, Redis and LLM connectivity without leaking details.
+         * @description Readiness probe: 200 when this instance can serve, 503 while warming up or shutting down.
          */
         get: operations["health_ready_health_ready_get"];
         put?: never;

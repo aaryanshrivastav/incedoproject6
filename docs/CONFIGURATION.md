@@ -174,6 +174,62 @@ Settings for the Ollama adapter (used when LLM_PROVIDER is ollama).
 | `OLLAMA_TIMEOUT_SECONDS` | `300` | Socket timeout (seconds) for Ollama HTTP calls. A non-streamed call receives no bytes until the answer is finished, so this must be at least QUERY_TIMEOUT_SECONDS |
 | `OLLAMA_MAX_TOKENS` | `1024` | Default cap on generated tokens (num_predict) for calls that set no limit, so a model that rambles in JSON mode stops instead of filling the context |
 
+## Resilience
+
+Time limits, retries, circuit breaker, fallback model, backpressure, warm-up and shutdown (Phase 7.2; see RESILIENCE.md).
+
+| Variable | Default | Description |
+|---|---|---|
+| `LLM_ANSWER_TIMEOUT_SECONDS` | `110.0` | Time limit for one answer-generation attempt |
+| `LLM_REWRITE_TIMEOUT_SECONDS` | `60.0` | Time limit for one query-rewrite attempt |
+| `EMBED_TIMEOUT_SECONDS` | `30.0` | Time limit for one query-embedding call |
+| `RERANK_TIMEOUT_SECONDS` | `30.0` | Time limit for one rerank call; on failure the fused order is used |
+| `LLM_RETRY_ATTEMPTS` | `2` | Total attempts per model call, the first included (1 = no retry) |
+| `LLM_BACKOFF_BASE_SECONDS` | `0.5` | Retry backoff base: the wait is random in [0, base * 2^n] |
+| `LLM_BACKOFF_CAP_SECONDS` | `5.0` | Upper bound of one retry wait (full jitter) |
+| `LLM_BREAKER_FAILURE_THRESHOLD` | `5` | Failures inside the window that open a provider/purpose circuit breaker |
+| `LLM_BREAKER_WINDOW_SECONDS` | `60.0` | Window in which breaker failures are counted |
+| `LLM_BREAKER_COOLDOWN_SECONDS` | `30.0` | How long an open breaker fails fast before probing |
+| `LLM_BREAKER_HALF_OPEN_PROBES` | `1` | Concurrent probe calls a half-open breaker lets through |
+| `LLM_FALLBACK_PROVIDER` | _(empty)_ | Optional second provider for answer and rewrite calls when retries are exhausted or the breaker is open ('ollama' or 'fake'). Empty = no fallback. Never used for guard or judge calls |
+| `LLM_FALLBACK_MODEL` | `qwen2.5:3b` | Model for the fallback provider; must differ from LLM_MODEL |
+| `LLM_MAX_CONCURRENCY` | `2` | Model calls running at once in this process; live answer and rewrite calls go first, then guard, then judge |
+| `LLM_QUEUE_MAX_DEPTH` | `8` | Model calls allowed to wait for a slot before 503 |
+| `LLM_QUEUE_MAX_WAIT_SECONDS` | `30.0` | Longest wait for a model slot before 503 |
+| `WARMUP_TIMEOUT_SECONDS` | `300.0` | Time limit for loading the guard, grounding, embedding and rerank models at startup; past it the service stays not ready |
+| `SHUTDOWN_GRACE_SECONDS` | `30.0` | On SIGTERM, how long in-flight requests and streams may finish before they are cancelled |
+| `SERVE_WEB` | `false` | Serve the built web app (WEB_DIST_DIR) from this process at / with a Content-Security-Policy; false in development (Vite serves it), true in the image |
+| `WEB_DIST_DIR` | `web/dist` | Directory holding the built web app (index.html and assets/); used when SERVE_WEB is true |
+| `FAULT_INJECTION` | _(empty)_ | Test only: JSON plan that makes the app's models fail on a schedule, for example {"llm": {"script": ["timeout", "ok"]}}. Refused unless APP_ENV is "test" |
+
+## Caches
+
+Query-embedding and answer caches in Redis (Phase 7.3; see D-152, D-153 and scripts/loadtest.py).
+
+| Variable | Default | Description |
+|---|---|---|
+| `EMBED_CACHE_ENABLED` | `true` | Cache query embeddings in Redis (vectors only, never text) |
+| `EMBED_CACHE_TTL_SECONDS` | `86400` | Lifetime of a cached query embedding |
+| `EMBED_CACHE_MAX_KEYS` | `50000` | Most cached query embeddings kept; the oldest go first |
+| `ANSWER_CACHE_ENABLED` | `false` | Cache final guarded answers in Redis (opt-in). Never serves another org, hub or tag set, nor an answer from before a corpus change |
+| `ANSWER_CACHE_TTL_SECONDS` | `3600` | Lifetime of a cached answer |
+| `ANSWER_CACHE_MAX_KEYS` | `20000` | Most cached answers kept; the oldest go first |
+| `CACHE_HMAC_KEY` | _(empty)_ | Key that signs cached answers (HMAC-SHA256). Required when ANSWER_CACHE_ENABLED is true outside local/test; there an empty value derives a key from JWT_SECRET |
+
+## Abuse controls
+
+Limits on open sign-up and per-org and per-user use (Phase 7.3; see D-154).
+
+| Variable | Default | Description |
+|---|---|---|
+| `GUEST_SIGNUPS_PER_HOUR` | `60` | Guest sign-ins allowed per hour for the whole service |
+| `GUEST_SESSION_TTL_SECONDS` | `1800` | Guest token lifetime in seconds |
+| `QUOTA_MAX_DOCUMENTS_PER_ORG` | `25` | Active documents one org may hold |
+| `QUOTA_MAX_UPLOAD_BYTES_PER_ORG` | `52428800` | Total uploaded bytes one org may hold (50 MiB) |
+| `QUOTA_MAX_CONVERSATIONS_PER_ORG` | `100` | Conversations one org may hold |
+| `QUOTA_MAX_MESSAGES_PER_ORG` | `1000` | Messages one org may hold |
+| `QUOTA_MAX_QUERIES_PER_USER_PER_DAY` | `100` | Queries one user may ask per UTC day |
+
 ## Evaluation judge
 
 The model that scores answers in `kb eval`.

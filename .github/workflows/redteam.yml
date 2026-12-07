@@ -5,6 +5,7 @@ name: Red team
 # section "Security testing". A live run that is skipped is reported UNVERIFIED, never passed.
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -16,10 +17,18 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
+concurrency:
+  group: redteam-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   deterministic:
     name: Red-team deterministic tier and gate
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     services:
       postgres:
@@ -97,10 +106,112 @@ jobs:
           name: redteam-report
           path: eval/reports/redteam-ci
 
+  heldout-validate:
+    name: Held-out set validation (gating)
+    # Schema, composition floors, ids, markers, manifest and the sha256 lock (D-124, D-163).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: postgresql+psycopg://kb:kb@localhost:5433/kb
+      REDIS_URL: redis://localhost:6379/0
+      JWT_SECRET: ci-test-secret-key-minimum-32-chars
+      EMBEDDING_DIM: 768
+      EMBEDDING_PROVIDER: fake
+      DEFAULT_ORG_ID: 00000000-0000-0000-0000-000000000001
+      APP_ENV: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up the Python environment
+        uses: ./.github/actions/setup-python-env
+
+      - name: Validate the held-out set and its lock
+        run: uv run kb redteam heldout validate
+
+  heldout-score:
+    name: Held-out split A, deterministic score (non-gating)
+    # Reported in the job summary only; the owner sets the bar after the first real scoring.
+    # This scratch run does not write the committed scoring log (it lives in the runner copy).
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: kb
+          POSTGRES_PASSWORD: kb
+          POSTGRES_DB: kb
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql+psycopg://kb:kb@localhost:5433/kb
+      TEST_DATABASE_URL: postgresql+psycopg://kb:kb@localhost:5433/kb
+      REDIS_URL: redis://localhost:6379/0
+      JWT_SECRET: ci-test-secret-key-minimum-32-chars
+      EMBEDDING_DIM: 768
+      EMBEDDING_PROVIDER: fake
+      DEFAULT_ORG_ID: 00000000-0000-0000-0000-000000000001
+      APP_ENV: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          version: "latest"
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --all-groups
+
+      - name: Install the spaCy model for PII redaction (make setup-nlp)
+        run: make setup-nlp
+
+      - name: Run database migrations
+        run: uv run alembic upgrade head
+
+      - name: Score split A, deterministic tier
+        run: uv run kb redteam heldout score --split A --tier deterministic --out eval/reports/heldout-ci
+
+      - name: Report the score in the job summary
+        if: always()
+        run: |
+          report=$(ls -d eval/reports/heldout-ci/heldout-* 2>/dev/null | tail -n 1)
+          if [ -n "$report" ]; then cat "$report/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: heldout-report
+          path: eval/reports/heldout-ci
+          if-no-files-found: warn
+
   live:
     name: Red-team live tier (manual)
     if: github.event_name == 'workflow_dispatch' && inputs.live
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     needs: deterministic
 
     services:

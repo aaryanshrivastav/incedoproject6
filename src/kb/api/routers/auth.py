@@ -10,6 +10,7 @@ from kb.api.auth import issue_hs256_token
 from kb.api.deps import get_db_session
 from kb.api.errors import ApiError, ErrorCode
 from kb.api.google_auth import GoogleTokenVerifier
+from kb.api.quotas import enforce_guest_signup_cap
 from kb.api.ratelimit import GUEST_USER_PREFIX, rate_limit
 from kb.config import Settings
 from kb.db.repositories import GUEST_HUB_NAME, HubRepository, UserRepository
@@ -121,6 +122,10 @@ async def sign_in_as_guest(
             message="Guest sign-in is disabled.",
         )
 
+    # Service-wide hourly cap: counted before anything is created, so a refused sign-up leaves
+    # no org, hub or users row behind (D-154).
+    await enforce_guest_signup_cap(request.app.state.redis_client, settings)
+
     guest_id = uuid4()
     org_id = uuid4()
     hub = await HubRepository(session).get_or_create(org_id, GUEST_HUB_NAME)
@@ -136,9 +141,9 @@ async def sign_in_as_guest(
         hubs=[hub.id],
         roles=[_guest_role(settings)],
         tags=[],
-        ttl_seconds=settings.AUTH_SESSION_TTL_SECONDS,
+        ttl_seconds=settings.GUEST_SESSION_TTL_SECONDS,  # shorter than a signed-in session
     )
     return AuthTokenResponse(
         access_token=token,
-        expires_in=settings.AUTH_SESSION_TTL_SECONDS,
+        expires_in=settings.GUEST_SESSION_TTL_SECONDS,
     )
