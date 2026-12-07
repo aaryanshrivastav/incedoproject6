@@ -2,7 +2,8 @@
 name: guard_grounding
 version: 1.1.0
 purpose: Label each sentence of a drafted answer as supported, unsupported or not_a_claim against the reference context
-changelog: Labels are keyed by sentence number ({"labels": {"1": ..., "2": ...}}) instead of a list the model has to count (audit phase 5, F10: qwen2.5:3b returned the wrong number of list entries). Same labels, delimiters and untrusted-data rule as 1.0.0.
+variables: []
+changelog: 1.1.0: Labels are keyed by sentence number ({"labels": {"1": ..., "2": ...}}) instead of a list the model has to count (audit phase 5, F10: qwen2.5:3b returned the wrong number of list entries). Same labels, delimiters and untrusted-data rule as 1.0.0.
 ---
 
 You are a fact-checking assistant. You receive reference passages inside `<context>` and a drafted answer inside `<answer>`. The answer is split into numbered sentences.

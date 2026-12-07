@@ -22,8 +22,17 @@ from kb.api.schemas import CitationResponse, QueryRequest, QueryResponse
 from kb.config import Settings
 from kb.db.repositories import ConversationRepository
 from kb.domain.answers import AnswerResult, GuardrailAction, Usage
+from kb.generation.refusal_messages import MODEL_DECLINED_MESSAGE
 from kb.guardrails.input_guard import GUARD_PROMPT_VERSION, InputGuard, blocked_answer
-from kb.guardrails.types import GuardDecision
+from kb.guardrails.types import GuardAction, GuardDecision
+from kb.observability.online_eval import OnlineEvaluator
+from kb.observability.tracing import (
+    RequestTrace,
+    mark_first_token,
+    note,
+    record_guard,
+    span,
+)
 from kb.rag.service import RagService, RagTrace
 from kb.retrieval.rewrite import HistoryTurn, QueryRewriter, RewrittenQuery
 
@@ -92,6 +101,8 @@ async def _persist_turn(
     result: AnswerResult,
     standalone_question: str,
     guard: GuardDecision | None = None,
+    request_id: str | None = None,
+    online_eval: OnlineEvaluator | None = None,
 ) -> UUID:
     """Write a finished turn in one transaction and return the assistant message ID.
 
@@ -102,34 +113,63 @@ async def _persist_turn(
     both rows share one transaction.
     """
     repo = ConversationRepository(session)
-    if is_new_conversation:
-        await repo.create(hub_id, user_id, title=question[:60], conversation_id=conv_id)
-    await repo.add_message(
-        conv_id,
-        "user",
-        question,
-        meta={"original_question": question},
-        created_at=asked_at,
-    )
-    citations_json = [
-        CitationResponse.from_domain(c).model_dump(mode="json") for c in result.citations
-    ]
-    assistant_msg = await repo.add_message(
-        conv_id,
-        "assistant",
-        result.answer,
-        citations=citations_json,
-        prompt_version=result.prompt_version,
-        meta=_assistant_meta(
-            result,
-            standalone_question=standalone_question,
-            original_question=question,
-            guard=guard,
-        ),
-        created_at=max(datetime.now(UTC), asked_at + timedelta(microseconds=1)),
-    )
-    await session.commit()
+    with span("persist"):
+        if is_new_conversation:
+            await repo.create(hub_id, user_id, title=question[:60], conversation_id=conv_id)
+        await repo.add_message(
+            conv_id,
+            "user",
+            question,
+            meta={"original_question": question},
+            created_at=asked_at,
+        )
+        citations_json = [
+            CitationResponse.from_domain(c).model_dump(mode="json") for c in result.citations
+        ]
+        assistant_msg = await repo.add_message(
+            conv_id,
+            "assistant",
+            result.answer,
+            citations=citations_json,
+            prompt_version=result.prompt_version,
+            meta=_assistant_meta(
+                result,
+                standalone_question=standalone_question,
+                original_question=question,
+                guard=guard,
+            ),
+            created_at=max(datetime.now(UTC), asked_at + timedelta(microseconds=1)),
+            trace_id=request_id or None,
+        )
+        await session.commit()
+    _note_result(result, conv_id, assistant_msg.id, standalone_question)
+    if online_eval is not None:
+        online_eval.maybe_enqueue(request_id, assistant_msg.id, hub_id, result)
     return assistant_msg.id
+
+
+_BLOCKING_REASONS = ("policy_blocked", "out_of_scope", "ungrounded")
+
+
+def _note_result(
+    result: AnswerResult, conv_id: UUID, message_id: UUID, standalone_question: str
+) -> None:
+    """Tell the trace how the request ended (IDs, reason codes and the redacted rewrite only)."""
+    reason = result.refusal_reason.value if result.refusal_reason else None
+    if result.guardrail.action is GuardrailAction.blocked or reason in _BLOCKING_REASONS:
+        outcome = "blocked"
+    elif result.refusal:
+        outcome = "refused"
+    else:
+        outcome = "answered"
+    note(
+        outcome=outcome,
+        refusal_reason=reason,
+        guardrail_action=result.guardrail.action.value,
+        conversation_id=str(conv_id),
+        message_id=str(message_id),
+        standalone_query_redacted=standalone_question,
+    )
 
 
 def _stream_slot_key(user_id: str) -> str:
@@ -265,6 +305,19 @@ class _SlotStreamingResponse(StreamingResponse):
                 await self._slots.release()
 
 
+def _history_turn(message: Any) -> HistoryTurn:
+    """A stored message as a rewrite-history turn; a stored refusal replays the fixed text.
+
+    Rows written before refusals carried a fixed message may hold text the model wrote on a
+    refusal (D-125). That text is untrusted and must not reach the rewrite prompt, so any
+    assistant message flagged as a refusal is replaced here, with no data migration.
+    """
+    meta = getattr(message, "meta", None)
+    if message.role == "assistant" and isinstance(meta, dict) and meta.get("refusal") is True:
+        return HistoryTurn(role=message.role, content=MODEL_DECLINED_MESSAGE)
+    return HistoryTurn(role=message.role, content=message.content)
+
+
 def _focus_document_id(recent: list[Any]) -> UUID | None:
     """The one document the latest cited answer in a conversation drew on, if exactly one.
 
@@ -310,6 +363,8 @@ def _assistant_meta(
         "usage": result.usage.model_dump(mode="json"),
         "standalone_question": standalone_question,
         "original_question": original_question,
+        # IDs only: lets the online evaluator reload the chunk texts the answer was built from.
+        "context_chunk_ids": [str(c) for c in result.context_chunk_ids],
     }
     if guard is not None:
         # Action and reason codes only: never rule IDs, scores or text (D-089).
@@ -367,6 +422,7 @@ async def _blocked_response(
     question: str,
     asked_at: datetime,
     stream_mode: str,
+    request_id: str | None = None,
 ) -> QueryResponse | StreamingResponse:
     """Answer a blocked request without retrieval or any model call, and store the turn.
 
@@ -385,6 +441,7 @@ async def _blocked_response(
         result=result,
         standalone_question=question,
         guard=decision,
+        request_id=request_id,
     )
     response = _build_query_response(result, conversation_id=conv_id, message_id=assistant_msg_id)
     if not body.stream:
@@ -440,19 +497,67 @@ async def query_hub(
     ha: HubAccess = Depends(hub_access(min_role="reader")),  # noqa: B008
     session: AsyncSession = Depends(get_db_session),  # noqa: B008
 ) -> QueryResponse | StreamingResponse:
-    """Answer a question against a hub, persisting conversation turns."""
+    """Answer a question against a hub, persisting conversation turns.
+
+    The request's trace is opened here. A streamed answer keeps it open: the stream generator ends
+    it when the stream ends or is cancelled (rules/08).
+    """
+    route = getattr(request.scope.get("route"), "path", "/v1/hubs/{hub_id}/query")
+    rt = RequestTrace.start(
+        request_id=getattr(request.state, "request_id", ""),
+        route=route,
+        method=request.method,
+        hub_id=str(ha.access.hub_id),
+        user_id=ha.auth.user_id,
+        stream_mode=request.app.state.rag_service.stream_mode,
+    )
+    try:
+        response = await _answer_query(request, body, ha, session, rt)
+    except BaseException as exc:
+        rt.finish(exc=exc)
+        raise
+    if rt.state is not None and rt.state.deferred:
+        return response
+    rt.finish(status_code=200)
+    return response
+
+
+async def _answer_query(
+    request: Request,
+    body: QueryRequest,
+    ha: HubAccess,
+    session: AsyncSession,
+    rt: RequestTrace,
+) -> QueryResponse | StreamingResponse:
+    """The body of ``query_hub``: guard, rewrite, retrieve, generate, store."""
     settings: Settings = request.app.state.settings
     rag_service: RagService = request.app.state.rag_service
     rewriter: QueryRewriter = request.app.state.query_rewriter
     guard: InputGuard = request.app.state.input_guard
     session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     redis_client: Any = request.app.state.redis_client
+    online_eval: OnlineEvaluator | None = getattr(request.app.state, "online_eval", None)
     request_id: str = getattr(request.state, "request_id", "")
 
     # Every user text passes the guard first. From here on only the redacted text is used:
     # stored, titled, rewritten, retrieved, prompted and logged (D-089, D-090).
-    decision = await guard.check(body.question, request_id=request_id)
+    with span("guard_input"):
+        decision = await guard.check(body.question, request_id=request_id)
     question = decision.redacted_text
+    record_guard(
+        "input",
+        decision.action.value,
+        reason_codes=decision.reason_codes,
+        rule_ids=decision.rule_ids,
+        latency_ms=decision.latency_ms,
+        entities=sum(e.count for e in decision.entities),
+    )
+    # A blocked question is withheld in traces as it is in storage (D-120, D-131).
+    note(
+        query_redacted=guard.screen_for_storage(question)
+        if decision.action == GuardAction.block
+        else question
+    )
 
     conv_repo = ConversationRepository(session)
     history_turns: list[HistoryTurn] = []
@@ -478,7 +583,7 @@ async def query_hub(
                 message="Conversation has reached the maximum message limit.",
             )
         recent = await conv_repo.recent_messages(conv.id, settings.REWRITE_HISTORY_TURNS * 2)
-        history_turns = [HistoryTurn(role=m.role, content=m.content) for m in recent]
+        history_turns = [_history_turn(m) for m in recent]
         focus_document_id = _focus_document_id(recent)
         conv_id = conv.id
         is_new_conversation = False
@@ -507,6 +612,7 @@ async def query_hub(
             question=guard.screen_for_storage(question),
             asked_at=asked_at,
             stream_mode=rag_service.stream_mode,
+            request_id=request_id,
         )
 
     # The rewrite is an LLM call too, so it spends the same QUERY_TIMEOUT_SECONDS budget as
@@ -516,11 +622,13 @@ async def query_hub(
     if not body.stream:
         answer_slot = await _acquire_answer_slot(redis_client, settings)
         try:
-            rewritten = await asyncio.wait_for(
-                rewriter.rewrite(question, history_turns),
-                timeout=settings.QUERY_TIMEOUT_SECONDS,
-            )
+            with span("rewrite"):
+                rewritten = await asyncio.wait_for(
+                    rewriter.rewrite(question, history_turns),
+                    timeout=settings.QUERY_TIMEOUT_SECONDS,
+                )
             rewritten = _safe_rewrite(guard, rewritten, question)
+            note(standalone_query_redacted=rewritten.text)
             result, _trace = await asyncio.wait_for(
                 rag_service.ask_detailed(
                     rewritten.text, ha.access, focus_document_id=focus_document_id
@@ -545,6 +653,8 @@ async def query_hub(
             result=result,
             standalone_question=rewritten.text,
             guard=decision,
+            request_id=request_id,
+            online_eval=online_eval,
         )
         return _build_query_response(
             result,
@@ -564,8 +674,12 @@ async def query_hub(
             await _release_stream_slot(redis_client, user_id)
         raise
     slots = _StreamSlots(redis_client, user_id, stream_slot, answer_slot)
+    if rt.state is not None:
+        rt.state.deferred = True  # the stream below ends the trace
 
     async def _event_stream() -> AsyncIterator[str]:
+        rt.activate()
+        stream_done = False
         queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
         start_time = budget_start
         standalone: list[str] = []  # set by the producer once the rewrite is done
@@ -574,15 +688,17 @@ async def query_hub(
         async def _produce() -> None:
             try:
                 try:
-                    rewritten = await asyncio.wait_for(
-                        rewriter.rewrite(question, history_turns),
-                        timeout=_remaining_budget(start_time, settings.QUERY_TIMEOUT_SECONDS),
-                    )
+                    with span("rewrite"):
+                        rewritten = await asyncio.wait_for(
+                            rewriter.rewrite(question, history_turns),
+                            timeout=_remaining_budget(start_time, settings.QUERY_TIMEOUT_SECONDS),
+                        )
                 except TimeoutError:
                     await queue.put(("timeout", None))
                     return
                 rewritten = _safe_rewrite(guard, rewritten, question)
                 standalone.append(rewritten.text)
+                note(standalone_query_redacted=rewritten.text)
                 async for ev_kind, ev_payload in rag_service.ask_stream(
                     rewritten.text, ha.access, focus_document_id=focus_document_id
                 ):
@@ -599,6 +715,8 @@ async def query_hub(
                 elapsed = time.monotonic() - start_time
                 remaining = settings.QUERY_TIMEOUT_SECONDS - elapsed
                 if remaining <= 0:
+                    stream_done = True
+                    note(outcome="error", error_code="timeout", status_code=504)
                     yield _format_sse(
                         "error",
                         error_envelope(
@@ -614,6 +732,8 @@ async def query_hub(
                     ev_kind, ev_payload = await asyncio.wait_for(queue.get(), timeout=wait_for)
                 except TimeoutError:
                     if (time.monotonic() - start_time) >= settings.QUERY_TIMEOUT_SECONDS:
+                        stream_done = True
+                        note(outcome="error", error_code="timeout", status_code=504)
                         yield _format_sse(
                             "error",
                             error_envelope(
@@ -642,6 +762,7 @@ async def query_hub(
                     yield _format_sse("status", {"stage": str(ev_payload)})
                 elif ev_kind == "token":
                     if not first_token:
+                        mark_first_token()
                         first_token.append(time.monotonic() - start_time)
                         logger.info(
                             "stream first_token mode=%s ttft_ms=%.0f",
@@ -664,14 +785,19 @@ async def query_hub(
                             result=result_obj,
                             standalone_question=standalone[0],
                             guard=decision,
+                            request_id=request_id,
+                            online_eval=online_eval,
                         )
                     final_resp = _build_query_response(
                         result_obj,
                         conversation_id=conv_id,
                         message_id=assistant_msg_id,
                     )
+                    stream_done = True
                     yield _format_sse("final", final_resp.model_dump(mode="json"))
                 elif ev_kind == "timeout":
+                    stream_done = True
+                    note(outcome="error", error_code="timeout", status_code=504)
                     yield _format_sse(
                         "error",
                         error_envelope(
@@ -686,6 +812,8 @@ async def query_hub(
                     # Same code as the JSON path: "timeout" for a model timeout,
                     # "upstream_error" for other model failures, else "internal_error".
                     err_code, _status, err_message = llm_error_response_parts(ev_payload)
+                    stream_done = True
+                    note(outcome="error", error_code=str(err_code.value), status_code=_status)
                     yield _format_sse(
                         "error",
                         error_envelope(
@@ -696,6 +824,7 @@ async def query_hub(
                     )
                     break
                 elif ev_kind == "done":
+                    stream_done = True
                     break
         finally:
             with anyio.CancelScope(shield=True):
@@ -703,6 +832,10 @@ async def query_hub(
                     producer.cancel()
                 await asyncio.gather(producer, return_exceptions=True)
                 await slots.release()
+                if not stream_done:
+                    # The client went away or the stream was cancelled before it finished.
+                    note(outcome="cancelled")
+                rt.finish(status_code=200)
 
     return _SlotStreamingResponse(
         _event_stream(),

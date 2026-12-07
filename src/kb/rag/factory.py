@@ -145,7 +145,7 @@ def build_rag_service(
     retriever = Retriever(hybrid, RerankStage(reranker, config=rerank_cfg))
     generator = Generator(
         llm_client,
-        prompt_version=settings.ANSWER_PROMPT_VERSION,
+        prompt_version=settings.ANSWER_PROMPT_VERSION or None,  # None: the registry (D-134)
         on_uncited=settings.ON_UNCITED,
         snippet_max_chars=settings.SNIPPET_MAX_CHARS,
     )
@@ -172,7 +172,6 @@ def build_rag_service(
             Generator(
                 llm_client,
                 prompt_name="answer_multi",
-                prompt_version="1.1.0",
                 on_uncited=settings.ON_UNCITED,
                 snippet_max_chars=settings.SNIPPET_MAX_CHARS,
             ),
@@ -185,7 +184,6 @@ def build_rag_service(
         summary_generator=Generator(
             llm_client,
             prompt_name="summarize",
-            prompt_version="1.1.0",
             on_uncited=settings.ON_UNCITED,
             snippet_max_chars=settings.SNIPPET_MAX_CHARS,
         ),

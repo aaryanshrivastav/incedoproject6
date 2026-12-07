@@ -29,6 +29,7 @@ from kb.ingestion.normalize import document_content_hash
 from kb.ingestion.parsers.pdf import PDFParser
 from kb.ingestion.parsers.registry import get_parser
 from kb.ingestion.tokens import TokenCounter, counter_for, embedder_input_limit
+from kb.observability.tracing import span
 
 logger = logging.getLogger(__name__)
 
@@ -234,7 +235,8 @@ class IngestionPipeline:
 
         # 1. Parsing and Normalization
         try:
-            parsed = await parse_document(path)
+            with span("ingest_parse"):
+                parsed = await parse_document(path)
         except ParseError as pe:
             return await self._fail(request, source_uri, path.name, pe.reason.value)
         except Exception as e:
@@ -294,7 +296,9 @@ class IngestionPipeline:
             )
 
         # 4. Generate Chunk Drafts
-        chunk_drafts = chunk(parsed, self.chunk_config, self.token_counter)
+        with span("ingest_chunk") as chunk_span:
+            chunk_drafts = chunk(parsed, self.chunk_config, self.token_counter)
+            chunk_span.set(chunks=len(chunk_drafts))
         if not chunk_drafts:
             return await self._fail(request, source_uri, parsed.title, FailureReason.EMPTY.value)
 
@@ -330,7 +334,8 @@ class IngestionPipeline:
                 batch_hashes = hashes_to_embed[i : i + self.batch_size]
 
                 try:
-                    vectors = await self.embedder.embed(batch)
+                    with span("ingest_embed"):
+                        vectors = await self.embedder.embed(batch)
                 except Exception as e:
                     return await self._fail(
                         request, source_uri, parsed.title, "embed_error", f"embed_error: {e}"
@@ -384,39 +389,40 @@ class IngestionPipeline:
 
         # 6. Single Atomic Write Transaction
         try:
-            async with _scoped_session(self.session_factory) as session:
-                hub_repo = HubRepository(session)
-                doc_repo = DocumentRepository(session)
-                chunk_repo = ChunkRepository(session)
+            with span("ingest_write"):
+                async with _scoped_session(self.session_factory) as session:
+                    hub_repo = HubRepository(session)
+                    doc_repo = DocumentRepository(session)
+                    chunk_repo = ChunkRepository(session)
 
-                hub = await hub_repo.get_or_create(request.org_id, request.hub_name)
+                    hub = await hub_repo.get_or_create(request.org_id, request.hub_name)
 
-                # Versions count every row for the source, whatever its status: a source whose
-                # earlier versions were superseded or soft-deleted must not restart at 1
-                # (that violates uq_documents_org_source_version).
-                new_version = await doc_repo.next_version(request.org_id, source_uri)
-                if active_doc is not None:
-                    await doc_repo.mark_superseded(active_doc.id)
-                    await chunk_repo.deactivate_for_document(active_doc.id)
-                    status = IngestStatus.UPDATED
-                else:
-                    status = IngestStatus.CREATED
+                    # Versions count every row for the source, whatever its status: a source whose
+                    # earlier versions were superseded or soft-deleted must not restart at 1
+                    # (that violates uq_documents_org_source_version).
+                    new_version = await doc_repo.next_version(request.org_id, source_uri)
+                    if active_doc is not None:
+                        await doc_repo.mark_superseded(active_doc.id)
+                        await chunk_repo.deactivate_for_document(active_doc.id)
+                        status = IngestStatus.UPDATED
+                    else:
+                        status = IngestStatus.CREATED
 
-                new_doc = await doc_repo.create(
-                    org_id=request.org_id,
-                    source_uri=source_uri,
-                    title=parsed.title,
-                    content_hash=doc_hash,
-                    scope=request.scope.value,
-                    acl_tags=request.acl_tags,
-                    version=new_version,
-                    owner_hub_id=hub.id,
-                    pages_total=pages_total,
-                    pages_ingested=parsed.pages_ingested,
-                )
+                    new_doc = await doc_repo.create(
+                        org_id=request.org_id,
+                        source_uri=source_uri,
+                        title=parsed.title,
+                        content_hash=doc_hash,
+                        scope=request.scope.value,
+                        acl_tags=request.acl_tags,
+                        version=new_version,
+                        owner_hub_id=hub.id,
+                        pages_total=pages_total,
+                        pages_ingested=parsed.pages_ingested,
+                    )
 
-                await doc_repo.add_to_hub(new_doc.id, hub.id)
-                await chunk_repo.add_many(new_doc.id, new_chunks)
+                    await doc_repo.add_to_hub(new_doc.id, hub.id)
+                    await chunk_repo.add_many(new_doc.id, new_chunks)
         except DataError:
             # A value too long or invalid for its column. Clipping covers titles and sections;
             # anything left is reported as a failed document instead of a 500 (audit M3).

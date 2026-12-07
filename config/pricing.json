@@ -1,0 +1,46 @@
+{
+  "version": "2026-12-07",
+  "currency": "USD",
+  "_comment": "Prices are USD per million tokens. A model that is missing here, or has a null price, is unpriced: its cost is null (never 0) and the unpriced-calls alert fires. Add a hosted model here with the price from its provider's pricing page; do not guess. Self-hosted models are 0.0 on purpose (D-006, D-132). 'synthetic' entries exist for tests only.",
+  "models": {
+    "llama3.2:3b": {
+      "input_per_mtok": 0.0,
+      "output_per_mtok": 0.0,
+      "as_of": "2026-12-07",
+      "source_note": "self-hosted on Ollama, no per-token charge (D-006)"
+    },
+    "qwen2.5:3b": {
+      "input_per_mtok": 0.0,
+      "output_per_mtok": 0.0,
+      "as_of": "2026-12-07",
+      "source_note": "self-hosted on Ollama, no per-token charge (D-006)"
+    },
+    "fake-model": {
+      "input_per_mtok": 1.0,
+      "output_per_mtok": 2.0,
+      "synthetic": true,
+      "as_of": "2026-12-07",
+      "source_note": "synthetic price for tests"
+    },
+    "fake-nli": {
+      "input_per_mtok": 0.0,
+      "output_per_mtok": 0.0,
+      "synthetic": true,
+      "as_of": "2026-12-07",
+      "source_note": "synthetic, tests only"
+    }
+  },
+  "embedding_models": {
+    "BAAI/bge-base-en-v1.5": {
+      "input_per_mtok": 0.0,
+      "as_of": "2026-12-07",
+      "source_note": "self-hosted sentence-transformers, no per-token charge (D-007)"
+    },
+    "fake-embedder": {
+      "input_per_mtok": 0.5,
+      "synthetic": true,
+      "as_of": "2026-12-07",
+      "source_note": "synthetic price for tests"
+    }
+  }
+}

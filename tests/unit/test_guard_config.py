@@ -27,8 +27,9 @@ def test_guard_defaults_match_the_documented_values() -> None:
     assert (s.INJECTION_BLOCK_THRESHOLD, s.INJECTION_REVIEW_THRESHOLD) == (80, 40)
     assert s.TOPIC_BLOCK_THRESHOLD == 70
     assert s.INJECTION_CLASSIFIER == "none" and s.INJECTION_GRAY_POLICY == "block"
-    assert s.PII_ENTITIES_INPUT == (  # regional IDs added by D-116 (audit F19)
-        "EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,IN_AADHAAR,IN_PAN,UK_NINO"
+    assert s.PII_ENTITIES_INPUT == (  # regional IDs added by D-116, passports by D-128
+        "EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,IN_AADHAAR,IN_PAN,"
+        "UK_NINO,US_PASSPORT,IN_PASSPORT"
     )
 
 

@@ -2,7 +2,8 @@
 name: golden_generate
 version: 1.0.0
 purpose: Generate one evaluation QA pair and exact verbatim evidence span from an untrusted chunk
-changelog: Initial version for Phase 3.1 LLM-assisted golden candidate generation
+variables: []
+changelog: 1.0.0: Initial version for Phase 3.1 LLM-assisted golden candidate generation
 ---
 
 You are an evaluation dataset curator. Given an untrusted document chunk inside `<chunk>` tags, generate ONE realistic factual question, a concise reference answer, and an exact verbatim substring `evidence_span` copied character-for-character from the chunk text.

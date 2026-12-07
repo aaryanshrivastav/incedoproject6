@@ -73,11 +73,12 @@ class JudgeMetric(Protocol):
 class NativeJudgeEvaluator:
     """Native LLM-as-a-judge evaluator routed through LLMClient (I7) and file prompts (I9)."""
 
-    def __init__(self, client: LLMClient, prompt_version: str = "1.0.0") -> None:
+    def __init__(self, client: LLMClient, prompt_version: str | None = None) -> None:
         self.client = client
-        self.prompt_version = prompt_version
+        self.prompt_version = prompt_version  # None: the active version of each judge prompt
         self._prompts: dict[str, str] = {}
         self._versions: dict[str, str] = {}
+        self._hashes: dict[str, str] = {}
         for name in (
             "judge_faithfulness",
             "judge_answer_relevance",
@@ -87,18 +88,26 @@ class NativeJudgeEvaluator:
             meta, text = load_prompt(name, prompt_version)
             self._prompts[name] = text
             self._versions[name] = meta.version
+            self._hashes[name] = meta.sha256
         # The retry instruction is a prompt file too (I9, D-066). It is deliberately not in
         # `_versions`: those feed the eval config hash, and this one only fires on bad JSON.
-        _, self._json_retry_prompt = load_prompt("judge_retry_json", "1.0.0")
+        _, self._json_retry_prompt = load_prompt("judge_retry_json")
 
     @property
     def prompt_versions(self) -> dict[str, str]:
         """Return mapping of judge prompt names to version strings."""
         return dict(self._versions)
 
+    @property
+    def prompt_hashes(self) -> dict[str, str]:
+        """Return mapping of judge prompt names to the sha256 of their files."""
+        return dict(self._hashes)
+
     async def _call_json_with_retry(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
         """Call judge LLM via LLMClient with one retry on JSON parse failure."""
-        res = await self.client.generate(user_prompt, system_prompt=system_prompt, temperature=0.0)
+        res = await self.client.generate(
+            user_prompt, system_prompt=system_prompt, temperature=0.0, purpose="judge"
+        )
         try:
             return parse_model_output(res.response.content)
         except ModelOutputParseError:
@@ -106,6 +115,7 @@ class NativeJudgeEvaluator:
                 f"{user_prompt}\n\n{self._json_retry_prompt}",
                 system_prompt=system_prompt,
                 temperature=0.0,
+                purpose="judge",
             )
             return parse_model_output(retry_res.response.content)
 

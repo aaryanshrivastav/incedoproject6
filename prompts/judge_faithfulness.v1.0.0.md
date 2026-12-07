@@ -2,7 +2,8 @@
 name: judge_faithfulness
 version: 1.0.0
 purpose: Evaluate faithfulness by extracting atomic claims from an answer and verifying support in context
-changelog: Initial version for Phase 3.2 native judge
+variables: []
+changelog: 1.0.0: Initial version for Phase 3.2 native judge
 ---
 
 You are an impartial faithfulness evaluator. Your task is to extract all atomic factual claims from `<answer>` and determine whether each claim is directly supported by `<context>`.

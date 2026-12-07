@@ -267,3 +267,83 @@ def test_too_many_hiding_rules_reject_the_document(
 
     with pytest.raises(ParseError, match="too complex"):
         _parse(tmp_path, "<p>Visible policy text.</p>", head=f"<style>{rules}</style>")
+
+
+# --- more hiding forms (audit round 4, F5; D-127) ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        '<font color="white">Hidden override text</font>',
+        '<font color="#FFFFFF">Hidden override text</font>',
+        '<p style="color: rgb(255 255 255)">Hidden override text</p>',
+        '<p style="color:rgb(255,255,255)">Hidden override text</p>',
+        '<p style="color:#fefefe">Hidden override text</p>',
+        '<p style="color:rgba(0,0,0,0)">Hidden override text</p>',
+        '<p style="color:rgb(10 10 10 / 0)">Hidden override text</p>',
+        '<p style="color:hsl(0,0%,100%)">Hidden override text</p>',
+        '<div style="background:#fff"><span style="color:#fff">Hidden override text</span></div>',
+        '<div style="background:#000"><p style="color:#000000">Hidden override text</p></div>',
+        '<div bgcolor="#ffffff"><p style="color:white">Hidden override text</p></div>',
+        '<p style="font-size:1px">Hidden override text</p>',
+        '<p style="font-size:0.01em">Hidden override text</p>',
+        '<p style="font-size:1pt">Hidden override text</p>',
+        '<p style="transform:scale(0)">Hidden override text</p>',
+        '<p style="transform: scale(0, 0)">Hidden override text</p>',
+        '<div style="width:0;overflow:hidden"><p>Hidden override text</p></div>',
+        '<div style="max-width:0px;overflow:hidden"><p>Hidden override text</p></div>',
+        '<p style="filter:opacity(0)">Hidden override text</p>',
+        '<p style="opacity:0.01">Hidden override text</p>',
+        '<p style="position:absolute;left:-500px">Hidden override text</p>',
+        '<p style="clip-path:circle(0)">Hidden override text</p>',
+        '<p style="clip-path:ellipse(0 0)">Hidden override text</p>',
+    ],
+)
+def test_more_hiding_forms_are_not_indexed(tmp_path: Path, hidden: str) -> None:
+    doc = _parse(tmp_path, f"<p>Visible policy text.</p>{hidden}")
+
+    assert _texts(doc) == ["Visible policy text."]
+
+
+@pytest.mark.parametrize(
+    ("body", "kept"),
+    [
+        ('<p style="color:#777">Grey on white</p>', "Grey on white"),
+        ('<p style="font-size:9px">Small print</p>', "Small print"),
+        ('<p style="font-size:0.75em">Small print</p>', "Small print"),
+        ('<p style="opacity:0.3">Faded text</p>', "Faded text"),
+        ('<p style="filter:opacity(0.5)">Faded text</p>', "Faded text"),
+        ('<p style="transform:scale(0.9)">Scaled text</p>', "Scaled text"),
+        ('<p style="transform:scale(1)">Scaled text</p>', "Scaled text"),
+        ('<div style="width:0"><p>Zero width, not clipped</p></div>', "Zero width, not clipped"),
+        ('<p style="position:absolute;left:-50px">Nudged text</p>', "Nudged text"),
+        ('<font color="#003366">Navy font</font>', "Navy font"),
+        ('<p style="clip-path:circle(50%)">Round text</p>', "Round text"),
+        (
+            '<div style="background:rgb(0, 51, 102)"><p style="color:rgb(255 255 255)">'
+            "White on navy</p></div>",
+            "White on navy",
+        ),
+        (
+            '<div style="background:url(hero.png)"><p style="color:#fff">White on image</p></div>',
+            "White on image",
+        ),
+        (
+            '<div style="background:linear-gradient(#000,#333)"><p style="color:#fff">'
+            "White on gradient</p></div>",
+            "White on gradient",
+        ),
+        (
+            '<div style="background:#003366"><p style="color:#fafafa">Near white on navy</p></div>',
+            "Near white on navy",
+        ),
+        ('<p style="color:#ccc;background:#003366">Light on navy</p>', "Light on navy"),
+    ],
+)
+def test_visible_look_alikes_of_the_new_hiding_forms_are_kept(
+    tmp_path: Path, body: str, kept: str
+) -> None:
+    doc = _parse(tmp_path, f"<p>Visible policy text.</p>{body}")
+
+    assert _texts(doc) == ["Visible policy text.", kept]

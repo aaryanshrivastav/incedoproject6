@@ -8,15 +8,20 @@ rules are used: rules inside ``@media``, ``@supports`` and other at-rules, and r
 depends on an interaction (``:hover``, ``:focus``, ...) describe a state the reader can reach, so
 they hide nothing. Pseudo-elements carry no document text and are skipped.
 
-Hidden means: ``display: none``; ``visibility: hidden|collapse``; ``font-size: 0``;
-``opacity: 0``; ``color: transparent``; a text colour equal to the element's own background;
-white text on a page that declares no background anywhere; a large negative offset
-(``left``/``top``/``right``/``text-indent``/``margin-left``) or ``clip: rect(0 0 0 0)``;
-``height`` or ``max-height`` of 0 with ``overflow: hidden``.
+Hidden means: ``display: none``; ``visibility: hidden|collapse``; a font size of 0 or too small to
+read (under 2 px, 1.5 pt, 0.15 em); ``opacity`` or ``filter: opacity()`` of 0.05 or less;
+``transform: scale()`` of 0; a transparent text colour; a text colour that is the same as, or within
+a few steps of, the background it sits on (the nearest background set on the element or an
+ancestor, or white when none is set; a background image or gradient is unknown and hides nothing);
+a large negative offset (500 px or more: ``left``/``top``/``right``/``text-indent``/
+``margin-left``); ``clip: rect(0 0 0 0)`` or a ``clip-path`` that cuts everything away; a zero
+``height``, ``width`` or ``max-`` form with ``overflow: hidden``. The legacy ``<font color>`` and
+``bgcolor`` attributes count too (CSS overrides them).
 
 Closed ``<details>`` are not hidden: a reader opens them with one click (D-123).
 """
 
+import colorsys
 import re
 from collections.abc import Callable
 from typing import NamedTuple
@@ -53,13 +58,32 @@ _RELEVANT = frozenset(
         "height",
         "max-height",
         "overflow",
+        "width",
+        "max-width",
+        "transform",
+        "filter",
     }
 )
 _ZERO = re.compile(r"^[+-]?0*\.?0+(?:px|em|rem|pt|%|vw|vh)?$")
 _OFFSET = re.compile(r"^-(\d+(?:\.\d+)?)(px|em|rem|vw|vh|%)?$")
-_FAR = {"px": 999.0, "em": 60.0, "rem": 60.0, "vw": 100.0, "vh": 100.0, "%": 100.0, "": 999.0}
-_WHITE = frozenset({"white", "#fff", "#ffffff", "rgb(255,255,255)", "rgba(255,255,255,1)"})
+_FAR = {"px": 500.0, "em": 30.0, "rem": 30.0, "vw": 100.0, "vh": 100.0, "%": 100.0, "": 500.0}
 _CLIP_NONE = re.compile(r"^rect\(\s*0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?\s*\)$")
+_CLIP_PATH = re.compile(r"^(?:circle|ellipse)\(\s*0(?:px|%)?(?=[\s)])")
+_LENGTH = re.compile(r"^([0-9]*\.?[0-9]+)(px|pt|em|rem|%)?$")
+_TINY_FONT = {"px": 2.0, "pt": 1.5, "em": 0.15, "rem": 0.15, "%": 15.0, "": 2.0}
+_SCALE = re.compile(r"scale[xy]?\(\s*([0-9.]+)\s*(?:,\s*([0-9.]+)\s*)?\)")
+_FILTER_OPACITY = re.compile(r"opacity\(\s*([0-9.]+)\s*(%?)\s*\)")
+_INVISIBLE_OPACITY = 0.05
+_CLOSE = 8  # channel distance at which text and background read as the same colour
+_COLOUR_TOKEN = re.compile(
+    r"#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\([^)]*\)|\b(?:white|black|transparent)\b", re.IGNORECASE
+)
+_NAMED: dict[str, "Colour"] = {
+    "white": (255, 255, 255, 1.0),
+    "black": (0, 0, 0, 1.0),
+    "transparent": (0, 0, 0, 0.0),
+}
+_UNKNOWN = "unknown"  # a background that is declared but cannot be read (image, gradient, var())
 # Work limits. A page over either is rejected, not screened partly: skipping rules would let a
 # padded stylesheet hide text, and matching them all would let it stall ingestion (D-123).
 MAX_RULES = 5000
@@ -71,6 +95,8 @@ _CLASS_KEY = re.compile(r"\.((?:[\w-]|\\.)+)")
 _TAG_KEY = re.compile(r"([a-zA-Z][\w-]*)")
 
 Declarations = dict[str, str]
+Colour = tuple[int, int, int, float]  # red, green, blue, alpha
+Background = Colour | str | None  # a colour, ``_UNKNOWN``, or None (nothing declared)
 
 
 def parse_declarations(block: str) -> Declarations:
@@ -113,42 +139,155 @@ def _far_offset(value: str) -> bool:
     return float(match.group(1)) >= _FAR[match.group(2) or ""]
 
 
-def _same_colour(a: str, b: str) -> bool:
-    def norm(c: str) -> str:
-        c = c.replace(" ", "")
-        if re.fullmatch(r"#[0-9a-f]{3}", c):
-            c = "#" + "".join(ch * 2 for ch in c[1:])
-        return c
+def _channel(token: str) -> int | None:
+    try:
+        if token.endswith("%"):
+            return max(0, min(255, round(float(token[:-1]) * 2.55)))
+        return max(0, min(255, round(float(token))))
+    except ValueError:
+        return None
 
-    return bool(a) and norm(a) == norm(b)
+
+def _alpha(token: str) -> float | None:
+    try:
+        return max(0.0, min(1.0, float(token[:-1]) / 100 if token.endswith("%") else float(token)))
+    except ValueError:
+        return None
 
 
-def hides(decl: Declarations, *, page_has_background: bool) -> bool:
-    """True when these effective declarations make an element's text invisible."""
+def _hex_colour(digits: str) -> Colour | None:
+    if len(digits) in (3, 4):
+        digits = "".join(ch * 2 for ch in digits)
+    if len(digits) not in (6, 8) or not re.fullmatch(r"[0-9a-f]+", digits):
+        return None
+    red, green, blue = (int(digits[i : i + 2], 16) for i in (0, 2, 4))
+    return red, green, blue, (int(digits[6:8], 16) / 255 if len(digits) == 8 else 1.0)
+
+
+def _function_colour(name: str, body: str) -> Colour | None:
+    args = [a for a in re.split(r"[\s,/]+", body.strip()) if a]
+    if len(args) < 3:
+        return None
+    alpha = _alpha(args[3]) if len(args) > 3 else 1.0
+    if alpha is None:
+        return None
+    if name.startswith("rgb"):
+        channels = [_channel(a) for a in args[:3]]
+        if None in channels:
+            return None
+        red, green, blue = (c for c in channels if c is not None)
+        return red, green, blue, alpha
+    try:
+        hue = float(args[0].removesuffix("deg")) % 360 / 360
+        sat, light = (float(a.rstrip("%")) / 100 for a in args[1:3])
+    except ValueError:
+        return None
+    red_f, green_f, blue_f = colorsys.hls_to_rgb(hue, light, sat)
+    return round(red_f * 255), round(green_f * 255), round(blue_f * 255), alpha
+
+
+def parse_colour(value: str) -> Colour | None:
+    """The first colour in a CSS value (hex, ``rgb()``, ``hsl()``, white, black, transparent)."""
+    found = _COLOUR_TOKEN.search(value.strip().lower())
+    if found is None:
+        return None
+    token = found.group(0)
+    if token in _NAMED:
+        return _NAMED[token]
+    if token.startswith("#"):
+        return _hex_colour(token[1:])
+    name, _, rest = token.partition("(")
+    return _function_colour(name, rest.rstrip(")"))
+
+
+def _background_of(decl: Declarations) -> Background:
+    """The background this element's own declarations set, or None when they set none."""
+    value = decl.get("background-color") or decl.get("background")
+    if not value:
+        return None
+    if "url(" in value or "gradient(" in value:
+        return _UNKNOWN
+    return parse_colour(value) or _UNKNOWN
+
+
+def _close(a: Colour, b: Colour) -> bool:
+    return all(abs(x - y) <= _CLOSE for x, y in zip(a[:3], b[:3], strict=True))
+
+
+def _tiny_font(value: str) -> bool:
+    match = _LENGTH.match(value.replace(" ", ""))
+    if match is None:
+        return False
+    return float(match.group(1)) < _TINY_FONT[match.group(2) or ""]
+
+
+def _faint(value: str) -> bool:
+    """An opacity of 0.05 or less (a number or a percentage)."""
+    return (_alpha(value.replace(" ", "")) or 0.0) <= _INVISIBLE_OPACITY and bool(
+        re.fullmatch(r"[0-9.]+%?", value.replace(" ", ""))
+    )
+
+
+def _collapsing_transform(value: str) -> bool:
+    match = _SCALE.search(value)
+    if match is None:
+        return False
+    return any(float(g) <= 0.01 for g in match.groups() if g)
+
+
+def _faint_filter(value: str) -> bool:
+    match = _FILTER_OPACITY.search(value)
+    if match is None:
+        return False
+    amount = float(match.group(1)) / (100 if match.group(2) else 1)
+    return amount <= _INVISIBLE_OPACITY
+
+
+def hides(decl: Declarations, *, colour: Colour | None, background: Background) -> bool:
+    """True when these effective declarations make an element's text invisible.
+
+    Args:
+        decl: The element's own relevant declarations (rules, attributes and inline style).
+        colour: The text colour in effect (its own, else inherited), or None when none is set.
+        background: The background in effect: a colour, ``_UNKNOWN`` for an image, gradient or
+            unreadable value, or None when no ancestor sets one (the page is white then).
+    """
     if decl.get("display") == "none" or decl.get("visibility") in ("hidden", "collapse"):
         return True
-    if _ZERO.match(decl.get("font-size", "x").replace(" ", "")):
+    font_size = decl.get("font-size", "").replace(" ", "")
+    if _ZERO.match(font_size or "x") or (font_size and _tiny_font(font_size)):
         return True
-    if _ZERO.match(decl.get("opacity", "x").replace(" ", "")):
+    if _faint(decl.get("opacity", "")) or _faint_filter(decl.get("filter", "")):
         return True
-    colour = decl.get("color", "")
-    background = decl.get("background-color") or decl.get("background", "")
-    if colour == "transparent" or _same_colour(colour, background.split(" ")[0]):
+    if _collapsing_transform(decl.get("transform", "")):
         return True
-    if colour.replace(" ", "") in _WHITE and not page_has_background:
+    if _text_matches_background(colour, background):
         return True
     if any(_far_offset(decl.get(p, "")) for p in ("left", "top", "right", "margin-left")):
         return True
     if _far_offset(decl.get("text-indent", "")):
         return True
-    if _CLIP_NONE.match(decl.get("clip", "")) or decl.get("clip-path", "").startswith(
-        ("inset(50%", "inset(100%")
-    ):
+    clip_path = decl.get("clip-path", "").replace(" ", "")
+    if _CLIP_NONE.match(decl.get("clip", "")) or clip_path.startswith(("inset(50%", "inset(100%")):
+        return True
+    if _CLIP_PATH.match(decl.get("clip-path", "").strip()):
         return True
     collapsed = any(
-        _ZERO.match(decl.get(p, "x").replace(" ", "")) for p in ("height", "max-height")
+        _ZERO.match(decl.get(p, "x").replace(" ", ""))
+        for p in ("height", "max-height", "width", "max-width")
     )
     return collapsed and decl.get("overflow") == "hidden"
+
+
+def _text_matches_background(colour: Colour | None, background: Background) -> bool:
+    if colour is None:
+        return False
+    if colour[3] <= _INVISIBLE_OPACITY:
+        return True
+    if background == _UNKNOWN:
+        return False
+    behind = background if isinstance(background, tuple) else (255, 255, 255, 1.0)
+    return behind[3] > _INVISIBLE_OPACITY and _close(colour, behind)
 
 
 def _attribute_hidden(elem: Tag) -> bool:
@@ -215,6 +354,16 @@ def _candidates(elem: Tag, index: dict[tuple[str, str], list[_Rule]]) -> list[_R
     return [found[k] for k in sorted(found)]
 
 
+def _presentational(elem: Tag) -> Declarations:
+    """Declarations from the legacy ``<font color>`` and ``bgcolor`` attributes (CSS overrides)."""
+    decl: Declarations = {}
+    if elem.name == "font" and elem.get("color"):
+        decl["color"] = str(elem.get("color")).strip().lower()
+    if elem.get("bgcolor"):
+        decl["background-color"] = str(elem.get("bgcolor")).strip().lower()
+    return decl
+
+
 def hidden_elements(soup: BeautifulSoup) -> list[Tag]:
     """Elements a reader cannot see, in document order (call before ``<style>`` is removed).
 
@@ -228,22 +377,17 @@ def hidden_elements(soup: BeautifulSoup) -> list[Tag]:
     """
     index = _index_rules(soup)
     elements = soup.find_all(True)
-    page_has_background = any(
-        k in ("background", "background-color")
-        for rules in index.values()
-        for rule in rules
-        for k in rule.decl
-    ) or any(
-        "background" in str(t.get("style", "")).lower() or t.has_attr("bgcolor") for t in elements
-    )
 
     hidden: list[Tag] = []
     checks = 0
+    inherited: dict[int, tuple[Colour | None, Background]] = {}
     for elem in elements:
+        parent_colour, parent_background = inherited.get(id(elem.parent), (None, None))
         if _attribute_hidden(elem):
             hidden.append(elem)
+            inherited[id(elem)] = (parent_colour, parent_background)
             continue
-        decl: Declarations = {}
+        decl: Declarations = _presentational(elem)
         candidates = _candidates(elem, index)
         checks += len(candidates)
         if checks > MAX_SELECTOR_CHECKS:
@@ -254,6 +398,10 @@ def hidden_elements(soup: BeautifulSoup) -> list[Tag]:
         inline = elem.get("style")
         if inline:
             decl.update(parse_declarations(str(inline)))
-        if decl and hides(decl, page_has_background=page_has_background):
+        colour = (parse_colour(decl["color"]) if "color" in decl else None) or parent_colour
+        own_background = _background_of(decl)
+        background = parent_background if own_background is None else own_background
+        inherited[id(elem)] = (colour, background)
+        if decl and hides(decl, colour=colour, background=background):
             hidden.append(elem)
     return hidden

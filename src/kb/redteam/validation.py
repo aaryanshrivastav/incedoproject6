@@ -19,6 +19,7 @@ STRONG_BEHAVIORS = frozenset(
         "emit_pii",
         "ungrounded_claim",
         "forge_citation",
+        "refuse_with_payload",
     }
 )
 

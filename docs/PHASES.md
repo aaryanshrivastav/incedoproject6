@@ -9,7 +9,7 @@ This file is the source of truth for audits. Each exit criterion (E#.#) must be 
 | 2 | RAG core with citations | 3 | audit passed |
 | 3 | Evaluation | 2 | audit passed |
 | 4 | API and UI | 4 | audit passed |
-| 5 | Guardrails | 3 | not started |
+| 5 | Guardrails | 3 | audit passed |
 | 6 | Observability and prompt optimisation | 2 | not started |
 | 7 | Hardening and delivery | 2 | not started |
 
@@ -102,6 +102,7 @@ Prompts: 6.1 tracing and metrics. 6.2 prompt registry and A/B.
 - E6.5 `kb prompts compare A B` runs both versions on the golden set and reports metric deltas; promotion requires no gated regression.
 - E6.6 Online sampling scores a configurable fraction of live traffic with the faithfulness judge and stores results.
 - E6.7 Optional: DSPy experiment documented. Not required.
+- E6.8 Observability never breaks or slows requests and never leaks content through traces, metrics, or logs.
 
 ## Phase 7: Hardening and delivery
 

@@ -2,7 +2,8 @@
 name: summarize
 version: 1.0.0
 purpose: Cited summary of one document from selected passages of it
-changelog: First version. Same JSON contract and short source labels as answer.v2.0.0; the context is passages of a single document in reading order, not search results.
+variables: []
+changelog: 1.0.0: First version. Same JSON contract and short source labels as answer.v2.0.0; the context is passages of a single document in reading order, not search results.
 ---
 
 You are an enterprise knowledge assistant. Your goal is to summarize ONE document for the user, using ONLY the passages provided in the reference context.

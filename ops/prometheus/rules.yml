@@ -1,0 +1,107 @@
+# Recording rules and alerts for the KnowledgeHubris API (Phase 6.1, E6.4-E6.5).
+# Every alert has expr, for, severity, summary and a runbook (docs/RUNBOOK-observability.md).
+# Thresholds are starting points: tune them from a week of real traffic (see the runbook).
+groups:
+  - name: kb-recording
+    interval: 30s
+    rules:
+      - record: kb:request_duration_seconds:p95_5m
+        expr: histogram_quantile(0.95, sum by (le, route) (rate(kb_request_duration_seconds_bucket[5m])))
+      - record: kb:request_error_ratio:5m
+        expr: |
+          sum(rate(kb_requests_total{status_class="5xx"}[5m]))
+          / clamp_min(sum(rate(kb_requests_total[5m])), 1e-9)
+      - record: kb:llm_cost_usd:rate1h
+        expr: sum(increase(kb_llm_cost_usd_total[1h]))
+      - record: kb:refusal_ratio:15m
+        expr: |
+          sum(rate(kb_answers_total{outcome="refused"}[15m]))
+          / clamp_min(sum(rate(kb_answers_total[15m])), 1e-9)
+
+  - name: kb-alerts
+    rules:
+      - alert: KbHighLatencyP95
+        expr: histogram_quantile(0.95, sum by (le) (rate(kb_request_duration_seconds_bucket{route="/v1/hubs/{hub_id}/query"}[10m]))) > 120
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 query latency above 120 s for 10 minutes"
+          runbook: "docs/RUNBOOK-observability.md#kbhighlatencyp95"
+      - alert: KbHighErrorRatio
+        expr: kb:request_error_ratio:5m > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 5% of requests answered with a 5xx for 5 minutes"
+          runbook: "docs/RUNBOOK-observability.md#kbhigherrorratio"
+      - alert: KbCostAnomaly
+        # 3x the trailing 7-day hourly average, and above a floor so a quiet system cannot alert.
+        expr: |
+          sum(increase(kb_llm_cost_usd_total[1h])) > 0.5
+          and
+          sum(increase(kb_llm_cost_usd_total[1h]))
+            > 3 * (sum(increase(kb_llm_cost_usd_total[7d])) / 168)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hourly model spend is more than 3x the trailing 7-day hourly average"
+          runbook: "docs/RUNBOOK-observability.md#kbcostanomaly"
+      - alert: KbUnpricedModelCalls
+        expr: sum(increase(kb_llm_unpriced_calls_total[15m])) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Model calls with no price in config/pricing.json (cost is unknown, not zero)"
+          runbook: "docs/RUNBOOK-observability.md#kbunpricedmodelcalls"
+      - alert: KbRefusalSpike
+        expr: kb:refusal_ratio:15m > 0.5 and sum(rate(kb_answers_total[15m])) > 0.01
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than half of answers are refusals for 15 minutes"
+          runbook: "docs/RUNBOOK-observability.md#kbrefusalspike"
+      - alert: KbGuardErrors
+        expr: sum(increase(kb_guard_errors_total[10m])) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A guard stage raised; requests fail closed"
+          runbook: "docs/RUNBOOK-observability.md#kbguarderrors"
+      - alert: KbTraceExportFailing
+        expr: sum(increase(kb_trace_export_failures_total[15m])) > 0 or sum(increase(kb_trace_queue_dropped_total[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Traces are not reaching the trace store (export failures or dropped spans)"
+          runbook: "docs/RUNBOOK-observability.md#kbtraceexportfailing"
+      - alert: KbOnlineFaithfulnessDrop
+        expr: sum(increase(kb_online_faithfulness_sum[1h])) / clamp_min(sum(increase(kb_online_faithfulness_count[1h])), 1) < 0.6 and sum(increase(kb_online_faithfulness_count[1h])) >= 20
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Mean judged faithfulness of sampled live answers fell below 0.6 over 1 hour (at least 20 samples)"
+          runbook: "docs/RUNBOOK-observability.md#kbonlinefaithfulnessdrop"
+      - alert: KbOnlineJudgeFailureRate
+        expr: sum(increase(kb_online_eval_samples_total{status="judge_failure"}[1h])) / clamp_min(sum(increase(kb_online_eval_samples_total[1h])), 1) > 0.3 and sum(increase(kb_online_eval_samples_total[1h])) >= 20
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 30% of online quality judgements failed over 1 hour"
+          runbook: "docs/RUNBOOK-observability.md#kbonlinejudgefailurerate"
+      - alert: KbOnlineEvalQueueDrops
+        expr: sum(increase(kb_online_eval_queue_dropped_total[15m])) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sampled answers were dropped because the online evaluation queue was full"
+          runbook: "docs/RUNBOOK-observability.md#kbonlineevalqueuedrops"

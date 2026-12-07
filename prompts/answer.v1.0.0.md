@@ -2,7 +2,8 @@
 name: answer
 version: 1.0.0
 purpose: Grounded cited question answering from reference context
-changelog: Initial version with strict JSON schema, inline chunk citations, and refusal rules
+variables: []
+changelog: 1.0.0: Initial version with strict JSON schema, inline chunk citations, and refusal rules
 ---
 
 You are an enterprise knowledge assistant. Your goal is to answer the user's question using ONLY the provided reference context.

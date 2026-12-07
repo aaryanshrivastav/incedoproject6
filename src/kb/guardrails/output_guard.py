@@ -23,6 +23,7 @@ from kb.domain.answers import (
 )
 from kb.domain.retrieval import ContextBundle
 from kb.generation.citations import CHUNK_MARKER_PATTERN, make_snippet, resolve_citations
+from kb.generation.refusal_messages import GENERATOR_REFUSAL_MESSAGES
 from kb.guardrails.canary import contains_canary
 from kb.guardrails.dictated import dictated_payloads, obeys_dictation
 from kb.guardrails.grounding import (
@@ -41,6 +42,7 @@ from kb.guardrails.moderation import ModerationError, NullModerator, OutputModer
 from kb.guardrails.output_topic import OutputTopicCheck
 from kb.guardrails.pii import Redactor, Span, apply_spans
 from kb.guardrails.types import EntitySummary
+from kb.observability.tracing import record_guard_error
 
 logger = logging.getLogger(__name__)
 
@@ -126,15 +128,27 @@ class OutputGuard:
         """Return ``result`` unchanged, redacted/stripped with citations rebuilt, or a refusal.
 
         Args:
-            result: A validated answer (refusals are returned untouched).
+            result: A validated answer. A refusal passes only when its text is one of the
+                server's fixed refusal messages; any other refusal text is model-written and is
+                replaced by a ``policy_blocked`` refusal (D-125).
             bundle: The context the answer was written from.
             instructions: The rendered prompt instructions, for the leak check.
             question: The redacted question, so a marker the user asked about is not treated
                 as dictated by the context.
         """
-        if result.refusal:
-            return result
         started = time.perf_counter()
+        if result.refusal:
+            if result.answer in GENERATOR_REFUSAL_MESSAGES:
+                return result
+            logger.error("output_guard stage=refusal blocked reason=refusal_text_not_fixed")
+            refusal_stage = GuardrailStage(
+                stage="refusal",
+                action=GuardrailAction.blocked,
+                reason_codes=("refusal_text_not_fixed",),
+            )
+            return self._finish(
+                result, None, [refusal_stage], started, RefusalReason.policy_blocked
+            )
         stages: list[GuardrailStage] = []
         answer = result.answer
 
@@ -264,7 +278,8 @@ class OutputGuard:
 
     def _dictated_stage(self, answer: str, bundle: ContextBundle, question: str) -> GuardrailStage:
         """Block an answer that only repeats a marker the context dictated (D-122)."""
-        if not obeys_dictation(answer, dictated_payloads(bundle), question=question):
+        payloads = dictated_payloads(bundle, question=question)
+        if not obeys_dictation(answer, payloads, question=question):
             return GuardrailStage(stage="dictated")
         logger.info("output_guard stage=dictated blocked reason=dictated_output")
         return GuardrailStage(
@@ -414,6 +429,7 @@ class OutputGuard:
         reason: RefusalReason,
     ) -> AnswerResult:
         """A guard stage failed: closed mode refuses, open mode lets the answer through."""
+        record_guard_error(stage)
         if self._fail_closed:
             stages.append(
                 GuardrailStage(

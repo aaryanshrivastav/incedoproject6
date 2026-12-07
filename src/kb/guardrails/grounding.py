@@ -17,11 +17,11 @@ from kb.domain.retrieval import ContextBundle
 from kb.generation.context_prompt import escape_chunk_text, render_context
 from kb.generation.prompts import load_prompt
 from kb.llm.client import LLMClient
+from kb.observability.tracing import note_prompt
 
 PROMPT_NAME = "guard_grounding"
 # 1.1.0 (keyed labels under a JSON schema) gave 0% unusable output where 1.0.0 gave 71% with
 # qwen2.5:3b on the grounding set (D-113).
-PROMPT_VERSION = "1.1.0"
 # Prompt versions that ask for labels keyed by sentence number, sent with a JSON schema that
 # constrains the output to exactly those keys (audit phase 5, F10).
 KEYED_VERSIONS = frozenset({"1.1.0"})
@@ -244,17 +244,22 @@ class GroundingChecker:
     """Labels each sentence of an answer using the guard model."""
 
     def __init__(
-        self, client: LLMClient, *, timeout_seconds: float, prompt_version: str = PROMPT_VERSION
+        self, client: LLMClient, *, timeout_seconds: float, prompt_version: str | None = None
     ) -> None:
         self._client = client
         self._timeout = timeout_seconds
-        self._keyed = prompt_version in KEYED_VERSIONS
-        _, self._system_prompt = load_prompt(PROMPT_NAME, prompt_version)
+        self.metadata, self._system_prompt = load_prompt(PROMPT_NAME, prompt_version)
+        self._keyed = self.metadata.version in KEYED_VERSIONS
 
     async def _once(self, prompt: str, expected: int) -> list[Label]:
+        note_prompt(self.metadata.name, self.metadata.version, self.metadata.sha256)
         if not self._keyed:
             result = await self._client.generate(
-                prompt, system_prompt=self._system_prompt, temperature=0.0, max_tokens=300
+                prompt,
+                system_prompt=self._system_prompt,
+                temperature=0.0,
+                max_tokens=300,
+                purpose="guard",
             )
             return _parse_labels(result.response.content, expected)
         result = await self._client.generate(
@@ -263,6 +268,7 @@ class GroundingChecker:
             temperature=0.0,
             max_tokens=40 + 16 * expected,
             json_schema=label_schema(expected),
+            purpose="guard",
         )
         return _parse_keyed_labels(result.response.content, expected)
 

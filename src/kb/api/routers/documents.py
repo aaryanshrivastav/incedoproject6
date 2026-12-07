@@ -27,6 +27,7 @@ from kb.db.repositories import DocumentRepository
 from kb.domain.models import DocumentScope
 from kb.domain.retrieval import AccessContext
 from kb.ingestion.pipeline import IngestionPipeline, IngestRequest, IngestStatus
+from kb.observability.tracing import RequestTrace, note, set_attrs
 from kb.retrieval.filters import eligible_document_conditions
 
 logger = logging.getLogger(__name__)
@@ -226,7 +227,33 @@ async def upload_hub_document(
     ha: HubAccess = Depends(hub_access(min_role="editor")),  # noqa: B008
     session: AsyncSession = Depends(get_db_session),  # noqa: B008
 ) -> JSONResponse:
-    """Upload and synchronously ingest a document into a hub (editor+)."""
+    """Upload and synchronously ingest a document into a hub (editor+), traced as one request."""
+    rt = RequestTrace.start(
+        request_id=getattr(request.state, "request_id", ""),
+        route=getattr(request.scope.get("route"), "path", "/v1/hubs/{hub_id}/documents"),
+        method=request.method,
+        hub_id=str(ha.access.hub_id),
+        user_id=ha.auth.user_id,
+    )
+    try:
+        response = await _upload_document(request, file, scope, acl_tags, ha, session)
+    except BaseException as exc:
+        rt.finish(exc=exc)
+        raise
+    note(outcome="completed")
+    rt.finish(status_code=response.status_code)
+    return response
+
+
+async def _upload_document(
+    request: Request,
+    file: UploadFile,
+    scope: DocumentScope,
+    acl_tags: list[str],
+    ha: HubAccess,
+    session: AsyncSession,
+) -> JSONResponse:
+    """Validate, store to a temp file, ingest, and shape the response."""
     settings: Settings = request.app.state.settings
 
     if scope == DocumentScope.GLOBAL and not ha.auth.has_role("admin"):
@@ -350,6 +377,7 @@ async def upload_hub_document(
             message=f"Document could not be processed: {reason}",
         )
 
+    set_attrs(chunks=result.chunks_created, pages=result.pages_ingested)
     http_status = 201 if result.status in (IngestStatus.CREATED, IngestStatus.UPDATED) else 200
     body = DocumentUploadResponse(
         status=result.status.value,

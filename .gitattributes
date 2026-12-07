@@ -1,0 +1,2 @@
+prompts/*.md text eol=lf
+prompts/registry.* text eol=lf

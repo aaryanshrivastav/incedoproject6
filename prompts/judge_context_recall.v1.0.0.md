@@ -2,7 +2,8 @@
 name: judge_context_recall
 version: 1.0.0
 purpose: Evaluate context recall by checking how many reference answer statements are supported by context
-changelog: Initial version for Phase 3.2 native judge
+variables: []
+changelog: 1.0.0: Initial version for Phase 3.2 native judge
 ---
 
 You are an impartial context recall evaluator. Split `<reference_answer>` into atomic statements and mark whether each statement is supported (`true`) or not supported (`false`) by `<context>`.

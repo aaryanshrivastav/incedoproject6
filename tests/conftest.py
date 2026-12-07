@@ -8,7 +8,7 @@ database too.
 import asyncio
 import os
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
 import pytest_asyncio
@@ -46,6 +46,8 @@ def pytest_configure(config: pytest.Config) -> None:
     # The grounding check defaults to a 749 MB NLI model (D-113). Tests use the word-overlap
     # double unless a test injects a scorer itself; the real model runs only in the eval.
     os.environ["GROUNDING_NLI_MODEL"] = "fake"
+    # Production-mode settings built by tests must not depend on a developer's .env (6.1).
+    os.environ["TRACE_HASH_SALT"] = "test-trace-salt"
 
     try:
         from kb.config import get_settings
@@ -98,3 +100,13 @@ async def db_session(db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
         await session.commit()
         yield session
         await session.rollback()
+
+
+@pytest.fixture(autouse=True)
+def _strict_trace_allowlists() -> Iterator[None]:
+    """Unknown span or attribute names raise in tests instead of being dropped (D-131)."""
+    from kb.observability.tracing import set_strict
+
+    set_strict(True)
+    yield
+    set_strict(False)

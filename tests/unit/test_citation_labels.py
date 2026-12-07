@@ -206,8 +206,12 @@ def test_v2_prompt_teaches_labels_and_v1_is_still_loadable() -> None:
 
 
 def test_generator_defaults_to_the_label_prompt() -> None:
+    # With no version given, the generator uses the registry's active answer prompt (D-134).
+    from kb.generation.prompts import get_registry
+
     generator = Generator(LLMClient(FakeLLM()))
-    assert generator.prompt_version == "2.0.0"
+    assert generator.prompt_version == get_registry().active("answer")
+    assert "[[chunk:S1]]" in generator.system_prompt
 
 
 async def test_fake_llm_default_citations_work_with_labels() -> None:

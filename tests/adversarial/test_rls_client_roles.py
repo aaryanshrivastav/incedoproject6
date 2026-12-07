@@ -52,7 +52,7 @@ async def test_every_model_table_exists_and_is_covered(db_session: AsyncSession)
     present = {name for (name,) in res.all()}
 
     assert set(Base.metadata.tables) <= present
-    assert len(Base.metadata.tables) == 8
+    assert len(Base.metadata.tables) == 9  # +online_eval_scores (migration 006)
 
 
 @pytest.mark.integration

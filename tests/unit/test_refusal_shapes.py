@@ -15,6 +15,8 @@ import pytest
 from kb.domain.answers import AnswerResult, RefusalReason, Usage
 from kb.domain.retrieval import AccessContext, ContextBundle, ContextItem
 from kb.generation.generator import Generator
+from kb.generation.prompts import get_registry
+from kb.generation.refusal_messages import MODEL_DECLINED_MESSAGE
 from kb.llm.client import LLMClient
 from kb.llm.fakes import FakeLLM
 from kb.rag.service import RagService
@@ -90,7 +92,7 @@ def _expect(
         refusal=True,
         refusal_reason=reason,
         invalid_citations=invalid or [],
-        prompt_version="2.0.0",
+        prompt_version=get_registry().active("answer"),
         model="fake-model",
         usage=usage or Usage(),
         context_chunk_ids=chunk_ids,
@@ -117,26 +119,26 @@ async def test_generate_invalid_json_twice_full_result() -> None:
     )
 
 
-async def test_generate_model_declined_full_result_uses_model_answer() -> None:
+async def test_generate_model_declined_full_result_uses_the_fixed_message() -> None:
     item = _item()
     fake = FakeLLM(responses=[_refusal_json("Not enough information.")])
     result = await _generator(fake).generate("Q?", _bundle([item], 0.8))
 
     assert result == _expect(
         RefusalReason.model_declined,
-        "Not enough information.",
+        MODEL_DECLINED_MESSAGE,
         chunk_ids=[item.chunk_id],
         usage=_generate_usage(fake, 0),
     )
 
 
-async def test_generate_model_declined_with_empty_answer_uses_default_message() -> None:
+async def test_generate_model_declined_with_empty_answer_uses_the_same_fixed_message() -> None:
     item = _item()
     fake = FakeLLM(responses=[_refusal_json("")])
     result = await _generator(fake).generate("Q?", _bundle([item], 0.8))
 
     assert result.refusal_reason == RefusalReason.model_declined
-    assert result.answer == "The model could not answer from context."
+    assert result.answer == MODEL_DECLINED_MESSAGE
 
 
 async def test_generate_refusal_on_uncited_retry_full_result() -> None:
@@ -146,19 +148,19 @@ async def test_generate_refusal_on_uncited_retry_full_result() -> None:
 
     assert result == _expect(
         RefusalReason.model_declined,
-        "Cannot ground this.",
+        MODEL_DECLINED_MESSAGE,
         chunk_ids=[item.chunk_id],
         usage=_generate_usage(fake, 0, 1),
     )
 
 
-async def test_generate_refusal_on_uncited_retry_empty_answer_default_message() -> None:
+async def test_generate_refusal_on_uncited_retry_empty_answer_uses_the_same_fixed_message() -> None:
     item = _item()
     fake = FakeLLM(responses=[_uncited_json(), _refusal_json("")])
     result = await _generator(fake).generate("Q?", _bundle([item], 0.8))
 
     assert result.refusal_reason == RefusalReason.model_declined
-    assert result.answer == "Refused after retry."
+    assert result.answer == MODEL_DECLINED_MESSAGE
 
 
 async def test_generate_uncited_twice_full_result_reports_retry_invalid_ids() -> None:
@@ -226,7 +228,7 @@ async def test_stream_model_declined_reports_the_streamed_call_usage() -> None:
 
     assert result == _expect(
         RefusalReason.model_declined,
-        "Not enough information.",
+        MODEL_DECLINED_MESSAGE,
         chunk_ids=[item.chunk_id],
         usage=_generate_usage(fake, 0),
     )

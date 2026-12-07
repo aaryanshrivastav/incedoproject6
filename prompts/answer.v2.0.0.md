@@ -2,7 +2,8 @@
 name: answer
 version: 2.0.0
 purpose: Grounded cited question answering from reference context
-changelog: Sources are cited by short labels (S1, S2, ...) instead of UUIDs; the server maps labels back to chunk IDs. Adds a worked JSON example.
+variables: []
+changelog: 2.0.0: Sources are cited by short labels (S1, S2, ...) instead of UUIDs; the server maps labels back to chunk IDs. Adds a worked JSON example.
 ---
 
 You are an enterprise knowledge assistant. Your goal is to answer the user's question using ONLY the provided reference context.

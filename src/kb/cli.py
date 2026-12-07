@@ -17,6 +17,7 @@ from kb.db.session import session_scope
 from kb.domain.models import DocumentScope
 from kb.domain.retrieval import AccessContext
 from kb.evaluation.cli import golden_app
+from kb.generation.prompts import parse_prompt_overrides
 from kb.ingestion.pipeline import IngestionPipeline, IngestRequest
 from kb.llm.client import LLMClient
 from kb.llm.factory import build_embedder, build_llm, build_reranker
@@ -70,6 +71,14 @@ if TYPE_CHECKING:
     from kb.evaluation.grounding_eval import Labeller
 
 app.add_typer(redteam_app, name="redteam")
+
+from kb.prompts_cli import prompts_app  # noqa: E402
+
+app.add_typer(prompts_app, name="prompts")
+
+from kb.online_eval_cli import online_eval_app  # noqa: E402
+
+app.add_typer(online_eval_app, name="online-eval")
 
 
 def _utf8_console() -> None:
@@ -671,96 +680,47 @@ def eval_run(
         help="Run questions through the input, context and output guards (default on). "
         "--no-guards reports guard_false_block_rate as not measured.",
     ),
+    prompt_args: list[str] = typer.Option(
+        [],
+        "--prompt",
+        help="In-memory prompt version override NAME=VERSION (repeatable); nothing is activated",
+    ),
 ) -> None:
     """Run evaluation suite over golden dataset and write report.json + report.md."""
-    from kb.db.session import get_session_factory
-    from kb.evaluation.corpus_plan import load_corpus_plan
-    from kb.evaluation.metrics.judge import NativeJudgeEvaluator
-    from kb.evaluation.runner import (
-        apply_config_overrides,
-        parse_set_overrides,
-        run_evaluation,
-    )
-    from kb.llm.factory import ConfigError, build_judge
+    from kb.evaluation.execute import execute_eval
+    from kb.evaluation.runner import parse_set_overrides
+    from kb.generation.prompts import PromptLoadError, get_registry
+    from kb.llm.factory import ConfigError
 
     settings = get_settings()
     _guard_eval_database(settings.DATABASE_URL, allow_remote=allow_remote_db)
     try:
         overrides = parse_set_overrides(set_overrides)
-    except ValueError as exc:
+        prompt_map = parse_prompt_overrides(prompt_args)
+        registry = get_registry()
+        for pname, pversion in prompt_map.items():
+            registry.get(pname, pversion)  # fail early on an unknown or invalid prompt version
+    except (ValueError, PromptLoadError) as exc:
         typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
 
-    ret_cfg, rerank_cfg, ctx_cfg, min_score = apply_config_overrides(settings, overrides)
     ks = tuple(int(part.strip()) for part in k_values.split(",") if part.strip())
 
-    try:
-        embedder = build_embedder(settings)
-        reranker = build_reranker(settings)
-        llm = build_llm(settings)
-        judge_llm = None if no_judge else build_judge(settings)
-    except ConfigError as exc:
-        typer.secho(f"Configuration Error: {exc}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(code=1) from exc
-
-    session_factory = get_session_factory()
-    rag_service = build_rag_service(
-        settings,
-        session_factory=session_factory,
-        embedder=embedder,
-        reranker=reranker,
-        llm_client=LLMClient(llm),
-        overrides=overrides,
-        with_guards=guards,
-    )
-    input_guard = None
-    guard_config = None
-    if guards:
-        from kb.evaluation.runner import guard_eval_config
-        from kb.guardrails.input_guard import build_input_guard
-        from kb.llm.factory import build_guard_llm
-
-        input_guard = build_input_guard(settings)
-        guard_llm = build_guard_llm(settings)
-        guard_config = guard_eval_config(
-            settings, str(getattr(guard_llm, "model_name", type(guard_llm).__name__))
-        )
-    judge_eval = NativeJudgeEvaluator(LLMClient(judge_llm)) if judge_llm is not None else None
-    loaded_plan = load_corpus_plan(plan) if plan is not None and plan.exists() else None
-
-    models = {
-        "llm": getattr(llm, "model_name", settings.LLM_MODEL or settings.LLM_PROVIDER),
-        "embedder": getattr(embedder, "model_name", settings.EMBEDDING_MODEL),
-        "reranker": settings.RERANKER_MODEL or settings.RERANKER_PROVIDER,
-        "judge": (
-            getattr(judge_llm, "model_name", settings.JUDGE_MODEL or settings.JUDGE_PROVIDER)
-            if judge_llm is not None
-            else "none"
-        ),
-    }
-
     async def _run() -> None:
-        report, report_dir = await run_evaluation(
-            golden_path=golden,
-            out_dir=out,
-            session_factory=session_factory,
-            rag_service=rag_service,
-            settings=settings,
-            retrieval_cfg=ret_cfg,
-            rerank_cfg=rerank_cfg,
-            context_cfg=ctx_cfg,
-            refusal_min_score=min_score,
-            models=models,
-            judge=judge_eval,
-            plan=loaded_plan,
-            corpus_root=root,
+        report, report_dir = await execute_eval(
+            settings,
+            golden=golden,
+            out=out,
+            set_overrides=overrides,
+            prompts=prompt_map,
             include_unreviewed=include_unreviewed,
+            no_judge=no_judge,
             limit=limit,
             concurrency=concurrency,
             ks=ks,
-            input_guard=input_guard,
-            guards_enabled=guards,
-            guard_config=guard_config,
+            plan=plan,
+            root=root,
+            guards=guards,
         )
         typer.secho(f"\nEvaluation Complete -> {report_dir}", fg=typer.colors.GREEN, bold=True)
         typer.echo(f"  Items       : {report.item_count} (exploratory={report.exploratory})")
@@ -779,6 +739,9 @@ def eval_run(
 
     try:
         asyncio.run(_run())
+    except ConfigError as exc:
+        typer.secho(f"Configuration Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
     except ValueError as exc:
         typer.secho(f"Evaluation Error:\n{exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
@@ -1144,9 +1107,9 @@ def _grounding_labeller(
     from kb.llm.factory import build_guard_llm
 
     if checker == "llm":
-        from kb.guardrails.grounding import PROMPT_VERSION
+        from kb.generation.prompts import resolve_version
 
-        version = prompt_version or PROMPT_VERSION
+        version = resolve_version("guard_grounding", prompt_version)
         client = LLMClient(build_guard_llm(settings))
         grounding = GroundingChecker(
             client, timeout_seconds=settings.GROUNDING_TIMEOUT_SECONDS, prompt_version=version

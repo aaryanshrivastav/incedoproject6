@@ -31,6 +31,7 @@ from kb.domain.retrieval import (
     ScoredChunk,
 )
 from kb.generation.generator import Generator
+from kb.generation.prompts import get_registry
 from kb.ingestion.pipeline import IngestionPipeline, IngestRequest
 from kb.llm.client import LLMClient
 from kb.llm.fakes import FakeEmbedder, FakeReranker
@@ -441,7 +442,7 @@ async def test_query_json_followup_rewrite_isolation_and_restricted_refusal(
             assert all(m.content != "Will fail generation" for m in msgs)
             # Prior assistant message has prompt_version and meta
             asst_msgs = [m for m in msgs if m.role == "assistant"]
-            assert asst_msgs[-1].prompt_version == "2.0.0"
+            assert asst_msgs[-1].prompt_version == get_registry().active("answer")
             assert "standalone_question" in asst_msgs[-1].meta
             assert "original_question" in asst_msgs[-1].meta
     finally:

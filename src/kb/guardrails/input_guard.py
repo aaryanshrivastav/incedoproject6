@@ -29,6 +29,7 @@ from kb.guardrails.injection import RuleSet, ScanResult, default_ruleset, scan_t
 from kb.guardrails.normalize import strip_tag_characters
 from kb.guardrails.pii import PresidioRedactor, Redactor, parse_csv
 from kb.guardrails.types import EntitySummary, GuardAction, GuardDecision
+from kb.observability.tracing import record_guard_error
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +138,7 @@ class InputGuard:
         try:
             redaction = self._redactor.redact(text)
         except Exception:
+            record_guard_error("input")
             # No safe text to carry on with, so this blocks whatever GUARD_FAIL_MODE says.
             return self._finish(
                 GuardDecision(
@@ -153,6 +155,7 @@ class InputGuard:
         try:
             decision = await self._screen(text, safe, base, redaction.entities)
         except Exception:
+            record_guard_error("input")
             decision = self._error_decision(safe, base, redaction.entities)
         return self._finish(decision, started, request_id)
 

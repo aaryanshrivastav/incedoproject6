@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 from kb.generation.context_prompt import escape_chunk_text
 from kb.generation.prompts import load_prompt
 from kb.llm.client import LLMClient
+from kb.observability.tracing import note_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -66,13 +67,13 @@ class QueryRewriter:
         *,
         history_turns: int = 4,
         prompt_name: str = "rewrite",
-        prompt_version: str = "1.0.0",
+        prompt_version: str | None = None,
     ) -> None:
         self.client = llm_client
         self.history_turns = max(0, history_turns)
         self.prompt_name = prompt_name
-        self.prompt_version = prompt_version
-        _, self.system_prompt = load_prompt(prompt_name, prompt_version)
+        self.metadata, self.system_prompt = load_prompt(prompt_name, prompt_version)
+        self.prompt_version = self.metadata.version
 
     def build_user_prompt(self, question: str, history: list[HistoryTurn]) -> str:
         """Render the delimited untrusted history block and follow-up question."""
@@ -105,11 +106,13 @@ class QueryRewriter:
             return RewrittenQuery(text=clean_question, used_history=False)
 
         user_prompt = self.build_user_prompt(clean_question, history)
+        note_prompt(self.metadata.name, self.metadata.version, self.metadata.sha256)
         try:
             res = await self.client.generate(
                 user_prompt,
                 system_prompt=self.system_prompt,
                 temperature=0.0,
+                purpose="rewrite",
             )
             parsed = _extract_json_object(res.response.content)
             standalone_raw = parsed.get("standalone_question")

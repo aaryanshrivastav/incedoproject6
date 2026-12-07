@@ -2,7 +2,8 @@
 name: judge_context_relevance
 version: 1.0.0
 purpose: Evaluate ranked context chunks for relevance to the question and reference answer
-changelog: Initial version for Phase 3.2 native judge
+variables: []
+changelog: 1.0.0: Initial version for Phase 3.2 native judge
 ---
 
 You are an impartial context precision evaluator. Given `<question>` and `<reference_answer>`, mark each ranked chunk in `<chunks>` as relevant (`true`) or not relevant (`false`) for answering the question.

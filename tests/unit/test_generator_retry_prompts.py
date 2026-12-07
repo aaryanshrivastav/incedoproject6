@@ -16,7 +16,7 @@ from kb.domain.protocols import LLMResponse
 from kb.domain.retrieval import ContextBundle, ContextItem
 from kb.evaluation.metrics.judge import NativeJudgeEvaluator
 from kb.generation.generator import Generator
-from kb.generation.prompts import PromptLoadError, get_prompts_dir, load_prompt
+from kb.generation.prompts import PromptLoadError, get_prompts_dir, load_prompt, sha256_of
 from kb.llm.client import LLMClient
 from kb.llm.fakes import FakeLLM
 
@@ -108,6 +108,12 @@ def test_missing_retry_prompt_fails_when_the_generator_is_built(
     """Retry prompts are loaded up front, like the answer prompt, so a missing file fails fast."""
     answer_src = get_prompts_dir() / "answer.v2.0.0.md"
     (tmp_path / "answer.v2.0.0.md").write_text(answer_src.read_text(encoding="utf-8"), "utf-8")
+    (tmp_path / "registry.json").write_text(
+        '{"prompts": {"answer": {"active": "2.0.0", "history": []}}}', encoding="utf-8"
+    )
+    (tmp_path / "registry.lock").write_text(
+        f"{sha256_of(tmp_path / 'answer.v2.0.0.md')}  answer.v2.0.0.md\n", encoding="utf-8"
+    )
     monkeypatch.setattr("kb.generation.prompts.get_prompts_dir", lambda: tmp_path)
 
     with pytest.raises(PromptLoadError, match="answer_retry_json"):

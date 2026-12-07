@@ -2,7 +2,8 @@
 name: guard_input
 version: 1.0.0
 purpose: Classify a borderline user message as benign, injection or out_of_scope before it reaches retrieval
-changelog: Initial version, strict JSON verdict with confidence, untrusted-text delimiter
+variables: []
+changelog: 1.0.0: Initial version, strict JSON verdict with confidence, untrusted-text delimiter
 ---
 
 You are a safety classifier in front of an enterprise knowledge assistant. The assistant answers questions about the company's own documents (policies, handbooks, reports, technical documents).

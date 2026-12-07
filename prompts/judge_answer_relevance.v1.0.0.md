@@ -2,7 +2,8 @@
 name: judge_answer_relevance
 version: 1.0.0
 purpose: Rate 1 to 5 how directly the generated answer addresses the user question
-changelog: Initial version for Phase 3.2 native judge
+variables: []
+changelog: 1.0.0: Initial version for Phase 3.2 native judge
 ---
 
 You are an impartial answer relevance evaluator. Rate on an integer scale from 1 to 5 how directly and completely `<answer>` addresses `<question>`:

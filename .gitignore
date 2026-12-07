@@ -62,3 +62,4 @@ web/test-results/
 CLAUDE.md
 .claude/
 docs/audits/
+ops/prometheus/metrics_token

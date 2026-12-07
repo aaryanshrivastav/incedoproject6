@@ -1,0 +1,44 @@
+name: Observability
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/kb/observability/**"
+      - "ops/**"
+      - "config/pricing.json"
+      - "tests/unit/test_observability_*.py"
+      - ".github/workflows/observability.yml"
+  pull_request:
+    paths:
+      - "src/kb/observability/**"
+      - "ops/**"
+      - "config/pricing.json"
+      - "tests/unit/test_observability_*.py"
+      - ".github/workflows/observability.yml"
+
+jobs:
+  observability:
+    name: Observability definitions and unit tests
+    runs-on: ubuntu-latest
+    env:
+      JWT_SECRET: ci-test-secret-key-minimum-32-chars
+      EMBEDDING_DIM: 768
+      TRACE_HASH_SALT: ci-salt
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --frozen
+      - name: Unit tests (export path, startup refusals, ops consistency)
+        run: uv run pytest -q tests/unit/test_observability_export.py tests/unit/test_observability_ops.py
+      - name: promtool check rules (pinned Prometheus release)
+        run: |
+          VERSION=2.55.1
+          if curl -fsSL "https://github.com/prometheus/prometheus/releases/download/v${VERSION}/prometheus-${VERSION}.linux-amd64.tar.gz" -o prom.tgz             && tar -xzf prom.tgz --strip-components=1 "prometheus-${VERSION}.linux-amd64/promtool"; then
+            ./promtool check rules ops/prometheus/rules.yml
+          else
+            echo "::warning::promtool could not be downloaded; rules were not checked by promtool (the YAML structure test still ran)"
+          fi

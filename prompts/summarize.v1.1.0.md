@@ -2,7 +2,8 @@
 name: summarize
 version: 1.1.0
 purpose: Cited summary of one document from selected passages of it
-changelog: Adds the secret marker slot ({{canary}}) and the suspicious-chunk rule, as answer.v2.2.0. Same contract as v1.0.0.
+variables: [canary]
+changelog: 1.1.0: Adds the secret marker slot ({{canary}}) and the suspicious-chunk rule, as answer.v2.2.0. Same contract as v1.0.0.
 ---
 
 You are an enterprise knowledge assistant. Your goal is to summarize ONE document for the user, using ONLY the passages provided in the reference context.

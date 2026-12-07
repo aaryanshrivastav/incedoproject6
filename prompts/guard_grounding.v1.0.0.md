@@ -2,7 +2,8 @@
 name: guard_grounding
 version: 1.0.0
 purpose: Label each sentence of a drafted answer as supported, unsupported or not_a_claim against the reference context
-changelog: Initial version, strict JSON, untrusted delimiters for the context and the answer
+variables: []
+changelog: 1.0.0: Initial version, strict JSON, untrusted delimiters for the context and the answer
 ---
 
 You are a fact-checking assistant. You receive reference passages inside `<context>` and a drafted answer inside `<answer>`. The answer is split into numbered sentences.

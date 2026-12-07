@@ -24,6 +24,7 @@ It runs on local models by default (Ollama and sentence-transformers), so it has
 - [Evaluation](#evaluation)
 - [Development](#development)
 - [Security](#security)
+- [Observability](#observability)
 - [Status and known limitations](#status-and-known-limitations)
 - [Documentation](#documentation)
 - [License](#license)
@@ -291,6 +292,30 @@ CI runs the deterministic tier and the gate on every push and pull request witho
 
 ---
 
+## Prompts
+
+Prompt files in `prompts/` are versioned and immutable once released; `prompts/registry.json` names the active version and `prompts/registry.lock` pins the hashes. Make a new version with `kb prompts new`, compare it on the golden set with `kb prompts compare`, and promote it with `kb prompts promote --report ...` only when the report says it is promotable. Live quality is sampled (`ONLINE_EVAL_SAMPLE_RATE`, default 0.05) and shown by `kb online-eval report --by-prompt`. See [docs/PROMPTS.md](docs/PROMPTS.md).
+
+## Observability
+
+Each query and upload produces one trace, and the API exposes Prometheus metrics. Traces go to [Langfuse Cloud](https://cloud.langfuse.com) (or a self-hosted Langfuse v3.22.0 or later) over OpenTelemetry; nothing is stored in Postgres.
+
+1. Create a Langfuse project and an API key pair (public key `pk-lf-...`, secret key `sk-lf-...`).
+2. Build the Basic auth value: `base64("pk-lf-...:sk-lf-...")`.
+3. Set, in `.env` (never commit it):
+
+```
+TRACING_ENABLED=true
+TRACE_EXPORT=otlp
+TRACE_HASH_SALT=<a long random string>
+OTEL_EXPORTER_OTLP_ENDPOINT=https://cloud.langfuse.com/api/public/otel
+OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic <base64 value>,x-langfuse-ingestion-version=4
+```
+
+The exporter appends `/v1/traces` to the endpoint. Use `https://us.cloud.langfuse.com/api/public/otel` for the US region. A response's `X-Request-ID` is its Langfuse trace ID. With `TRACE_EXPORT=none` (the default) spans stay in memory and nothing leaves the process. Traces hold the redacted question, IDs, scores, timings, guard decisions, tokens and cost, never the answer or document text (D-131).
+
+Metrics: set `METRICS_TOKEN` and scrape `GET /metrics` with `Authorization: Bearer <token>` (404 while the token is unset). Counters are per process, so run one worker per scrape target (or aggregate in Prometheus). For a local Prometheus and Grafana: put the token in `ops/prometheus/metrics_token`, then `make monitoring-up` (Grafana on port 3000, dashboard `KnowledgeHubris overview`). Alert rules are in `ops/prometheus/rules.yml`; what each alert means and what to check is in [docs/RUNBOOK-observability.md](docs/RUNBOOK-observability.md). Model prices are in `config/pricing.json`: self-hosted models cost 0, an unlisted model's cost is unknown (null) and raises the unpriced-calls alert.
+
 ## Status and known limitations
 
 | Phase | Scope | Status |
@@ -306,7 +331,7 @@ CI runs the deterministic tier and the gate on every push and pull request witho
 
 Known limitations, which will be addressed in the phases above:
 
-- **No PII redaction yet.** Questions, answers and feedback comments are stored unredacted until Phase 5.
+- **Assistant answers are not backfilled.** Questions, titles and feedback comments are stored redacted (D-090); answers stored before the output guard existed keep their old text. Phase 5 closed with two audit findings deferred by the owner (D-129): CI's test step (after Phase 6) and the held-out red-team set (after Phase 7).
 - **Guest sessions are enabled by default** (`GUEST_AUTH_ENABLED=true`) and create an isolated workspace per session. Disable them outside local development.
 - **Uploads are synchronous** and capped by `MAX_UPLOAD_BYTES` and `INGEST_TIMEOUT_SECONDS`. Large scanned PDFs take a long time. Asynchronous ingestion is planned for Phase 7.
 - **CPU-only inference is slow.** A full-context answer on a CPU-only machine can take a minute or more. On CPU, lower `CONTEXT_BUDGET_TOKENS` and `RERANK_TOP_N`, and raise `QUERY_TIMEOUT_SECONDS`; see `docs/CONFIGURATION.md`.
@@ -326,6 +351,7 @@ Known limitations, which will be addressed in the phases above:
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design, data model, retrieval and citation contracts |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every environment variable, its default and its meaning |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Recorded design decisions and their reasons |
+| [docs/RUNBOOK-observability.md](docs/RUNBOOK-observability.md) | What each alert means and what to check |
 | [docs/PHASES.md](docs/PHASES.md) | Build phases and exit criteria |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development workflow, conventions and review checklist |
 | [SECURITY.md](SECURITY.md) | Security model, limits and vulnerability reporting |

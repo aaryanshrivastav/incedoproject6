@@ -1,6 +1,7 @@
 """SQLAlchemy 2.0 ORM models for PostgreSQL knowledge repository."""
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -78,6 +80,36 @@ class UserModel(Base):
         DateTime(timezone=True), server_default=sa_text("now()"), nullable=False
     )
     last_sign_in_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("now()"), nullable=False
+    )
+
+
+class OnlineEvalScoreModel(Base):
+    """Faithfulness score of a sampled live answer (D-136). Scores and IDs only, never text."""
+
+    __tablename__ = "online_eval_scores"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ok', 'judge_failure', 'skipped')", name="ck_online_eval_scores_status"
+        ),
+        UniqueConstraint("request_id", "metric", name="uq_online_eval_scores_request_metric"),
+        Index("ix_online_eval_scores_created_at", "created_at"),
+        Index("ix_online_eval_scores_prompt_version", "prompt_version", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, server_default=sa_text("gen_random_uuid()"))
+    request_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    message_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL"), nullable=True
+    )
+    hub_id: Mapped[UUID] = mapped_column(nullable=False)
+    metric: Mapped[str] = mapped_column(String(64), nullable=False)
+    score: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    judge_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    judge_prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=sa_text("now()"), nullable=False
     )
 

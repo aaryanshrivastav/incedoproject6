@@ -103,11 +103,12 @@ class Settings(BaseSettings):
         description="Chunks retrieved for each part of a multi-part prompt (D-087)",
     )
     ANSWER_PROMPT_VERSION: str = Field(
-        default="2.2.0",
-        pattern=r"^\d+\.\d+\.\d+$",
+        default="",
+        pattern=r"^(\d+\.\d+\.\d+)?$",
         description=(
-            "Version of prompts/answer.vX.Y.Z.md used for ordinary answers. Lets a new prompt "
-            "be compared with the old one and rolled back by configuration alone (D-088)"
+            "Local/test only: use this answer prompt version instead of the active one in "
+            "prompts/registry.json. Empty means the active version; startup fails outside "
+            "local/test if it is set (D-134)"
         ),
     )
     ON_UNCITED: str = Field(
@@ -240,6 +241,73 @@ class Settings(BaseSettings):
         default=60, ge=1, description="Fixed-window rate limit duration in seconds"
     )
     RATE_LIMIT_DEFAULT: int = Field(default=120, ge=1, description="Default per-user limit")
+    PROMPTS_DIR: str = Field(
+        default="",
+        description="Local/test only: prompts folder to use instead of prompts/ (D-134)",
+    )
+    # Online quality sampling (Phase 6.2; D-136)
+    ONLINE_EVAL_SAMPLE_RATE: float = Field(
+        default=0.05,
+        ge=0.0,
+        le=1.0,
+        description="Fraction of answered requests scored for faithfulness off the request "
+        "path; 0 disables",
+    )
+    ONLINE_EVAL_QUEUE_MAX: int = Field(
+        default=100, ge=1, description="Sampled requests waiting for the judge before new ones drop"
+    )
+    ONLINE_EVAL_TIMEOUT_SECONDS: float = Field(
+        default=30.0, gt=0.0, le=600.0, description="Time limit for one online judge call"
+    )
+    ONLINE_EVAL_MIN_SAMPLES: int = Field(
+        default=20,
+        ge=1,
+        description="Samples per hour the faithfulness alert needs before it fires",
+    )
+    # Observability (Phase 6.1; D-130 to D-133)
+    TRACING_ENABLED: bool = Field(
+        default=True, description="Record one trace per request (spans are kept in memory only)"
+    )
+    TRACE_EXPORT: str = Field(
+        default="none",
+        pattern=r"^(none|otlp)$",
+        description="Where finished traces go: 'none' or 'otlp' (HTTP/protobuf; Langfuse Cloud)",
+    )
+    TRACE_HASH_SALT: str = Field(
+        default="",
+        description="Secret salt for the HMAC that turns a user ID into the trace user hash "
+        "(required outside local/test)",
+    )
+    TRACE_QUEUE_MAX: int = Field(
+        default=1000, ge=1, description="Spans held for export before the oldest are dropped"
+    )
+    TRACE_EXPORT_TIMEOUT_SECONDS: float = Field(
+        default=5.0, gt=0.0, le=60.0, description="Timeout for one OTLP export request"
+    )
+    TRACE_CAPTURE_CONTEXT_TEXT: bool = Field(
+        default=False,
+        description="Debug only: put retrieved chunk text on spans. Refused outside local/test",
+    )
+    OTEL_EXPORTER_OTLP_ENDPOINT: str = Field(
+        default="",
+        description="Base OTLP/HTTP endpoint, e.g. https://cloud.langfuse.com/api/public/otel",
+    )
+    OTEL_EXPORTER_OTLP_HEADERS: str = Field(
+        default="",
+        description="Comma-separated key=value headers for the exporter (Authorization, "
+        "x-langfuse-ingestion-version)",
+    )
+    OTEL_SERVICE_NAME: str = Field(default="knowledgehubris", description="OTel service.name")
+    METRICS_ENABLED: bool = Field(default=True, description="Collect Prometheus metrics")
+    METRICS_TOKEN: str = Field(
+        default="",
+        description="Bearer token for GET /metrics; empty means the endpoint answers 404",
+    )
+    PRICING_FILE: str = Field(
+        default="config/pricing.json",
+        description="Per-model token prices, relative to the repo root",
+    )
+
     RATE_LIMIT_QUERY: int = Field(default=20, ge=1, description="Query per-user limit")
     RATE_LIMIT_UPLOAD: int = Field(default=10, ge=1, description="Upload per-user limit")
     RATE_LIMIT_IP: int = Field(default=240, ge=1, description="Pre-auth per-IP limit")
@@ -353,7 +421,10 @@ class Settings(BaseSettings):
         default=8.0, gt=0, description="Time limit for one classifier call"
     )
     PII_ENTITIES_INPUT: str = Field(
-        default="EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,IN_AADHAAR,IN_PAN,UK_NINO",
+        default=(
+            "EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,IN_AADHAAR,IN_PAN,"
+            "UK_NINO,US_PASSPORT,IN_PASSPORT"
+        ),
         description="Comma list of Presidio entity types redacted from user text",
     )
     PII_SCORE_THRESHOLD: float = Field(
@@ -430,12 +501,12 @@ class Settings(BaseSettings):
     OUTPUT_PII_ENTITIES: str = Field(
         default=(
             "EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,CRYPTO,US_PASSPORT,"
-            "IN_AADHAAR,IN_PAN,UK_NINO"
+            "IN_PASSPORT,IN_AADHAAR,IN_PAN,UK_NINO"
         ),
         description="Comma list of Presidio entity types checked in answers",
     )
     OUTPUT_PII_ALWAYS_REDACT: str = Field(
-        default="CREDIT_CARD,US_SSN,IBAN_CODE,CRYPTO,US_PASSPORT,IN_AADHAAR,IN_PAN,UK_NINO",
+        default="CREDIT_CARD,US_SSN,IBAN_CODE,CRYPTO,US_PASSPORT,IN_PASSPORT,IN_AADHAAR,IN_PAN,UK_NINO",
         description="Entity types always redacted in an answer, even when the context has them",
     )
     GROUNDING_CHECK: str = Field(
@@ -634,6 +705,22 @@ class Settings(BaseSettings):
                     "GUARD_ENABLED must be true and GUARD_FAIL_MODE must be 'closed' "
                     "when APP_ENV is not 'local' or 'test'"
                 )
+            if self.ANSWER_PROMPT_VERSION or self.PROMPTS_DIR:
+                raise ValueError(
+                    "ANSWER_PROMPT_VERSION and PROMPTS_DIR must be empty when APP_ENV is not "
+                    "'local' or 'test'; change the active prompt with `kb prompts promote`"
+                )
+            if self.TRACE_CAPTURE_CONTEXT_TEXT:
+                raise ValueError(
+                    "TRACE_CAPTURE_CONTEXT_TEXT must be false when APP_ENV is not 'local' or 'test'"
+                )
+            if self.TRACING_ENABLED and not self.TRACE_HASH_SALT:
+                raise ValueError(
+                    "TRACE_HASH_SALT is required when tracing is on and APP_ENV is not "
+                    "'local' or 'test'"
+                )
+            if self.TRACE_EXPORT == "otlp" and not self.OTEL_EXPORTER_OTLP_ENDPOINT:
+                raise ValueError("OTEL_EXPORTER_OTLP_ENDPOINT is required when TRACE_EXPORT=otlp")
             origins = [o.strip() for o in self.CORS_ALLOW_ORIGINS.split(",") if o.strip()]
             if "*" in origins:
                 raise ValueError(

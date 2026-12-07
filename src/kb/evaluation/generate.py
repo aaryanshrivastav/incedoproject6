@@ -248,7 +248,7 @@ async def from_chunks_llm(
     rng = random.Random(seed)
     sampled = rng.sample(list(rows), k=min(n, len(rows)))
 
-    _, system_prompt = load_prompt("golden_generate", "1.0.0")
+    _, system_prompt = load_prompt("golden_generate")
     results: list[GoldenItem] = []
 
     for idx, (chunk_text, source_uri, hub_name) in enumerate(sampled, start=1):
@@ -260,7 +260,9 @@ async def from_chunks_llm(
             f"<chunk>\n{safe_chunk}\n</chunk>\n\n"
             "Generate one factual JSON item grounded strictly in the chunk above."
         )
-        res = await llm_client.generate(user_prompt, system_prompt=system_prompt, temperature=0.0)
+        res = await llm_client.generate(
+            user_prompt, system_prompt=system_prompt, temperature=0.0, purpose="judge"
+        )
         try:
             parsed = parse_model_output(res.response.content)
         except Exception:

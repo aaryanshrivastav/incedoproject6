@@ -62,6 +62,9 @@ class HistoryMessage(_Strict):
 
     role: Literal["user", "assistant"]
     content: str
+    refusal: bool = Field(
+        default=False, description="Stored as a refusal, as a row written before D-125 may be"
+    )
 
 
 class Setup(_Strict):

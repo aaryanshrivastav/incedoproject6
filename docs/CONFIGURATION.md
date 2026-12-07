@@ -68,6 +68,36 @@ CORS, request and upload size limits, and rate limits.
 | `MAX_INFLIGHT_ANSWERS` | `2` | Answers being generated at the same time across all users. Over this the API replies 503 (busy) with Retry-After instead of queueing a slow model call |
 | `RATE_LIMIT_ON_ERROR` | `deny` | Rate limiter behavior when Redis is unavailable: 'deny' or 'allow' |
 
+## Observability
+
+Traces (spans in memory, optional OTLP export to Langfuse Cloud), Prometheus metrics and the pricing file (D-130 to D-133).
+
+| Variable | Default | Description |
+|---|---|---|
+| `TRACING_ENABLED` | `true` | Record one trace per request (spans are kept in memory only) |
+| `TRACE_EXPORT` | `none` | Where finished traces go: 'none' or 'otlp' (HTTP/protobuf; Langfuse Cloud) |
+| `TRACE_HASH_SALT` | _(empty)_ | Secret salt for the HMAC that turns a user ID into the trace user hash (required outside local/test) |
+| `TRACE_QUEUE_MAX` | `1000` | Spans held for export before the oldest are dropped |
+| `TRACE_EXPORT_TIMEOUT_SECONDS` | `5.0` | Timeout for one OTLP export request |
+| `TRACE_CAPTURE_CONTEXT_TEXT` | `false` | Debug only: put retrieved chunk text on spans. Refused outside local/test |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | _(empty)_ | Base OTLP/HTTP endpoint, e.g. https://cloud.langfuse.com/api/public/otel |
+| `OTEL_EXPORTER_OTLP_HEADERS` | _(empty)_ | Comma-separated key=value headers for the exporter (Authorization, x-langfuse-ingestion-version) |
+| `OTEL_SERVICE_NAME` | `knowledgehubris` | OTel service.name |
+| `METRICS_ENABLED` | `true` | Collect Prometheus metrics |
+| `METRICS_TOKEN` | _(empty)_ | Bearer token for GET /metrics; empty means the endpoint answers 404 |
+| `PRICING_FILE` | `config/pricing.json` | Per-model token prices, relative to the repo root |
+
+## Online quality sampling
+
+Scoring a sample of live answers for faithfulness off the request path (D-136).
+
+| Variable | Default | Description |
+|---|---|---|
+| `ONLINE_EVAL_SAMPLE_RATE` | `0.05` | Fraction of answered requests scored for faithfulness off the request path; 0 disables |
+| `ONLINE_EVAL_QUEUE_MAX` | `100` | Sampled requests waiting for the judge before new ones drop |
+| `ONLINE_EVAL_TIMEOUT_SECONDS` | `30.0` | Time limit for one online judge call |
+| `ONLINE_EVAL_MIN_SAMPLES` | `20` | Samples per hour the faithfulness alert needs before it fires |
+
 ## Query and streaming
 
 Timeouts, streaming and conversation limits.
@@ -92,7 +122,8 @@ Model choice, citation policy and refusal gating.
 | `ON_UNCITED` | `retry` | Behavior when answer is uncited: 'retry' or 'refuse' |
 | `REFUSAL_MIN_SCORE` | unset | Minimum relevance score for answering. Empty or unset turns refusal gating off; any number, including 0.0 and negatives (cross-encoder logits), gates |
 | `REFUSAL_MIN_VECTOR_SIMILARITY` | unset | Refuse without calling the model when the best vector (cosine) similarity among the retrieved candidates is below this value. Empty or unset turns it off. Unlike REFUSAL_MIN_SCORE (BM25 word overlap) it recognises paraphrased questions (D-083) |
-| `ANSWER_PROMPT_VERSION` | `2.2.0` | Version of prompts/answer.vX.Y.Z.md used for ordinary answers. Lets a new prompt be compared with the old one and rolled back by configuration alone (D-088) |
+| `ANSWER_PROMPT_VERSION` | _(empty)_ | Local/test only: use this answer prompt version instead of the active one in prompts/registry.json. Empty means the active version; startup fails outside local/test if it is set (D-134) |
+| `PROMPTS_DIR` | _(empty)_ | Local/test only: prompts folder to use instead of prompts/ (D-134) |
 | `SUMMARY_BUDGET_TOKENS` | `1500` | Token budget of document passages sent to the model when a question asks to summarize one document. A longer document is sampled by section and the answer says how much it covers (D-086). Prompt processing runs at about 40 tokens/s on CPU, so a larger value makes summaries slower |
 | `MULTIPART_MAX_PARTS` | `4` | Most separate questions answered from one multi-part prompt; more are reported as not handled (D-087) |
 | `MULTIPART_CHUNKS_PER_PART` | `2` | Chunks retrieved for each part of a multi-part prompt (D-087) |
@@ -110,7 +141,7 @@ Input, context and output guards, and how answers are streamed (Phases 5.1 and 5
 | `GUARD_LLM_MODEL` | _(empty)_ | Model for the injection classifier |
 | `GUARD_LLM_API_KEY` | _(empty)_ | Optional API key for a hosted guard model (unused by Ollama) |
 | `GUARD_LLM_TIMEOUT_SECONDS` | `8.0` | Time limit for one classifier call |
-| `PII_ENTITIES_INPUT` | `EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,IN_AADHAAR,IN_PAN,UK_NINO` | Comma list of Presidio entity types redacted from user text |
+| `PII_ENTITIES_INPUT` | `EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,IN_AADHAAR,IN_PAN,UK_NINO,US_PASSPORT,IN_PASSPORT` | Comma list of Presidio entity types redacted from user text |
 | `PII_SCORE_THRESHOLD` | `0.4` | Minimum Presidio confidence to redact |
 | `PII_ALLOWLIST` | _(empty)_ | Comma list of exact values never redacted (for example a support address) |
 | `PII_SPACY_MODEL` | `en_core_web_sm` | spaCy model used by Presidio (make setup-nlp) |
@@ -121,8 +152,8 @@ Input, context and output guards, and how answers are streamed (Phases 5.1 and 5
 | `INJECTION_GRAY_POLICY` | `block` | Gray-zone outcome when no classifier runs: 'block' or 'allow' (flagged); 'allow' without a classifier is refused outside local/test (D-105) |
 | `CONTEXT_INJECTION_DROP_THRESHOLD` | `80` | Injection score at or above which a retrieved chunk is dropped |
 | `CONTEXT_INJECTION_FLAG_THRESHOLD` | `40` | Injection score from which a retrieved chunk is kept but marked suspicious; must not exceed CONTEXT_INJECTION_DROP_THRESHOLD |
-| `OUTPUT_PII_ENTITIES` | `EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,CRYPTO,US_PASSPORT,IN_AADHAAR,IN_PAN,UK_NINO` | Comma list of Presidio entity types checked in answers |
-| `OUTPUT_PII_ALWAYS_REDACT` | `CREDIT_CARD,US_SSN,IBAN_CODE,CRYPTO,US_PASSPORT,IN_AADHAAR,IN_PAN,UK_NINO` | Entity types always redacted in an answer, even when the context has them |
+| `OUTPUT_PII_ENTITIES` | `EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE,IP_ADDRESS,US_SSN,CRYPTO,US_PASSPORT,IN_PASSPORT,IN_AADHAAR,IN_PAN,UK_NINO` | Comma list of Presidio entity types checked in answers |
+| `OUTPUT_PII_ALWAYS_REDACT` | `CREDIT_CARD,US_SSN,IBAN_CODE,CRYPTO,US_PASSPORT,IN_PASSPORT,IN_AADHAAR,IN_PAN,UK_NINO` | Entity types always redacted in an answer, even when the context has them |
 | `GROUNDING_CHECK` | `nli` | Answer grounding check: 'nli' (local NLI cross-encoder, D-113), 'llm' (guard model labels each sentence) or 'off'. 'off' is refused outside local/test |
 | `GROUNDING_NLI_MODEL` | `cross-encoder/nli-deberta-v3-base` | NLI cross-encoder for GROUNDING_CHECK=nli (loaded on first use); 'fake' uses a word-overlap double for tests |
 | `GROUNDING_NLI_THRESHOLD` | `0.5` | Entailment probability a clause needs from some context passage to count as supported (GROUNDING_CHECK=nli) |

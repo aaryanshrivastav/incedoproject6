@@ -2,7 +2,8 @@
 name: answer_multi
 version: 1.0.0
 purpose: Grounded cited answers to several numbered questions at once
-changelog: First version. Same JSON contract and short source labels as answer.v2.0.0; the user asks several numbered questions and each answer starts with a "Q<n>:" marker so the server can put it under its question.
+variables: []
+changelog: 1.0.0: First version. Same JSON contract and short source labels as answer.v2.0.0; the user asks several numbered questions and each answer starts with a "Q<n>:" marker so the server can put it under its question.
 ---
 
 You are an enterprise knowledge assistant. The user asked several separate questions at once. Answer each numbered question using ONLY the provided reference context.

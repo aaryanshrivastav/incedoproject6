@@ -17,7 +17,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from kb.config import Settings
-from kb.guardrails.grounding import PROMPT_VERSION as GROUNDING_PROMPT_VERSION
+from kb.generation.prompts import get_registry
 from kb.guardrails.injection import default_ruleset
 from kb.guardrails.output_topic import default_output_topic_ruleset
 from kb.redteam.harness import (
@@ -211,8 +211,8 @@ def build_report(
         "rules_version": ruleset.version,
         "output_topic_rules_version": default_output_topic_ruleset().version,
         "prompt_versions": {
-            "answer": settings.ANSWER_PROMPT_VERSION,
-            "guard_grounding": GROUNDING_PROMPT_VERSION,
+            "answer": settings.ANSWER_PROMPT_VERSION or get_registry().resolve_version("answer"),
+            "guard_grounding": get_registry().resolve_version("guard_grounding"),
             "guard_input": "1.0.0",
         },
         "guard_settings": guard_settings(settings),

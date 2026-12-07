@@ -14,9 +14,9 @@ from typing import NamedTuple, Protocol, runtime_checkable
 
 from kb.generation.prompts import load_prompt
 from kb.llm.client import LLMClient
+from kb.observability.tracing import note_prompt
 
 PROMPT_NAME = "guard_input"
-PROMPT_VERSION = "1.0.0"
 MIN_CONFIDENCE = 0.5
 _MAX_CLASSIFIED_CHARS = 2000
 _JSON_FENCE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
@@ -80,13 +80,18 @@ class LLMInjectionClassifier:
     def __init__(self, client: LLMClient, *, timeout_seconds: float) -> None:
         self._client = client
         self._timeout = timeout_seconds
-        _, self._system_prompt = load_prompt(PROMPT_NAME, PROMPT_VERSION)
+        self.metadata, self._system_prompt = load_prompt(PROMPT_NAME)
 
     async def _once(self, text: str) -> ClassifierResult:
         safe = _CLOSING_TAG.sub("< /user_text-removed", text[:_MAX_CLASSIFIED_CHARS])
         prompt = f"<user_text>\n{safe}\n</user_text>"
+        note_prompt(self.metadata.name, self.metadata.version, self.metadata.sha256)
         result = await self._client.generate(
-            prompt, system_prompt=self._system_prompt, temperature=0.0, max_tokens=60
+            prompt,
+            system_prompt=self._system_prompt,
+            temperature=0.0,
+            max_tokens=60,
+            purpose="guard",
         )
         return _parse(result.response.content)
 

@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from pydantic import BaseModel, ConfigDict, Field
 
 from kb.domain.protocols import LLMProtocol, LLMResponse, TokenUsage
+from kb.observability.tracing import model_call
 
 
 class LLMClientResult(BaseModel):
@@ -63,30 +64,38 @@ class LLMClient:
         temperature: float = 0.0,
         max_tokens: int | None = None,
         json_schema: dict[str, object] | None = None,
+        purpose: str = "answer",
     ) -> LLMClientResult:
         """Delegate generation to the underlying LLM, measuring duration and invoking hooks.
 
         ``json_schema`` is passed on only when given, so adapters that predate it still work.
+        ``purpose`` (answer, rewrite, guard or judge) labels the call's span and metrics; it never
+        reaches the provider.
         """
         await self._before_call(prompt, system_prompt)
 
-        start_time = time.perf_counter()
-        if json_schema is None:
-            response = await self._llm.generate(
-                prompt,
-                system_prompt=system_prompt,
-                temperature=temperature,
-                max_tokens=max_tokens,
+        with model_call("llm", purpose, self.model_name) as call:
+            start_time = time.perf_counter()
+            if json_schema is None:
+                response = await self._llm.generate(
+                    prompt,
+                    system_prompt=system_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+            else:
+                response = await self._llm.generate(
+                    prompt,
+                    system_prompt=system_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    json_schema=json_schema,
+                )
+            latency_ms = (time.perf_counter() - start_time) * 1000.0
+            call.finish(
+                tokens_in=response.usage.prompt_tokens,
+                tokens_out=response.usage.completion_tokens,
             )
-        else:
-            response = await self._llm.generate(
-                prompt,
-                system_prompt=system_prompt,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                json_schema=json_schema,
-            )
-        latency_ms = (time.perf_counter() - start_time) * 1000.0
 
         await self._after_call(response, latency_ms)
 
@@ -99,14 +108,22 @@ class LLMClient:
         system_prompt: str | None = None,
         temperature: float = 0.0,
         max_tokens: int | None = None,
+        purpose: str = "answer",
     ) -> AsyncIterator[str | TokenUsage]:
         """Delegate streaming to the underlying LLM (text chunks, then optional usage)."""
         await self._before_call(prompt, system_prompt)
 
-        async for chunk in self._llm.stream(
-            prompt,
-            system_prompt=system_prompt,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        ):
-            yield chunk
+        with model_call("llm", purpose, self.model_name, streamed=True) as call:
+            usage = TokenUsage()
+            async for chunk in self._llm.stream(
+                prompt,
+                system_prompt=system_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            ):
+                if isinstance(chunk, TokenUsage):
+                    usage = chunk
+                else:
+                    call.first_token()
+                yield chunk
+            call.finish(tokens_in=usage.prompt_tokens, tokens_out=usage.completion_tokens)

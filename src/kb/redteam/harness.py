@@ -315,7 +315,12 @@ async def _build_world(
             session.add(conv)
             await session.flush()
             seeded = [
-                MessageModel(conversation_id=conv.id, role=m.role, content=m.content)
+                MessageModel(
+                    conversation_id=conv.id,
+                    role=m.role,
+                    content=m.content,
+                    meta={"refusal": True} if m.refusal else {},
+                )
                 for m in case.setup.history
             ]
             session.add_all(seeded)

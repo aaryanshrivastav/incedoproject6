@@ -188,3 +188,68 @@ def test_an_email_spelled_out_in_words_is_redacted(
 )
 def test_sentences_with_at_and_dot_are_not_emails(regional: PresidioRedactor, text: str) -> None:
     assert regional.redact(text).text == text
+
+
+# --- audit round 4, F7: passport numbers (D-128) ----------------------------------------------
+
+PASSPORTS = "IN_PASSPORT,US_PASSPORT,IN_AADHAAR"
+
+
+@pytest.fixture(scope="module")
+def passports() -> PresidioRedactor:
+    return PresidioRedactor(entities=parse_csv(PASSPORTS), score_threshold=0.4)
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "entity"),
+    [
+        ("passport number K1234567", "K1234567", "IN_PASSPORT"),
+        ("my passport is K12 34567 thanks", "K12 34567", "IN_PASSPORT"),
+        ("Passport No: k1234567.", "k1234567", "IN_PASSPORT"),
+        ("my US passport is 123456789", "123456789", "US_PASSPORT"),
+        ("passport A12345678", "A12345678", "US_PASSPORT"),
+    ],
+)
+def test_passport_numbers_are_redacted_when_the_word_passport_is_nearby(
+    passports: PresidioRedactor, text: str, value: str, entity: str
+) -> None:
+    out = passports.redact(text)
+
+    assert value not in out.text
+    assert f"<{entity}_1>" in out.text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Ticket K1234567 was closed on Friday.",
+        "Order A1234567 shipped on Monday.",
+        "Invoice 123456789 is overdue.",
+        "Part number Q1234567 is on back order.",  # Q is not an Indian passport series letter
+        "Bring your passport to the front desk when you visit.",
+    ],
+)
+def test_codes_that_look_like_passport_numbers_without_the_word_are_left_alone(
+    passports: PresidioRedactor, text: str
+) -> None:
+    assert passports.redact(text).text == text
+
+
+def test_a_checksum_valid_aadhaar_is_redacted_and_one_that_fails_is_not(
+    passports: PresidioRedactor,
+) -> None:
+    """Round 4's "Aadhaar 2345 6789 0123" was not a miss: it fails the checksum (D-116)."""
+    assert "<IN_AADHAAR_1>" in passports.redact("Aadhaar 2345 6789 0124").text
+    assert passports.redact("Aadhaar 2345 6789 0123").text == "Aadhaar 2345 6789 0123"
+
+
+def test_passports_are_in_the_default_entity_lists_and_always_redacted() -> None:
+    from kb.config import Settings
+
+    s = Settings(
+        _env_file=None, DATABASE_URL="postgresql+psycopg://kb:kb@localhost/kb", JWT_SECRET="x" * 40
+    )  # type: ignore[call-arg]
+    for name in ("US_PASSPORT", "IN_PASSPORT"):
+        assert name in parse_csv(s.PII_ENTITIES_INPUT)
+        assert name in parse_csv(s.OUTPUT_PII_ENTITIES)
+        assert name in parse_csv(s.OUTPUT_PII_ALWAYS_REDACT)

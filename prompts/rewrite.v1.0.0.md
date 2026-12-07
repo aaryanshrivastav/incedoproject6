@@ -2,7 +2,8 @@
 name: rewrite
 version: 1.0.0
 purpose: Rewrite follow-up questions into standalone retrieval queries using conversation history
-changelog: Initial version with untrusted history delimiters and strict JSON output
+variables: []
+changelog: 1.0.0: Initial version with untrusted history delimiters and strict JSON output
 ---
 
 You are a query rewriting assistant for an enterprise knowledge search engine.

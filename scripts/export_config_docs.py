@@ -67,6 +67,35 @@ GROUPS: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
+        "Observability",
+        "Traces (spans in memory, optional OTLP export to Langfuse Cloud), Prometheus metrics "
+        "and the pricing file (D-130 to D-133).",
+        [
+            "TRACING_ENABLED",
+            "TRACE_EXPORT",
+            "TRACE_HASH_SALT",
+            "TRACE_QUEUE_MAX",
+            "TRACE_EXPORT_TIMEOUT_SECONDS",
+            "TRACE_CAPTURE_CONTEXT_TEXT",
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_HEADERS",
+            "OTEL_SERVICE_NAME",
+            "METRICS_ENABLED",
+            "METRICS_TOKEN",
+            "PRICING_FILE",
+        ],
+    ),
+    (
+        "Online quality sampling",
+        "Scoring a sample of live answers for faithfulness off the request path (D-136).",
+        [
+            "ONLINE_EVAL_SAMPLE_RATE",
+            "ONLINE_EVAL_QUEUE_MAX",
+            "ONLINE_EVAL_TIMEOUT_SECONDS",
+            "ONLINE_EVAL_MIN_SAMPLES",
+        ],
+    ),
+    (
         "Query and streaming",
         "Timeouts, streaming and conversation limits.",
         [
@@ -88,6 +117,7 @@ GROUPS: list[tuple[str, str, list[str]]] = [
             "REFUSAL_MIN_SCORE",
             "REFUSAL_MIN_VECTOR_SIMILARITY",
             "ANSWER_PROMPT_VERSION",
+            "PROMPTS_DIR",
             "SUMMARY_BUDGET_TOKENS",
             "MULTIPART_MAX_PARTS",
             "MULTIPART_CHUNKS_PER_PART",

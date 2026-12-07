@@ -28,6 +28,7 @@ from kb.db.models import ConversationModel, MessageModel
 from kb.db.repositories import ConversationRepository, FeedbackRepository
 from kb.domain.answers import GuardrailAction, RefusalReason
 from kb.guardrails.input_guard import GUARD_PROMPT_VERSION, InputGuard
+from kb.observability import metrics as obs_metrics
 
 router = APIRouter(
     prefix="/v1",
@@ -274,6 +275,7 @@ async def submit_feedback(
     comment = guard.screen_for_storage(body.comment) if body.comment else body.comment
     fb = await fb_repo.upsert(msg.id, auth.user_id, rating_int, comment)
     await session.commit()
+    obs_metrics.feedback(rating_int)
 
     return FeedbackResponse(
         message_id=msg.id,

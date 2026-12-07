@@ -3,6 +3,7 @@
 from contextvars import ContextVar
 
 from kb.domain.retrieval import AccessContext, ScoredChunk
+from kb.observability.tracing import span
 from kb.retrieval.hybrid import HybridRetriever
 from kb.retrieval.rerank import RerankStage
 
@@ -42,12 +43,21 @@ class Retriever:
             List of ScoredChunk candidates sorted by final relevance score.
         """
         # 1. Fetch candidate chunks from vector and full-text search fused by RRF
-        candidates = await self.hybrid_retriever.retrieve(query, access)
+        with span("retrieve") as retrieve_span:
+            candidates = await self.hybrid_retriever.retrieve(query, access)
+            retrieve_span.set(candidates=len(candidates))
         sims = [c.vector_similarity for c in candidates if c.vector_similarity is not None]
         _top_vector_similarity.set(max(sims) if sims else None)
 
         # 2. Score and reorder candidates via reranking stage
-        return await self.rerank_stage.rerank(query, candidates)
+        with span("rerank") as rerank_span:
+            reranked = await self.rerank_stage.rerank(query, candidates)
+            rerank_span.set(
+                items=len(candidates),
+                candidates=len(reranked),
+                reranker=str(getattr(self.rerank_stage.reranker, "model_name", "unknown")),
+            )
+        return reranked
 
     async def retrieve_with_signal(
         self,

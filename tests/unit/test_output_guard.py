@@ -10,6 +10,7 @@ from kb.domain.answers import AnswerResult, GuardrailAction, RefusalReason
 from kb.domain.protocols import LLMResponse
 from kb.domain.retrieval import ContextBundle, ContextItem
 from kb.generation.citations import resolve_citations
+from kb.generation.refusal_messages import MODEL_DECLINED_MESSAGE
 from kb.guardrails.canary import get_canary
 from kb.guardrails.grounding import (
     GroundingChecker,
@@ -455,10 +456,10 @@ async def test_the_default_moderator_lets_answers_through() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_refusal_passes_through_untouched() -> None:
+async def test_a_refusal_with_a_fixed_server_message_passes_through_untouched() -> None:
     bundle = _bundle("Twenty days.")
     refusal = AnswerResult(
-        answer="Not in the documents.",
+        answer=MODEL_DECLINED_MESSAGE,
         refusal=True,
         refusal_reason=RefusalReason.no_context,
         prompt_version="2.2.0",

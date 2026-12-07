@@ -17,8 +17,14 @@ from kb.generation.citations import (
 )
 from kb.generation.context_prompt import build_label_map, render_context
 from kb.generation.prompts import load_prompt
+from kb.generation.refusal_messages import (
+    INVALID_OUTPUT_MESSAGE,
+    MODEL_DECLINED_MESSAGE,
+    UNCITED_MESSAGE,
+)
 from kb.generation.stream import AnswerStreamExtractor
 from kb.llm.client import LLMClient
+from kb.observability.tracing import note_prompt, span
 
 logger = logging.getLogger(__name__)
 
@@ -42,12 +48,9 @@ def _declared_citations(parsed: dict[str, Any]) -> list[str]:
     return []
 
 
-INVALID_OUTPUT_MESSAGE = "Failed to generate a valid structured response."
-UNCITED_MESSAGE = "Refused: insufficient citation grounding in reference documents."
-
 # Retry instructions are versioned prompt files (I9, D-066). Each is appended to the user prompt.
-JSON_RETRY_PROMPT = ("answer_retry_json", "1.0.0")
-UNCITED_RETRY_PROMPT = ("answer_retry_uncited", "1.0.0")
+JSON_RETRY_PROMPT = "answer_retry_json"
+UNCITED_RETRY_PROMPT = "answer_retry_uncited"
 
 
 @dataclass(frozen=True)
@@ -74,21 +77,22 @@ class Generator:
         self,
         client: LLMClient,
         prompt_name: str = "answer",
-        prompt_version: str = "2.0.0",
+        prompt_version: str | None = None,
         on_uncited: str = "retry",
         snippet_max_chars: int = 240,
     ) -> None:
         """Initialize generator with LLM client, prompt specs, and validation policies."""
         self.client = client
         self.prompt_name = prompt_name
-        self.prompt_version = prompt_version
         self.on_uncited = on_uncited.lower()
         self.snippet_max_chars = snippet_max_chars
 
         # Pre-load prompt templates to fail fast if any is missing
+        # None means the registry's active version (or an in-memory eval override, D-134).
         self.metadata, self.system_prompt = load_prompt(prompt_name, prompt_version)
-        _, self._json_retry_prompt = load_prompt(*JSON_RETRY_PROMPT)
-        _, self._uncited_retry_prompt = load_prompt(*UNCITED_RETRY_PROMPT)
+        self.prompt_version = self.metadata.version
+        _, self._json_retry_prompt = load_prompt(JSON_RETRY_PROMPT)
+        _, self._uncited_retry_prompt = load_prompt(UNCITED_RETRY_PROMPT)
 
     async def _parse_or_retry(self, raw_content: str, user_prompt: str) -> _ParseOutcome:
         """Parse a model reply as JSON; if it is not valid, ask once more and parse that.
@@ -188,6 +192,7 @@ class Generator:
         context_ids = _context_ids(bundle)
         context_block = render_context(bundle)
         user_prompt = f"{context_block}\n\nUser Question:\n{question}"
+        note_prompt(self.metadata.name, self.metadata.version, self.metadata.sha256)
 
         total_prompt_tokens = 0
         total_completion_tokens = 0
@@ -235,6 +240,7 @@ class Generator:
         context_ids = _context_ids(bundle)
         context_block = render_context(bundle)
         user_prompt = f"{context_block}\n\nUser Question:\n{question}"
+        note_prompt(self.metadata.name, self.metadata.version, self.metadata.sha256)
         model_name = self.client.model_name
 
         extractor = AnswerStreamExtractor()
@@ -307,10 +313,10 @@ class Generator:
 
         # 3. Check for model-declared refusal
         if parsed.get("refusal") is True:
-            refusal_msg = str(parsed.get("answer") or "The model could not answer from context.")
+            # The model's own text is untrusted and never shown or stored (D-125).
             return self.build_refusal(
                 RefusalReason.model_declined,
-                refusal_msg,
+                MODEL_DECLINED_MESSAGE,
                 model=model_name,
                 context_chunk_ids=context_ids,
                 prompt_tokens=total_prompt_tokens,
@@ -320,9 +326,10 @@ class Generator:
         # 4. Extract and validate citations
         raw_answer = str(parsed.get("answer") or "")
         raw_citations = _declared_citations(parsed)
-        sanitized_answer, valid_ids, invalid_ids = extract_and_validate_citations(
-            raw_answer, raw_citations, label_map
-        )
+        with span("citations"):
+            sanitized_answer, valid_ids, invalid_ids = extract_and_validate_citations(
+                raw_answer, raw_citations, label_map
+            )
 
         # 5. Handle non-refusal with zero valid citations
         if not valid_ids:
@@ -341,7 +348,7 @@ class Generator:
                     if retry_parsed.get("refusal") is True:
                         return self.build_refusal(
                             RefusalReason.model_declined,
-                            str(retry_parsed.get("answer") or "Refused after retry."),
+                            MODEL_DECLINED_MESSAGE,
                             model=model_name,
                             context_chunk_ids=context_ids,
                             prompt_tokens=total_prompt_tokens,
@@ -369,7 +376,8 @@ class Generator:
                 )
 
         # 6. Resolve citations to stored chunk text
-        citations = resolve_citations(valid_ids, bundle, max_chars=self.snippet_max_chars)
+        with span("citations"):
+            citations = resolve_citations(valid_ids, bundle, max_chars=self.snippet_max_chars)
 
         return AnswerResult(
             answer=sanitized_answer,

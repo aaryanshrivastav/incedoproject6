@@ -159,11 +159,17 @@ UK_NINO_BASE_SCORE = 0.3
 # Presidio compares context one word at a time, so the stock phrases ("national insurance",
 # "ni number") never match; single words do.
 NINO_CONTEXT = ("insurance", "nino", "ni")
+# An Indian passport number is one letter (not Q, X or Z) and seven digits. A bare shape matches
+# ticket, order and part codes, so, like the NINO, it needs "passport" nearby (the context adds
+# 0.35) to pass 0.4 (audit round 4, F7; D-128).
+IN_PASSPORT = r"\b[A-PR-WY][1-9]\d\s?\d{4}[1-9]\b"
+IN_PASSPORT_BASE_SCORE = 0.3
+IN_PASSPORT_CONTEXT = ("passport",)
 
 
 def _extra_recognizers() -> list[Any]:
-    """Recognizers Presidio ships but does not load for English, internal e-mail (D-116) and
-    e-mail spelled out in words (D-120).
+    """Recognizers Presidio ships but does not load for English, internal e-mail (D-116),
+    e-mail spelled out in words (D-120) and Indian passport numbers (D-128).
 
     Aadhaar keeps Presidio's checksum validation (a number that fails it is not an Aadhaar);
     PAN keeps its context-weighted patterns.
@@ -190,6 +196,12 @@ def _extra_recognizers() -> list[Any]:
             supported_entity="EMAIL_ADDRESS",
             name="SpelledEmailRecognizer",
             patterns=[Pattern("e-mail spelled out", SPELLED_EMAIL, 0.6)],
+        ),
+        PatternRecognizer(
+            supported_entity="IN_PASSPORT",
+            name="InPassportRecognizer",
+            patterns=[Pattern("Indian passport", IN_PASSPORT, IN_PASSPORT_BASE_SCORE)],
+            context=list(IN_PASSPORT_CONTEXT),
         ),
     ]
 

@@ -13,6 +13,7 @@ from kb.config import get_settings
 from kb.db.models import ChunkModel, DocumentModel
 from kb.domain.protocols import EmbedderProtocol
 from kb.domain.retrieval import AccessContext, RetrievalConfig, RetrievalError, RetrievedChunk
+from kb.observability.tracing import span
 from kb.retrieval.filters import eligible_chunk_conditions
 
 logger = logging.getLogger(__name__)
@@ -106,7 +107,8 @@ class HybridRetriever:
         # 1. Embed query and validate dimension
         settings = get_settings()
         expected_dim = settings.EMBEDDING_DIM
-        query_vector = await self.embedder.embed_query(query)
+        with span("embed_query"):
+            query_vector = await self.embedder.embed_query(query)
         if len(query_vector) != expected_dim:
             raise RetrievalError(
                 f"Query vector dimension {len(query_vector)} does not match expected "

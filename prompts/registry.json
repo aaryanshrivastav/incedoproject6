@@ -1,0 +1,187 @@
+{
+  "prompts": {
+    "answer": {
+      "active": "2.2.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "2.2.0"
+        }
+      ]
+    },
+    "answer_multi": {
+      "active": "1.1.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.1.0"
+        }
+      ]
+    },
+    "answer_retry_json": {
+      "active": "1.0.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.0.0"
+        }
+      ]
+    },
+    "answer_retry_uncited": {
+      "active": "1.0.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.0.0"
+        }
+      ]
+    },
+    "golden_generate": {
+      "active": "1.0.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.0.0"
+        }
+      ]
+    },
+    "guard_grounding": {
+      "active": "1.1.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.1.0"
+        }
+      ]
+    },
+    "guard_input": {
+      "active": "1.0.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.0.0"
+        }
+      ]
+    },
+    "judge_answer_relevance": {
+      "active": "1.0.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.0.0"
+        }
+      ]
+    },
+    "judge_context_recall": {
+      "active": "1.0.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.0.0"
+        }
+      ]
+    },
+    "judge_context_relevance": {
+      "active": "1.0.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.0.0"
+        }
+      ]
+    },
+    "judge_faithfulness": {
+      "active": "1.0.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.0.0"
+        }
+      ]
+    },
+    "judge_retry_json": {
+      "active": "1.0.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.0.0"
+        }
+      ]
+    },
+    "rewrite": {
+      "active": "1.0.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.0.0"
+        }
+      ]
+    },
+    "summarize": {
+      "active": "1.1.0",
+      "history": [
+        {
+          "action": "bootstrap",
+          "date": "2026-12-07T09:51:37Z",
+          "from": null,
+          "operator": "6.2 bootstrap",
+          "report": null,
+          "to": "1.1.0"
+        }
+      ]
+    }
+  },
+  "schema": 1
+}

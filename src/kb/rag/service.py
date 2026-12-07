@@ -13,6 +13,7 @@ from kb.domain.retrieval import AccessContext, ContextBundle, ScoredChunk
 from kb.generation.generator import Generator
 from kb.guardrails.context_guard import CandidateScreen, ContextGuard
 from kb.guardrails.output_guard import OutputGuard
+from kb.observability.tracing import note, record_guard, record_retrieval, span
 from kb.rag.catalog import CATALOG_MODEL, CATALOG_PROMPT_VERSION, CatalogLister
 from kb.rag.intent import is_catalog_question, parse_summary_request, split_parts
 from kb.rag.multipart import MultiPartPlan, MultiPartRoute
@@ -243,9 +244,14 @@ class RagService:
         """Run the output guard on a model-written answer (refusals pass through)."""
         if self.output_guard is None:
             return result
-        return await self.output_guard.check(
-            result, bundle, generator.system_prompt, question=question
-        )
+        with span("guard_output"):
+            guarded = await self.output_guard.check(
+                result, bundle, generator.system_prompt, question=question
+            )
+        for stage in guarded.guardrail.stages:
+            record_guard(stage.stage, stage.action.value, reason_codes=stage.reason_codes)
+        note(guardrail_action=guarded.guardrail.action.value)
+        return guarded
 
     def _empty_context_refusal(self, bundle: ContextBundle) -> AnswerResult:
         return self.generator.build_refusal(
@@ -254,6 +260,42 @@ class RagService:
             model=self.generator.client.model_name,
             context_chunk_ids=[],
         )
+
+    async def _retrieve_context(
+        self, question: str, access: AccessContext
+    ) -> tuple[RagTrace, ContextBundle, float | None]:
+        """Retrieve, screen and assemble the context; records the stage spans and the table."""
+        candidates, top_vec = await self.retriever.retrieve_with_signal(question, access)
+        with span("context_guard"):
+            kept, screen = self._screen_candidates(candidates)
+        with span("assemble") as assemble_span:
+            bundle = await self.assembler.assemble(kept)
+            assemble_span.set(
+                in_context=len(bundle.items),
+                dropped=len(bundle.dropped),
+                context_tokens=bundle.total_tokens,
+            )
+        if screen is not None and self.context_guard is not None:
+            with span("context_guard"):
+                bundle = self.context_guard.apply(bundle, screen)
+            record_guard(
+                "context",
+                "block" if screen.dropped else ("flag" if screen.suspicious else "allow"),
+                reason_codes=sorted({str(d.get("reason", "")) for d in screen.dropped}),
+                entities=len(screen.dropped),
+            )
+        record_retrieval(
+            candidates,
+            {str(item.chunk_id) for item in bundle.items},
+            [*bundle.dropped, *(screen.dropped if screen is not None else [])],
+        )
+        trace = RagTrace(
+            candidates=candidates,
+            bundle=bundle,
+            top_score=bundle.top_score,
+            top_vector_similarity=top_vec,
+        )
+        return trace, bundle, top_vec
 
     async def ask_detailed(
         self,
@@ -276,7 +318,8 @@ class RagService:
             summary_bundle = self._screen_bundle(plan.bundle)
             if not summary_bundle.items:
                 return self._empty_context_refusal(summary_bundle), RagTrace(bundle=summary_bundle)
-            result = await self.summary_generator.generate(question, summary_bundle)
+            with span("generate"):
+                result = await self.summary_generator.generate(question, summary_bundle)
             result = await self._guard_answer(
                 result, summary_bundle, self.summary_generator, question
             )
@@ -287,32 +330,24 @@ class RagService:
             multi.bundle = self._screen_bundle(multi.bundle)
             multi_result: AnswerResult | None = None
             if multi.model_question is not None and multi.bundle.items:
-                multi_result = await self.multipart.generator.generate(
-                    multi.model_question, multi.bundle
-                )
+                with span("generate"):
+                    multi_result = await self.multipart.generator.generate(
+                        multi.model_question, multi.bundle
+                    )
                 multi_result = await self._guard_answer(
                     multi_result, multi.bundle, self.multipart.generator, multi.model_question
                 )
             return self.multipart.compose(multi, multi_result), RagTrace(bundle=multi.bundle)
 
-        candidates, top_vec = await self.retriever.retrieve_with_signal(question, access)
-        kept, screen = self._screen_candidates(candidates)
-        bundle = await self.assembler.assemble(kept)
-        if screen is not None and self.context_guard is not None:
-            bundle = self.context_guard.apply(bundle, screen)
-        trace = RagTrace(
-            candidates=candidates,
-            bundle=bundle,
-            top_score=bundle.top_score,
-            top_vector_similarity=top_vec,
-        )
+        trace, bundle, top_vec = await self._retrieve_context(question, access)
 
         refusal = self._precheck(bundle, top_vec)
         if refusal is not None:
             return refusal, trace
 
         # Generate cited answer via LLM, then check it before anyone sees or stores it
-        result = await self.generator.generate(question, bundle)
+        with span("generate"):
+            result = await self.generator.generate(question, bundle)
         return await self._guard_answer(result, bundle, self.generator, question), trace
 
     async def ask(
@@ -383,18 +418,23 @@ class RagService:
                 yield ("final", (self._empty_context_refusal(summary_bundle), summary_trace))
                 return
             yield ("status", "generating")
-            async for kind, payload in self.summary_generator.generate_stream(
-                question, summary_bundle
-            ):
-                if kind == "token":
-                    yield ("token", payload)
-                elif kind == "result":
-                    assert isinstance(payload, AnswerResult)
-                    yield ("status", "checking")
-                    guarded = await self._guard_answer(
-                        payload, summary_bundle, self.summary_generator, question
-                    )
-                    yield ("final", (_with_note(guarded, plan.note), summary_trace))
+            summary_result: AnswerResult | None = None
+            with span("generate"):
+                async for kind, payload in self.summary_generator.generate_stream(
+                    question, summary_bundle
+                ):
+                    if kind == "token":
+                        yield ("token", payload)
+                    elif kind == "result":
+                        assert isinstance(payload, AnswerResult)
+                        summary_result = payload
+            if summary_result is None:
+                return
+            yield ("status", "checking")
+            guarded = await self._guard_answer(
+                summary_result, summary_bundle, self.summary_generator, question
+            )
+            yield ("final", (_with_note(guarded, plan.note), summary_trace))
             return
 
         multi = await self._multipart_plan(question, access)
@@ -406,31 +446,26 @@ class RagService:
                 yield ("final", (self.multipart.compose(multi, None), multi_trace))
                 return
             yield ("status", "generating")
-            async for kind, payload in self.multipart.generator.generate_stream(
-                multi.model_question, multi.bundle
-            ):
-                if kind == "token":
-                    yield ("token", payload)
-                elif kind == "result":
-                    assert isinstance(payload, AnswerResult)
-                    yield ("status", "checking")
-                    guarded = await self._guard_answer(
-                        payload, multi.bundle, self.multipart.generator, multi.model_question
-                    )
-                    yield ("final", (self.multipart.compose(multi, guarded), multi_trace))
+            streamed_multi: AnswerResult | None = None
+            with span("generate"):
+                async for kind, payload in self.multipart.generator.generate_stream(
+                    multi.model_question, multi.bundle
+                ):
+                    if kind == "token":
+                        yield ("token", payload)
+                    elif kind == "result":
+                        assert isinstance(payload, AnswerResult)
+                        streamed_multi = payload
+            if streamed_multi is None:
+                return
+            yield ("status", "checking")
+            guarded = await self._guard_answer(
+                streamed_multi, multi.bundle, self.multipart.generator, multi.model_question
+            )
+            yield ("final", (self.multipart.compose(multi, guarded), multi_trace))
             return
 
-        candidates, top_vec = await self.retriever.retrieve_with_signal(question, access)
-        kept, screen = self._screen_candidates(candidates)
-        bundle = await self.assembler.assemble(kept)
-        if screen is not None and self.context_guard is not None:
-            bundle = self.context_guard.apply(bundle, screen)
-        trace = RagTrace(
-            candidates=candidates,
-            bundle=bundle,
-            top_score=bundle.top_score,
-            top_vector_similarity=top_vec,
-        )
+        trace, bundle, top_vec = await self._retrieve_context(question, access)
         yield ("meta", trace)
 
         refusal = self._precheck(bundle, top_vec)
@@ -439,11 +474,16 @@ class RagService:
             return
 
         yield ("status", "generating")
-        async for kind, payload in self.generator.generate_stream(question, bundle):
-            if kind == "token":
-                yield ("token", payload)
-            elif kind == "result":
-                assert isinstance(payload, AnswerResult)
-                yield ("status", "checking")
-                guarded = await self._guard_answer(payload, bundle, self.generator, question)
-                yield ("final", (guarded, trace))
+        result_payload: AnswerResult | None = None
+        with span("generate"):
+            async for kind, payload in self.generator.generate_stream(question, bundle):
+                if kind == "token":
+                    yield ("token", payload)
+                elif kind == "result":
+                    assert isinstance(payload, AnswerResult)
+                    result_payload = payload
+        if result_payload is None:
+            return
+        yield ("status", "checking")
+        guarded = await self._guard_answer(result_payload, bundle, self.generator, question)
+        yield ("final", (guarded, trace))

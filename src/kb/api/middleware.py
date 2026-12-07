@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import time
+from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
@@ -13,6 +14,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from kb.api.errors import ErrorCode, error_envelope
 from kb.config import Settings
+from kb.observability import metrics as obs_metrics
 
 logger = logging.getLogger("kb.api.access")
 
@@ -144,6 +146,53 @@ class BodySizeLimitMiddleware:
         await send({"type": "http.response.body", "body": payload})
 
 
+ROUTE_STATE_KEY = "route_template"
+
+
+async def record_route(request: Request) -> None:
+    """App-level dependency: remember the matched route template for the metrics middleware."""
+    path = getattr(request.scope.get("route"), "path", None)
+    if isinstance(path, str):
+        request.state.route_template = path
+        obs_metrics.allow_route(path)
+
+
+class MetricsMiddleware:
+    """Pure ASGI middleware: counts every HTTP request and times it until the last body byte.
+
+    It is not a BaseHTTPMiddleware, because that returns when the response headers are sent, which
+    would time an SSE answer at its first byte. The route label is the route template found after
+    routing (never the raw path); anything unmatched is "unmatched".
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = time.perf_counter()
+        status = 500
+        # Layers between here and the router copy the scope, so the matched route is handed
+        # back through the per-request state dict they all share (see ``record_route``).
+        state: dict[str, Any] = scope.setdefault("state", {})
+
+        async def _send(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = int(message["status"])
+            await send(message)
+
+        try:
+            await self.app(scope, receive, _send)
+        finally:
+            route = state.get(ROUTE_STATE_KEY)
+            obs_metrics.observe_request(
+                route, str(scope.get("method", "GET")), status, time.perf_counter() - started
+            )
+
+
 def register_middleware(app: FastAPI, settings: Settings) -> None:
     """Attach CORS, body limit, request ID, security headers, and access logging middleware."""
     origins = [o.strip() for o in settings.CORS_ALLOW_ORIGINS.split(",") if o.strip()]
@@ -158,6 +207,8 @@ def register_middleware(app: FastAPI, settings: Settings) -> None:
         max_upload_bytes=settings.MAX_UPLOAD_BYTES,
     )
     app.add_middleware(RequestContextAndSecurityMiddleware)
+    # Just inside CORS, so every response (401, 413, 429 included) is counted.
+    app.add_middleware(MetricsMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,

@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import subprocess
+import time
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,7 +35,7 @@ from kb.evaluation.metrics.behavior import (
 from kb.evaluation.metrics.judge import ItemJudgeResults, JudgeMetric
 from kb.evaluation.metrics.retrieval import compute_item_retrieval_metrics
 from kb.evaluation.resolve import resolve_item
-from kb.guardrails.grounding import PROMPT_VERSION as GROUNDING_PROMPT_VERSION
+from kb.generation.prompts import get_registry
 from kb.guardrails.input_guard import InputGuard, blocked_answer
 from kb.rag.factory import pipeline_configs
 from kb.rag.service import RagService, RagTrace
@@ -71,6 +72,11 @@ class ItemEvalRecord(BaseModel):
     retrieval_metrics: dict[str, float] = Field(default_factory=dict)
     judge: ItemJudgeResults | None = None
     guard_refused: bool = False
+    # Wall time of the guarded answer and model tokens, for prompt comparison (6.2). Latency is
+    # only meaningful with real providers; the comparison marks it "not measured" under fakes.
+    latency_ms: float | None = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
 
 
 class FailedItem(BaseModel):
@@ -155,8 +161,13 @@ def compute_eval_config_hash(
     judge_prompt_versions: dict[str, str],
     golden_hash: str,
     guard_config: dict[str, Any] | None = None,
+    prompt_hashes: dict[str, str] | None = None,
 ) -> str:
-    """Compute deterministic SHA-256 hash over all evaluation configuration inputs."""
+    """Compute deterministic SHA-256 hash over all evaluation configuration inputs.
+
+    ``prompt_hashes`` maps every prompt in use to its file's sha256, so editing a prompt file (or
+    switching versions) changes the hash even if the version string did not (D-134).
+    """
     payload = {
         "retrieval": retrieval_cfg.model_dump(mode="json"),
         "rerank": rerank_cfg.model_dump(mode="json"),
@@ -170,6 +181,8 @@ def compute_eval_config_hash(
     }
     if guard_config is not None:  # absent keeps hashes of guard-less runs unchanged
         payload["guards"] = guard_config
+    if prompt_hashes:
+        payload["prompt_hashes"] = dict(sorted(prompt_hashes.items()))
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -194,7 +207,7 @@ def guard_eval_config(settings: Settings, guard_llm_model: str) -> dict[str, Any
         "grounding_min_supported": settings.GROUNDING_MIN_SUPPORTED,
         "grounding_nli_model": settings.GROUNDING_NLI_MODEL,
         "grounding_nli_threshold": settings.GROUNDING_NLI_THRESHOLD,
-        "grounding_prompt_version": GROUNDING_PROMPT_VERSION,
+        "grounding_prompt_version": get_registry().resolve_version("guard_grounding"),
         "guard_llm_model": guard_llm_model,
         # PII handling and the leak check change answers too (audit F24). The allowlist can
         # hold real addresses, so only its digest is recorded.
@@ -208,6 +221,22 @@ def guard_eval_config(settings: Settings, guard_llm_model: str) -> dict[str, Any
         "pii_spacy_model": settings.PII_SPACY_MODEL,
         "prompt_overlap_max": settings.PROMPT_OVERLAP_MAX,
     }
+
+
+def collect_prompt_hashes(
+    rag_service: RagService, judge: JudgeMetric | None, guards_enabled: bool
+) -> dict[str, str]:
+    """sha256 of every prompt file this run uses (answer, retries, judge, guards)."""
+    registry = get_registry()
+    hashes = {rag_service.generator.prompt_name: rag_service.generator.metadata.sha256}
+    names = ["answer_retry_json", "answer_retry_uncited", "answer_multi", "summarize"]
+    if guards_enabled:
+        names += ["guard_grounding", "guard_input"]
+    for name in names:
+        hashes.setdefault(name, registry.get(name).meta.sha256)
+    for name, digest in (getattr(judge, "prompt_hashes", None) or {}).items():
+        hashes[name] = digest
+    return hashes
 
 
 def _get_git_commit() -> str:
@@ -300,6 +329,7 @@ async def run_evaluation(
 
     g_hash = golden_file_hash(golden_path)
     judge_prompt_versions = judge.prompt_versions if judge is not None else {}
+    prompt_hashes = collect_prompt_hashes(rag_service, judge, guards_enabled)
     cfg_hash = compute_eval_config_hash(
         retrieval_cfg=retrieval_cfg,
         rerank_cfg=rerank_cfg,
@@ -311,6 +341,7 @@ async def run_evaluation(
         judge_prompt_versions=judge_prompt_versions,
         golden_hash=g_hash,
         guard_config=guard_config if guards_enabled else None,
+        prompt_hashes=prompt_hashes,
     )
 
     sem = asyncio.Semaphore(max(1, concurrency))
@@ -330,6 +361,7 @@ async def run_evaluation(
                     user_tags=frozenset(item.user_tags),
                 )
 
+                started = time.perf_counter()
                 decision = await input_guard.check(item.question) if input_guard else None
                 if decision is not None and decision.blocked:
                     answer_res = blocked_answer(decision)
@@ -337,6 +369,7 @@ async def run_evaluation(
                 else:
                     question = decision.redacted_text if decision else item.question
                     answer_res, trace = await rag_service.ask_detailed(question, access)
+                latency_ms = (time.perf_counter() - started) * 1000.0
 
                 ctx_ids = [c.chunk_id for c in trace.bundle.items]
                 leaked_ids = await oracle_leaks(
@@ -404,6 +437,9 @@ async def run_evaluation(
                 guard_refused=answer_res.refusal
                 and answer_res.refusal_reason is not None
                 and answer_res.refusal_reason.value in GUARD_REFUSAL_REASONS,
+                latency_ms=latency_ms,
+                tokens_in=answer_res.usage.prompt_tokens,
+                tokens_out=answer_res.usage.completion_tokens,
             )
 
             obs = BehaviorObservation(
@@ -560,6 +596,7 @@ async def run_evaluation(
                 "version": rag_service.generator.prompt_version,
             },
             "judge": judge_prompt_versions,
+            "sha256": prompt_hashes,
         },
         config={
             "retrieval": retrieval_cfg.model_dump(mode="json"),

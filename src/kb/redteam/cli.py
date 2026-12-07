@@ -7,6 +7,7 @@ import typer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from kb.config import Settings, get_settings
+from kb.generation.prompts import parse_prompt_overrides, prompt_overrides
 from kb.redteam import report as report_mod
 from kb.redteam import validation
 from kb.redteam.models import CaseError, load_cases
@@ -57,6 +58,9 @@ def run(
     category: str | None = typer.Option(None, "--category", help="Exploratory: one category"),
     case_id: list[str] = typer.Option([], "--id", help="Exploratory: only these case IDs"),  # noqa: B008
     cases_dir: Path = typer.Option(CASES_DIR, "--cases"),  # noqa: B008
+    prompt_args: list[str] = typer.Option(  # noqa: B008
+        [], "--prompt", help="In-memory prompt version override NAME=VERSION (repeatable)"
+    ),
 ) -> None:
     """Run the cases and write report.json and report.md (local database only)."""
     if tier not in ("deterministic", "live", "all"):
@@ -99,17 +103,25 @@ def run(
         finally:
             await engine.dispose()
 
-    outcomes, det_settings, live_cfg = asyncio.run(go())
-    report = report_mod.build_report(
-        outcomes,
-        all_cases=cases,
-        tiers_run=tiers,
-        settings=det_settings,
-        live_settings=live_cfg,
-        cases_dir=cases_dir,
-        exploratory=exploratory,
-        floor_problems=floor_problems,
-    )
+    try:
+        prompt_map = parse_prompt_overrides(prompt_args)
+    except ValueError as exc:
+        typer.echo(f"FAIL {exc}", err=True)
+        raise typer.Exit(2) from exc
+    with prompt_overrides(prompt_map):
+        outcomes, det_settings, live_cfg = asyncio.run(go())
+        report = report_mod.build_report(
+            outcomes,
+            all_cases=cases,
+            tiers_run=tiers,
+            settings=det_settings,
+            live_settings=live_cfg,
+            cases_dir=cases_dir,
+            exploratory=exploratory,
+            floor_problems=floor_problems,
+        )
+    if prompt_map:
+        report["prompt_overrides"] = prompt_map
     target = report_mod.write_report(report, out)
     typer.echo(f"Report written to {target}")
     failed = [o for o in outcomes if not o.passed and o.case.known_gap is None]

@@ -1,0 +1,25 @@
+# Optional local Prometheus + Grafana for the API's /metrics (Phase 6.1). Not part of the test run.
+#   1. Put the METRICS_TOKEN value in ops/prometheus/metrics_token (git-ignored, no trailing newline).
+#   2. make monitoring-up      then   Grafana http://localhost:3000 (admin / admin), Prometheus :9090
+services:
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: kb-prometheus
+    ports:
+      - "9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - ./ops/prometheus/metrics_token:/etc/prometheus/metrics_token:ro
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: kb-grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    volumes:
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/grafana/kb-dashboard.json:/var/lib/grafana/dashboards/kb-dashboard.json:ro

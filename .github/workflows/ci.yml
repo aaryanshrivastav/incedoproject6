@@ -78,6 +78,9 @@ jobs:
       - name: Type check (make typecheck)
         run: uv run mypy --strict src
 
+      - name: Validate the prompt registry (a released prompt must not change)
+        run: uv run kb prompts validate
+
       - name: Run database migrations
         run: uv run alembic upgrade head
 

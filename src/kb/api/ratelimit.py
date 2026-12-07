@@ -10,6 +10,7 @@ from fastapi import Depends, Request
 from kb.api.auth import AuthContext, get_auth_context
 from kb.api.errors import ApiError, ErrorCode
 from kb.config import Settings
+from kb.observability import metrics as obs_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,7 @@ async def _enforce_rate_limit(
     request.state.rate_limit_headers = rl_headers
 
     if count > limit:
+        obs_metrics.rate_limited(bucket)
         rl_headers["Retry-After"] = str(ttl)
         raise ApiError(
             code=ErrorCode.rate_limited,
