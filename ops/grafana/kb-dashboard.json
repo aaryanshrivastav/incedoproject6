@@ -602,8 +602,40 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (prompt_version) (increase(kb_answers_total[1h]))",
+          "expr": "sum by (prompt, prompt_version) (increase(kb_answers_total[1h]))",
           "legendFormat": "{{prompt_version}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "kb-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Model cost per answer (USD, priced calls only)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "kb-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "kb:llm_cost_usd_per_answer:1h",
+          "legendFormat": "USD / answer",
           "datasource": {
             "type": "prometheus",
             "uid": "kb-prometheus"

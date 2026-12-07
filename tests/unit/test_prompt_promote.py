@@ -9,9 +9,12 @@ from pathlib import Path
 
 import pytest
 
+from kb.evaluation.golden import golden_file_hash
 from kb.evaluation.prompt_compare import (
+    REQUIRED_CONDITIONS,
     CompareReport,
     Condition,
+    MetricComparison,
     SideInfo,
     write_compare_report,
 )
@@ -30,6 +33,21 @@ def _prompt(root: Path, version: str, body: str) -> None:
         f"changelog: {version}: x\n---\n\n{body}\n",
         encoding="utf-8",
     )
+
+
+# The first real golden item: promotion hashes the file with the golden loader.
+_REPO_GOLDEN = Path(__file__).resolve().parents[2] / "eval" / "golden" / "golden.jsonl"
+GOLDEN_ITEM = _REPO_GOLDEN.read_text(encoding="utf-8").splitlines()[0] + "\n"
+
+
+@pytest.fixture(autouse=True)
+def canonical_golden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Promotion compares the report against eval/golden/golden.jsonl under the cwd."""
+    golden = tmp_path / "eval" / "golden" / "golden.jsonl"
+    golden.parent.mkdir(parents=True)
+    golden.write_text(GOLDEN_ITEM, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    return golden
 
 
 @pytest.fixture
@@ -55,19 +73,38 @@ def _write_report(
     promotable: bool = True,
     when: datetime | None = None,
     name: str = "demo",
+    golden_hash: str | None = None,
+    n_items: int = 1,
+    conditions: list[Condition] | None = None,
+    metrics: list[MetricComparison] | None = None,
 ) -> Path:
+    if conditions is None:
+        conditions = [Condition(name=c, passed=promotable, detail="") for c in REQUIRED_CONDITIONS]
+    if metrics is None:
+        metrics = [
+            MetricComparison(
+                metric="faithfulness",
+                direction="higher",
+                a=0.9,
+                b=0.9,
+                delta=0.0,
+                gated=True,
+                status="PASS",
+            )
+        ]
     report = CompareReport(
         timestamp=(when or datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
         git_commit="abc",
         prompt_name=name,
         a=SideInfo(version=a, sha256=reg.get("demo", a).meta.sha256),
         b=SideInfo(version=b, sha256=reg.get("demo", b).meta.sha256),
-        golden_hash="g",
-        golden_path="g.jsonl",
+        golden_hash=golden_hash or golden_file_hash(Path("eval/golden/golden.jsonl")),
+        golden_path="eval/golden/golden.jsonl",
         repeats=1,
         seed=1,
-        n_items=1,
-        conditions=[Condition(name="x", passed=promotable, detail="")],
+        n_items=n_items,
+        metrics=metrics,
+        conditions=conditions,
         promotable=promotable,
     )
     return write_compare_report(report, tmp_path / "report")
@@ -174,3 +211,68 @@ def test_rollback_refuses_when_the_earlier_file_was_edited(
     old.write_text(old.read_text(encoding="utf-8") + "\nedited\n", encoding="utf-8")
     with pytest.raises(PromotionError, match="Cannot roll back"):
         rollback(registry, "demo", "bob")
+
+
+# --- audit phase 6, F2: promotion checks the report instead of trusting it -----------------
+
+
+def test_promote_refuses_a_report_from_another_golden_set(
+    registry: PromptRegistry, tmp_path: Path
+) -> None:
+    out = _write_report(registry, tmp_path, golden_hash="0" * 64)
+    with pytest.raises(PromotionError, match="golden set"):
+        promote(registry, "demo", "1.0.1", out, "op")
+    assert registry.active("demo") == "1.0.0"
+
+
+def test_promote_refuses_a_report_without_items_or_metrics(
+    registry: PromptRegistry, tmp_path: Path
+) -> None:
+    out = _write_report(registry, tmp_path, n_items=0, metrics=[])
+    with pytest.raises(PromotionError, match="no evaluated items"):
+        promote(registry, "demo", "1.0.1", out, "op")
+    assert registry.active("demo") == "1.0.0"
+
+
+def test_promote_refuses_a_hand_written_report_missing_required_conditions(
+    registry: PromptRegistry, tmp_path: Path
+) -> None:
+    forged = [Condition(name="hand_written", passed=True, detail="forged")]
+    out = _write_report(registry, tmp_path, conditions=forged)
+    with pytest.raises(PromotionError, match="missing required conditions"):
+        promote(registry, "demo", "1.0.1", out, "op")
+    assert registry.active("demo") == "1.0.0"
+
+
+def test_promote_does_not_trust_a_stored_verdict_over_a_failing_gated_metric(
+    registry: PromptRegistry, tmp_path: Path
+) -> None:
+    regressed = [
+        MetricComparison(
+            metric="faithfulness",
+            direction="higher",
+            a=0.9,
+            b=0.5,
+            delta=-0.4,
+            gated=True,
+            status="FAIL",
+        )
+    ]
+    out = _write_report(registry, tmp_path, metrics=regressed)  # promotable=True stored
+    with pytest.raises(PromotionError, match="faithfulness"):
+        promote(registry, "demo", "1.0.1", out, "op")
+    assert registry.active("demo") == "1.0.0"
+
+
+def test_validate_flags_an_active_version_set_by_hand(registry: PromptRegistry) -> None:
+    registry.release("demo", "1.0.1")
+    data = registry._registry()
+    data["prompts"]["demo"]["active"] = "1.0.1"  # edited without kb prompts promote
+    registry.write_registry(data)
+    assert any("does not match its history" in p for p in registry.validate())
+
+
+def test_validate_flags_a_promotion_recorded_without_a_report(registry: PromptRegistry) -> None:
+    registry.release("demo", "1.0.1")
+    registry.activate("demo", "1.0.1", action="promote", report=None, operator="t")
+    assert any("without a comparison report" in p for p in registry.validate())

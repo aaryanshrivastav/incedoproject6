@@ -1005,7 +1005,11 @@ def _finalize(state: TraceState, exc: BaseException | None, status_code: int | N
         root.set_status(Status(StatusCode.ERROR))
     root.end()
     _metrics.request_finished(
-        state.route, outcome, state.refusal_reason, state.prompts.get("answer")
+        state.route,
+        outcome,
+        state.refusal_reason,
+        state.prompts.get("answer"),
+        prompt_name="answer",
     )
     if state.ttft_ms is not None:
         _metrics.observe_ttft(state.stream_mode or "none", state.ttft_ms / 1000.0)

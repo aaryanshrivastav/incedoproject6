@@ -39,10 +39,10 @@ src/kb/
   retrieval/           # filters.py, hybrid.py, rerank.py, context.py
   rag/                 # end-to-end answer orchestration (service.py, factory.py)
   generation/          # prompt loading, generator.py, citations.py
-  guardrails/          # planned (Phase 5): input.py, output.py, pii.py
+  guardrails/          # input guard, output guard, PII redaction (Phase 5)
   evaluation/          # metrics, golden set tools, runner
   llm/                 # provider adapters (the ONLY place SDKs are imported)
-  observability/       # planned (Phase 6): tracing, metrics
+  observability/       # tracing, metrics, cost, online evaluation (Phase 6)
   api/                 # routers, auth, schemas, errors
 migrations/            # Alembic
 .claude/                # Claude Code skills (skills/), slash commands (commands/), rules (rules/)

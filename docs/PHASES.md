@@ -10,7 +10,7 @@ This file is the source of truth for audits. Each exit criterion (E#.#) must be 
 | 3 | Evaluation | 2 | audit passed |
 | 4 | API and UI | 4 | audit passed |
 | 5 | Guardrails | 3 | audit passed |
-| 6 | Observability and prompt optimisation | 2 | not started |
+| 6 | Observability and prompt optimisation | 2 | audit passed |
 | 7 | Hardening and delivery | 2 | not started |
 
 ---

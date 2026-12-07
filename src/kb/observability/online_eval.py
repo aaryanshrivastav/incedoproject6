@@ -5,14 +5,24 @@ stored answer and the text of the chunks the model saw from the database, asks t
 faithfulness score and stores the score. Only scores, statuses and IDs are stored: never the
 question, the answer or any chunk text (D-131). The worker never raises into a request: a full
 queue drops the job and counts it, a slow or failing judge is stored as ``judge_failure``.
+
+On a CPU-only host the judge and the answer model share the processor, so a judgement running
+beside an answer slows that answer (about 1.5x measured; audit phase 6, F3). The worker
+therefore judges only while no answer is in flight (``busy``, the API's answer-slot counter),
+re-checks while it judges, and cancels the judge call as soon as an answer starts; the job is
+retried when the server is idle again, up to ``MAX_PREEMPTIONS`` times, then stored as
+``skipped``. A busy check that fails counts as busy.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -29,6 +39,8 @@ from kb.observability import metrics as obs_metrics
 logger = logging.getLogger("kb.observability.online_eval")
 
 METRIC_FAITHFULNESS = "faithfulness"
+MAX_PREEMPTIONS = 3
+BusyCheck = Callable[[], Awaitable[bool]]
 _BUCKETS = 1_000_000
 
 
@@ -74,7 +86,16 @@ class OnlineEvaluator:
         rate: float,
         queue_max: int,
         timeout_seconds: float,
+        busy: BusyCheck | None = None,
+        idle_poll_seconds: float = 1.0,
     ) -> None:
+        """Args:
+        busy: Returns True while an answer is being generated; the judge waits for, and
+            yields to, answers. None means the judge never waits (tests, separate hardware).
+        idle_poll_seconds: How often ``busy`` is checked while waiting and while judging.
+        """
+        self._busy = busy
+        self._poll = idle_poll_seconds
         self._session_factory = session_factory
         self._rate = rate
         self._timeout = timeout_seconds
@@ -171,29 +192,70 @@ class OnlineEvaluator:
             by_id = {r[0]: r[1] for r in rows}
             return msg.content, [by_id[i] for i in ids if i in by_id]
 
+    async def _is_busy(self) -> bool:
+        """True while an answer is in flight; a failing check counts as busy (never slow)."""
+        if self._busy is None:
+            return False
+        try:
+            return bool(await self._busy())
+        except Exception as exc:
+            logger.warning("online evaluation busy check failed: %s", type(exc).__name__)
+            return True
+
+    async def _wait_until_idle(self) -> None:
+        while await self._is_busy():
+            await asyncio.sleep(self._poll)
+
+    async def _judge_unless_preempted(self, answer: str, chunks: list[str]) -> Any | None:
+        """Run the judge; cancel it and return None as soon as an answer starts.
+
+        Raises:
+            TimeoutError: the judge took longer than ``ONLINE_EVAL_TIMEOUT_SECONDS``.
+        """
+        assert self._evaluator is not None
+        task = asyncio.ensure_future(
+            asyncio.wait_for(
+                self._evaluator.score_faithfulness(answer, chunks), timeout=self._timeout
+            )
+        )
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=self._poll)
+                if done:
+                    return task.result()
+                if await self._is_busy():
+                    task.cancel()  # cancelling the async call stops the model server too
+                    with contextlib.suppress(BaseException):
+                        await task
+                    return None
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+
     async def _process(self, job: EvalJob) -> None:
         assert self._evaluator is not None and self._client is not None
         loaded = await self._load(job)
         score: float | None = None
-        if loaded is None or not loaded[1]:
-            status = "skipped"
-        else:
+        status = "skipped"
+        if loaded is not None and loaded[1]:
             answer, chunks = loaded
-            try:
-                res = await asyncio.wait_for(
-                    self._evaluator.score_faithfulness(answer, chunks), timeout=self._timeout
-                )
-            except TimeoutError:
-                status = "judge_failure"
-            else:
+            for _attempt in range(MAX_PREEMPTIONS + 1):
+                await self._wait_until_idle()
+                try:
+                    res = await self._judge_unless_preempted(answer, chunks)
+                except TimeoutError:
+                    status = "judge_failure"
+                    break
+                if res is None:
+                    logger.info("online evaluation yielded to an answer; retrying when idle")
+                    continue
                 if res.failed:
                     status = "judge_failure"
-                elif res.score is None:
-                    status = "skipped"
-                else:
+                elif res.score is not None:
                     status, score = "ok", res.score
+                break
         await self._store(job, status, score)
-        obs_metrics.online_eval_result(job.prompt_version, status, score)
+        obs_metrics.online_eval_result(job.prompt_version, status, score, prompt_name="answer")
 
     async def _store(self, job: EvalJob, status: str, score: float | None) -> None:
         assert self._evaluator is not None and self._client is not None

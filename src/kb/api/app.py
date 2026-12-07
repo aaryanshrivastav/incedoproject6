@@ -46,6 +46,25 @@ def _prompt_versions() -> set[str]:
     return get_registry().known_versions()
 
 
+def _active_prompts() -> dict[str, str]:
+    """Each prompt's active version and the hash of its file, for the config hash (F5).
+
+    A prompt whose active file cannot be read is recorded as ``invalid``, so the hash still
+    changes when the active prompt changes and the request is not refused here.
+    """
+    from kb.generation.prompts import PromptLoadError, get_registry
+
+    registry = get_registry()
+    active: dict[str, str] = {}
+    for name in registry.names():
+        try:
+            version = registry.active(name)
+            active[name] = f"{version}:{registry.get(name).meta.sha256}"
+        except PromptLoadError:
+            active[name] = "invalid"
+    return active
+
+
 def _config_hash(cfg: Settings, pricing: PricingTable) -> str:
     """Short hash of what shapes answers (models, prompts, retrieval, guards, pricing)."""
     import hashlib
@@ -58,7 +77,7 @@ def _config_hash(cfg: Settings, pricing: PricingTable) -> str:
         "on_uncited": cfg.ON_UNCITED,
         "guard": [cfg.GUARD_ENABLED, cfg.GUARD_FAIL_MODE],
         "pricing": pricing.version,
-        "prompts": sorted(_prompt_versions()),
+        "prompts": _active_prompts(),
     }
     blob = json.dumps(payload, sort_keys=True, default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
@@ -185,6 +204,7 @@ def create_app(
         rate=cfg.ONLINE_EVAL_SAMPLE_RATE,
         queue_max=cfg.ONLINE_EVAL_QUEUE_MAX,
         timeout_seconds=cfg.ONLINE_EVAL_TIMEOUT_SECONDS,
+        busy=lambda: query.answers_in_flight(actual_redis),  # judge only while idle (6, F3)
     )
 
     app = FastAPI(
@@ -223,6 +243,7 @@ def create_app(
         routes=set(),  # templates are admitted as routes match (record_route)
         models=pricing.known_models() | _configured_models(cfg),
         prompt_versions=_prompt_versions(),
+        prompt_names=set(get_registry().names()),
     )
     obs_metrics.install(metrics)
 

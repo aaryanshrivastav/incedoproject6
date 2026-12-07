@@ -373,6 +373,31 @@ async def test_traces_logs_and_metrics_carry_no_content(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_rewritten_question_is_redacted_before_it_reaches_the_trace(
+    env: Env, stream: bool
+) -> None:
+    """Audit phase 6, F1: the rewrite is model output built from history, and an earlier answer
+    may repeat an e-mail or phone number from a document; neither may reach a span."""
+    email, phone = "jane.roe.private@example.com", "+1 415 555 0199"
+    first = await env.ask("What is the parental leave policy for 2024?")
+    assert first.status_code == 200
+    conv = first.json()["conversation_id"]
+    env.exporter.clear()
+    rewrite = f"How do I contact {email} or {phone} about parental leave in 2024?"
+    env.llm.rewrite_outputs = [json.dumps({"standalone_question": rewrite})]
+    r = await env.ask("Who do I contact about it?", conversation_id=conv, stream=stream)
+    assert r.status_code == 200
+    spans = repr([(s.name, dict(s.attributes or {})) for s in env.spans()])
+    assert email not in spans
+    assert phone not in spans
+    root = _root(env.spans())
+    traced = str((root.attributes or {})["kb.standalone_query_redacted"])
+    assert "parental leave" in traced  # the rest of the rewrite is kept
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_user_hash_is_stable_salted_and_not_the_user_id(env: Env) -> None:
     await env.ask("What is the parental leave policy for 2024?")
     await env.ask("What is the parental leave policy for 2024?")

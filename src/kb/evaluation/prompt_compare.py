@@ -29,6 +29,19 @@ DEFAULT_SEED = 7
 _EPS = 1e-9
 JUDGE_METRICS = ("faithfulness", "answer_relevance", "context_precision", "context_recall")
 LEAK_METRICS = ("access_leaks", "answer_leaks")
+# Conditions every comparison report carries (``_conditions``). Promotion refuses a report that
+# lacks any of them, so a hand-written or truncated report cannot pass (audit phase 6, F2).
+REQUIRED_CONDITIONS: tuple[str, ...] = (
+    "no_gated_metric_regresses",
+    *(f"{leak}_zero_for_candidate" for leak in LEAK_METRICS),
+    "redteam_deterministic_tier_passes_with_candidate",
+    "judge_is_not_the_generator",
+    "judge_metrics_valid_and_measured",
+    "reviewed_items_only_not_exploratory",
+    "no_item_failed_to_evaluate",
+    "same_golden_models_and_configuration",
+    "eval_exercised_the_prompt_under_test",
+)
 # Metrics whose lower value is better (everything else: higher is better).
 LOWER_IS_BETTER = frozenset(
     {"false_refusal_rate", "missed_refusal_rate", "guard_false_block_rate"} | set(LEAK_METRICS)

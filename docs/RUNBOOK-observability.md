@@ -40,7 +40,7 @@ Fires when more than 30% of online judgements failed over one hour (at least 20 
 
 1. Check that the judge model is reachable (`JUDGE_PROVIDER`, `JUDGE_MODEL`, Ollama up) and not starved by the answer model on the same machine.
 2. A timeout counts as a failure: if the judge is only slow, raise `ONLINE_EVAL_TIMEOUT_SECONDS` or lower `ONLINE_EVAL_SAMPLE_RATE`.
-3. Requests are not affected: the judge runs off the request path.
+3. Requests are not affected: the judge runs off the request path and only while no answer is in flight; it yields to any answer that starts (D-138). Under steady traffic, judgements wait or end as `skipped`, which lowers the sample count rather than slowing answers.
 
 ## KbOnlineEvalQueueDrops
 

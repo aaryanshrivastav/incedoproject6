@@ -224,3 +224,36 @@ def test_no_inline_retry_instruction_strings_remain(relative: str) -> None:
     source = (_SRC / relative).read_text(encoding="utf-8")
 
     assert not re.search(r'"(IMPORTANT|CRITICAL):', source)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_each_retry_is_recorded_on_the_trace_before_it_runs(
+    stream: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F4 (audit phase 6): a retry names its prompt, version and hash on the trace, in order."""
+    import kb.generation.generator as gen_module
+
+    events: list[str] = []
+    real_generate = LLMClient.generate
+
+    async def recording_generate(self: LLMClient, prompt: str, **kwargs: object) -> LLMResponse:
+        events.append("call")
+        return await real_generate(self, prompt, **kwargs)  # type: ignore[arg-type]
+
+    def recording_note(name: str, version: str, sha256: str = "") -> None:
+        events.append(f"note:{name}@{version}")
+
+    monkeypatch.setattr(gen_module, "note_prompt", recording_note)
+    monkeypatch.setattr(LLMClient, "generate", recording_generate)
+    fake = FakeLLM(responses=["not json", _cited_json()])
+
+    await _run(fake, stream=stream)
+
+    retry_version = load_prompt("answer_retry_json")[0].version
+    retry_note = events.index(f"note:answer_retry_json@{retry_version}")
+    answer_version = load_prompt("answer")[0].version
+    # The first attempt is noted before anything else. The streaming path opens its first call
+    # with stream(), which this test does not wrap, so only the retry's own call is counted.
+    assert events[0] == f"note:answer@{answer_version}"
+    assert events[retry_note + 1] == "call"  # the retry runs straight after its note
+    assert events.count(f"note:answer_retry_json@{retry_version}") == 1

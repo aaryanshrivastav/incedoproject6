@@ -91,8 +91,9 @@ class Generator:
         # None means the registry's active version (or an in-memory eval override, D-134).
         self.metadata, self.system_prompt = load_prompt(prompt_name, prompt_version)
         self.prompt_version = self.metadata.version
-        _, self._json_retry_prompt = load_prompt(JSON_RETRY_PROMPT)
-        _, self._uncited_retry_prompt = load_prompt(UNCITED_RETRY_PROMPT)
+        # Metadata is kept so each retry is recorded on the trace when it runs (F4, audit phase 6).
+        self._json_retry_meta, self._json_retry_prompt = load_prompt(JSON_RETRY_PROMPT)
+        self._uncited_retry_meta, self._uncited_retry_prompt = load_prompt(UNCITED_RETRY_PROMPT)
 
     async def _parse_or_retry(self, raw_content: str, user_prompt: str) -> _ParseOutcome:
         """Parse a model reply as JSON; if it is not valid, ask once more and parse that.
@@ -116,6 +117,8 @@ class Generator:
         except ModelOutputParseError:
             logger.warning("Model JSON parsing failed on initial attempt. Retrying once.")
 
+        meta = self._json_retry_meta
+        note_prompt(meta.name, meta.version, meta.sha256)
         retry_res = await self.client.generate(
             f"{user_prompt}\n\n{self._json_retry_prompt}",
             system_prompt=self.system_prompt,
@@ -335,6 +338,8 @@ class Generator:
         if not valid_ids:
             if self.on_uncited == "retry":
                 logger.warning("Non-refusal answer had zero valid citations. Retrying once.")
+                meta = self._uncited_retry_meta
+                note_prompt(meta.name, meta.version, meta.sha256)
                 uncited_res = await self.client.generate(
                     f"{user_prompt}\n\n{self._uncited_retry_prompt}",
                     system_prompt=self.system_prompt,

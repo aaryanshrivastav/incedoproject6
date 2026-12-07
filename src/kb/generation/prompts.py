@@ -73,8 +73,23 @@ class ParsedPrompt:
     path: Path
 
 
+_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
 def prompt_file_name(name: str, version: str) -> str:
-    """The file name of a prompt version."""
+    """The file name of a prompt version.
+
+    Name and version come from the CLI or a registry file, so both are checked before they
+    become part of a path (F8, audit phase 6). Without this check ``--version ../../x`` could
+    point outside ``prompts/``.
+
+    Raises:
+        PromptLoadError: the name is not a lowercase identifier or the version not semver.
+    """
+    if not _NAME.match(name):
+        raise PromptLoadError(f"Invalid prompt name: {name!r}")
+    if not _SEMVER.match(version):
+        raise PromptLoadError(f"Invalid prompt version: {version!r} (expected MAJOR.MINOR.PATCH)")
     return f"{name}.v{version}.md"
 
 
@@ -206,6 +221,27 @@ def render_body(parsed: ParsedPrompt, variables: dict[str, str] | None = None) -
     for key, value in supplied.items():
         text = text.replace("{{" + key + "}}", str(value))
     return render_canary(text)
+
+
+def history_problems(name: str, active: str, history: list[dict[str, Any]]) -> list[str]:
+    """Problems with one prompt's history (audit phase 6, F2).
+
+    The active version must be the one the last history entry moved to, so an active version
+    set by editing the registry by hand is caught; every promotion must name its comparison
+    report. Inputs: the prompt name, its active version and its history entries.
+    """
+    problems: list[str] = []
+    if history and str(history[-1].get("to", "")) != active:
+        problems.append(
+            f"{name}: active version {active} does not match its history (last change: "
+            f"{history[-1].get('to')}); change it with kb prompts promote or rollback"
+        )
+    for entry in history:
+        if entry.get("action") == "promote" and not entry.get("report"):
+            problems.append(
+                f"{name}: promotion to {entry.get('to')} recorded without a comparison report"
+            )
+    return problems
 
 
 class PromptRegistry:
@@ -361,6 +397,7 @@ class PromptRegistry:
             active = str(entry.get("active", ""))
             if (name, active) not in files:
                 problems.append(f"{name}: active version {active} has no file")
+            problems.extend(history_problems(name, active, entry.get("history") or []))
             for v in self.released_versions(name):
                 fname = prompt_file_name(name, v)
                 if (name, v) not in files:

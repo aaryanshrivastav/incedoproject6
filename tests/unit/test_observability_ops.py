@@ -85,3 +85,13 @@ def test_dashboard_panels_have_titles_and_the_provisioned_datasource() -> None:
     for panel in dash["panels"]:
         assert panel["title"] and panel["targets"]
         assert panel["datasource"]["uid"] == "kb-prometheus"
+
+
+def test_cost_per_answer_is_recorded_and_shown_on_the_dashboard() -> None:
+    """F7 (audit phase 6): cost per answer divides priced cost by all answers; a panel shows it."""
+    rule = next(r for r in _rules() if r.get("record") == "kb:llm_cost_usd_per_answer:1h")
+    expr = str(rule["expr"])
+    assert "kb_llm_cost_usd_total" in expr and "kb_answers_total" in expr
+    dash = json.loads(DASHBOARD.read_text(encoding="utf-8"))
+    exprs = [t["expr"] for p in dash["panels"] for t in p["targets"]]
+    assert "kb:llm_cost_usd_per_answer:1h" in exprs

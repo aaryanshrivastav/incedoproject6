@@ -57,11 +57,15 @@ class Metrics:
         routes: set[str],
         models: set[str],
         prompt_versions: set[str],
+        prompt_names: set[str] | None = None,
     ) -> None:
         self.registry = CollectorRegistry()
         self._routes = routes | {"unmatched"}
         self._models = models
         self._prompt_versions = prompt_versions
+        # The prompt name is part of the label (F6, audit phase 6): two prompts can share a
+        # version string, so the version alone does not say which prompt answered.
+        self._prompt_names = prompt_names if prompt_names is not None else {"answer"}
         r = self.registry
         self.requests = Counter(
             "kb_requests", "HTTP requests", ["route", "method", "status_class"], registry=r
@@ -103,7 +107,10 @@ class Metrics:
             "kb_llm_unpriced_calls", "Model calls with no price", ["model"], registry=r
         )
         self.answers = Counter(
-            "kb_answers", "Query requests by outcome", ["outcome", "prompt_version"], registry=r
+            "kb_answers",
+            "Query requests by outcome",
+            ["outcome", "prompt", "prompt_version"],
+            registry=r,
         )
         self.refusals = Counter("kb_refusals", "Refusals by reason", ["reason"], registry=r)
         self.guard_decisions = Counter(
@@ -117,7 +124,7 @@ class Metrics:
         self.online_faithfulness = Histogram(
             "kb_online_faithfulness",
             "Judge faithfulness of sampled live answers (0 to 1)",
-            ["prompt_version"],
+            ["prompt", "prompt_version"],
             buckets=(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0),
             registry=r,
         )
@@ -260,12 +267,18 @@ def record_call(
 
 @_safe
 def request_finished(
-    m: Metrics, route: str, outcome: str, refusal_reason: str | None, prompt_version: str | None
+    m: Metrics,
+    route: str,
+    outcome: str,
+    refusal_reason: str | None,
+    prompt_version: str | None,
+    prompt_name: str = "answer",
 ) -> None:
     """Count a finished query request by outcome (and refusals by reason)."""
     if route.endswith("/query"):
         version = prompt_version if prompt_version in m._prompt_versions else OTHER
-        m.answers.labels(outcome if outcome in OUTCOMES else OTHER, version).inc()
+        name = prompt_name if prompt_name in m._prompt_names else OTHER
+        m.answers.labels(outcome if outcome in OUTCOMES else OTHER, name, version).inc()
     if refusal_reason:
         m.refusals.labels(refusal_reason if refusal_reason in _REFUSALS else OTHER).inc()
 
@@ -301,13 +314,18 @@ _ONLINE_STATUSES = ("ok", "judge_failure", "skipped")
 
 @_safe
 def online_eval_result(
-    m: Metrics, prompt_version: str | None, status: str, score: float | None
+    m: Metrics,
+    prompt_version: str | None,
+    status: str,
+    score: float | None,
+    prompt_name: str = "answer",
 ) -> None:
     """Count one online evaluation job and record its faithfulness score when it has one."""
     m.online_eval_samples.labels(status if status in _ONLINE_STATUSES else OTHER).inc()
     if status == "ok" and score is not None:
         version = prompt_version if prompt_version in m._prompt_versions else OTHER
-        m.online_faithfulness.labels(version).observe(score)
+        name = prompt_name if prompt_name in m._prompt_names else OTHER
+        m.online_faithfulness.labels(name, version).observe(score)
 
 
 @_safe

@@ -13,6 +13,12 @@ groups:
           / clamp_min(sum(rate(kb_requests_total[5m])), 1e-9)
       - record: kb:llm_cost_usd:rate1h
         expr: sum(increase(kb_llm_cost_usd_total[1h]))
+      # Cost per answer (F7, audit phase 6). Refused answers count in the denominator, so the
+      # figure is an average over all answers, not over model calls that were billed.
+      - record: kb:llm_cost_usd_per_answer:1h
+        expr: |
+          sum(increase(kb_llm_cost_usd_total[1h]))
+          / clamp_min(sum(increase(kb_answers_total[1h])), 1e-9)
       - record: kb:refusal_ratio:15m
         expr: |
           sum(rate(kb_answers_total{outcome="refused"}[15m]))

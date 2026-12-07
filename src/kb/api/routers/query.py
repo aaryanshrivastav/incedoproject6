@@ -142,7 +142,7 @@ async def _persist_turn(
             trace_id=request_id or None,
         )
         await session.commit()
-    _note_result(result, conv_id, assistant_msg.id, standalone_question)
+    _note_result(result, conv_id, assistant_msg.id)
     if online_eval is not None:
         online_eval.maybe_enqueue(request_id, assistant_msg.id, hub_id, result)
     return assistant_msg.id
@@ -151,10 +151,13 @@ async def _persist_turn(
 _BLOCKING_REASONS = ("policy_blocked", "out_of_scope", "ungrounded")
 
 
-def _note_result(
-    result: AnswerResult, conv_id: UUID, message_id: UUID, standalone_question: str
-) -> None:
-    """Tell the trace how the request ended (IDs, reason codes and the redacted rewrite only)."""
+def _note_result(result: AnswerResult, conv_id: UUID, message_id: UUID) -> None:
+    """Tell the trace how the request ended (IDs and reason codes only).
+
+    The rewrite is noted where it is produced, already redacted (``_trace_rewrite``); it is not
+    repeated here, so the raw rewrite or a blocked question cannot overwrite it (audit phase 6,
+    F1).
+    """
     reason = result.refusal_reason.value if result.refusal_reason else None
     if result.guardrail.action is GuardrailAction.blocked or reason in _BLOCKING_REASONS:
         outcome = "blocked"
@@ -168,7 +171,6 @@ def _note_result(
         guardrail_action=result.guardrail.action.value,
         conversation_id=str(conv_id),
         message_id=str(message_id),
-        standalone_query_redacted=standalone_question,
     )
 
 
@@ -176,7 +178,19 @@ def _stream_slot_key(user_id: str) -> str:
     return f"stream_slots:{user_id}"
 
 
-_ANSWER_SLOT_KEY = "answer_slots:global"
+ANSWER_SLOT_KEY = "answer_slots:global"
+_ANSWER_SLOT_KEY = ANSWER_SLOT_KEY
+
+
+async def answers_in_flight(redis_client: Any) -> bool:
+    """True while any answer holds a global answer slot (audit phase 6, F3).
+
+    The online judge waits for, and yields to, answers so it never shares the CPU with one.
+    Raises whatever the Redis call raises; the caller treats an error as busy.
+    """
+    value = await redis_client.get(ANSWER_SLOT_KEY)
+    return int(value or 0) > 0
+
 
 SlotResult = Literal["taken", "full", "skipped"]
 """``taken``: a slot is held and must be released. ``full``: no slot. ``skipped``: Redis is down
@@ -397,6 +411,16 @@ def _build_query_response(
         usage=Usage() if blocked else result.usage,
         prompt_version=GUARD_PROMPT_VERSION if blocked else result.prompt_version,
     )
+
+
+def _trace_rewrite(guard: InputGuard, rewritten: RewrittenQuery) -> None:
+    """Put the rewrite on the trace with PII redacted (audit phase 6, F1).
+
+    The rewrite is model output built from history, and an earlier answer may repeat an e-mail
+    or phone number from a document, so it is redacted like stored text before it is traced.
+    Retrieval still uses the unredacted rewrite.
+    """
+    note(standalone_query_redacted=guard.redact_for_storage(rewritten.text))
 
 
 def _safe_rewrite(guard: InputGuard, rewritten: RewrittenQuery, original: str) -> RewrittenQuery:
@@ -628,7 +652,7 @@ async def _answer_query(
                     timeout=settings.QUERY_TIMEOUT_SECONDS,
                 )
             rewritten = _safe_rewrite(guard, rewritten, question)
-            note(standalone_query_redacted=rewritten.text)
+            _trace_rewrite(guard, rewritten)
             result, _trace = await asyncio.wait_for(
                 rag_service.ask_detailed(
                     rewritten.text, ha.access, focus_document_id=focus_document_id
@@ -698,7 +722,7 @@ async def _answer_query(
                     return
                 rewritten = _safe_rewrite(guard, rewritten, question)
                 standalone.append(rewritten.text)
-                note(standalone_query_redacted=rewritten.text)
+                _trace_rewrite(guard, rewritten)
                 async for ev_kind, ev_payload in rag_service.ask_stream(
                     rewritten.text, ha.access, focus_document_id=focus_document_id
                 ):

@@ -64,9 +64,16 @@ class World:
         queue_max: int = 10,
         timeout: float = 5.0,
         start: bool = True,
+        busy: Any = None,
     ) -> OnlineEvaluator:
         ev = OnlineEvaluator(
-            self.sf, judge, rate=rate, queue_max=queue_max, timeout_seconds=timeout
+            self.sf,
+            judge,
+            rate=rate,
+            queue_max=queue_max,
+            timeout_seconds=timeout,
+            busy=busy,
+            idle_poll_seconds=0.05,
         )
         self.app.state.online_eval = ev
         if start:
@@ -329,3 +336,103 @@ async def test_rate_zero_never_enqueues(world: World) -> None:
     await world.ask()
     await asyncio.sleep(0.2)
     assert await world.rows() == [] and ev._queue.qsize() == 0
+
+
+# --- audit phase 6, F3: the judge runs only while no answer is in flight -------------------
+
+
+class _Flag:
+    def __init__(self, value: bool = False) -> None:
+        self.value = value
+
+    async def __call__(self) -> bool:
+        return self.value
+
+
+class _CountingJudge(FakeLLM):
+    def __init__(self, delay: float = 0.0) -> None:
+        super().__init__(default_response=GOOD)
+        self.delay = delay
+        self.starts = 0
+        self.cancelled = 0
+
+    async def generate(self, prompt: str, **kw: Any) -> Any:
+        self.starts += 1
+        try:
+            await asyncio.sleep(self.delay)
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
+        return await super().generate(prompt, **kw)
+
+
+async def _until(cond: Any, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if cond():
+            return True
+        await asyncio.sleep(0.02)
+    return cond()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_judge_waits_while_an_answer_is_in_flight(world: World) -> None:
+    busy = _Flag(True)
+    judge = _CountingJudge()
+    world.install(judge, busy=busy)
+    assert (await world.ask()).status_code == 200
+    await asyncio.sleep(0.5)
+    assert judge.starts == 0 and await world.rows() == []  # held back while busy
+    busy.value = False
+    rows = await world.wait_rows(1)
+    assert [x.status for x in rows] == ["ok"]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_an_answer_starting_mid_judgement_cancels_the_judge_and_retries(
+    world: World,
+) -> None:
+    busy = _Flag(False)
+    judge = _CountingJudge(delay=1.0)
+    world.install(judge, busy=busy)
+    assert (await world.ask()).status_code == 200
+    assert await _until(lambda: judge.starts >= 1)
+    busy.value = True  # an answer starts while the judge runs
+    assert await _until(lambda: judge.cancelled >= 1, timeout=0.5)
+    assert await world.rows() == []
+    busy.value = False
+    rows = await world.wait_rows(1)
+    assert [x.status for x in rows] == ["ok"] and judge.starts >= 2
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_failing_busy_check_counts_as_busy(world: World) -> None:
+    async def broken() -> bool:
+        raise ConnectionError("redis down")
+
+    judge = _CountingJudge()
+    world.install(judge, busy=broken)
+    assert (await world.ask()).status_code == 200
+    await asyncio.sleep(0.5)
+    assert judge.starts == 0 and await world.rows() == []
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_answers_in_flight_reads_the_answer_slot_counter() -> None:
+    from kb.api.routers.query import ANSWER_SLOT_KEY, answers_in_flight
+
+    r = aioredis.from_url("redis://localhost:6379/0", decode_responses=True)
+    try:
+        await r.delete(ANSWER_SLOT_KEY)
+        assert await answers_in_flight(r) is False
+        await r.set(ANSWER_SLOT_KEY, 1)
+        assert await answers_in_flight(r) is True
+        await r.set(ANSWER_SLOT_KEY, 0)
+        assert await answers_in_flight(r) is False
+    finally:
+        await r.delete(ANSWER_SLOT_KEY)
+        await r.aclose()

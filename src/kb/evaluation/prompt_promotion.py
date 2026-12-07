@@ -5,19 +5,27 @@ candidate's hash to ``prompts/registry.lock``, which releases the file: from the
 immutable. It needs a promotable comparison report for exactly the active version versus the
 candidate, with matching file hashes, produced after the candidate file was last modified. It
 never commits; the caller prints the git commands.
+
+The verdict stored in the report is not trusted on its own (audit phase 6, F2): the report must
+come from the canonical golden set (``eval/golden/golden.jsonl``, whose hash it records), have
+evaluated items and metrics, carry every required condition, and have no failed condition or
+failing gated metric.
 """
 
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from kb.evaluation.prompt_compare import CompareReport, load_compare_report
+from kb.evaluation.golden import GoldenFormatError, golden_file_hash
+from kb.evaluation.prompt_compare import REQUIRED_CONDITIONS, CompareReport, load_compare_report
 from kb.generation.prompts import (
     PromptLoadError,
     PromptRegistry,
     parse_prompt_file,
     prompt_file_name,
 )
+
+CANONICAL_GOLDEN = Path("eval/golden/golden.jsonl")
 
 
 class PromotionError(Exception):
@@ -32,13 +40,21 @@ def _display(path: Path) -> str:
 
 
 def check_promotion(
-    registry: PromptRegistry, name: str, version: str, report_dir: Path | None
+    registry: PromptRegistry,
+    name: str,
+    version: str,
+    report_dir: Path | None,
+    golden_path: Path = CANONICAL_GOLDEN,
 ) -> CompareReport:
     """Verify every promotion precondition and return the report.
 
+    Args:
+        golden_path: The canonical golden set; the report must have been run on exactly it.
+
     Raises:
         PromotionError: no report, a report for other versions or a stale one, hashes that no
-            longer match, a non-promotable verdict, or an invalid or already-active candidate.
+            longer match, another golden set, no items or metrics, a missing or failed
+            condition, a failing gated metric, or an invalid or already-active candidate.
     """
     if report_dir is None:
         raise PromotionError("A comparison report is required (--report DIR).")
@@ -74,10 +90,32 @@ def check_promotion(
         raise PromotionError(
             "The report is older than the candidate file's last modification; run compare again."
         )
-    if not report.promotable:
-        failed = [c.name for c in report.conditions if not c.passed]
-        raise PromotionError("The report is not promotable: " + ", ".join(failed))
+    _check_report_contents(report, golden_path)
     return report
+
+
+def _check_report_contents(report: CompareReport, golden_path: Path) -> None:
+    """Re-derive the verdict from the report's contents instead of its stored flag (F2)."""
+    try:
+        canonical = golden_file_hash(golden_path)
+    except (OSError, ValueError, GoldenFormatError) as exc:
+        raise PromotionError(f"Cannot read the canonical golden set {golden_path}: {exc}") from exc
+    if report.golden_hash != canonical:
+        raise PromotionError(
+            f"The report was run on another golden set ({report.golden_hash[:8]}); promotion "
+            f"needs a comparison on {_display(golden_path)} ({canonical[:8]})."
+        )
+    if report.n_items < 1 or not report.metrics:
+        raise PromotionError("The report has no evaluated items or no metrics.")
+    present = {c.name for c in report.conditions}
+    missing = [c for c in REQUIRED_CONDITIONS if c not in present]
+    if missing:
+        raise PromotionError("The report is missing required conditions: " + ", ".join(missing))
+    failed = [c.name for c in report.conditions if not c.passed]
+    regressed = [m.metric for m in report.metrics if m.gated and m.status == "FAIL"]
+    failed += [f"{metric} (gated, FAIL)" for metric in regressed]
+    if failed or not report.promotable:
+        raise PromotionError("The report is not promotable: " + (", ".join(failed) or "verdict"))
 
 
 def promote(
