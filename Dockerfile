@@ -73,24 +73,29 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --user-group --create-home --home-dir /home/kb kb \
  && mkdir -p /app /models /app/data \
- && chown -R kb:kb /app /models /home/kb
+ && chown -R kb:kb /app/data /models /home/kb
 WORKDIR /app
+# Code, prompts and config are copied below owned by root and read-only for `kb`: the runtime
+# user can write only /app/data, /models and its home (audit phase 7, F13).
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
     HF_HOME=/models \
     SERVE_WEB=true \
     WEB_DIST_DIR=/app/web/dist
-COPY --from=builder --chown=kb:kb /app/.venv /app/.venv
+COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder --chown=kb:kb /models /models
-COPY --chown=kb:kb src ./src
-COPY --chown=kb:kb migrations ./migrations
-COPY --chown=kb:kb alembic.ini ./alembic.ini
-COPY --chown=kb:kb prompts ./prompts
-COPY --chown=kb:kb config ./config
-COPY --from=web --chown=kb:kb /web/dist ./web/dist
+COPY src ./src
+COPY migrations ./migrations
+COPY alembic.ini ./alembic.ini
+COPY prompts ./prompts
+COPY config ./config
+COPY --from=web /web/dist ./web/dist
 USER kb
 EXPOSE 8000
-HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=5 \
-  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+# Ready, not just alive: `/health/ready` is 503 until the models are warm and while shutting
+# down, so `docker compose up --wait` and orchestrators wait for a service that can answer.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=5 \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
 # `kb serve` is uvicorn with SHUTDOWN_GRACE_SECONDS as its graceful timeout (D-150).
 CMD ["kb", "serve", "--host", "0.0.0.0", "--port", "8000"]

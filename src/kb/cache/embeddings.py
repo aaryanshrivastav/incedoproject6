@@ -21,8 +21,12 @@ _SPACES = re.compile(r"\s+")
 
 
 def normalize_query(text: str) -> str:
-    """NFKC, collapsed whitespace, trimmed, case-folded: what two equivalent queries share."""
-    return _SPACES.sub(" ", unicodedata.normalize("NFKC", text)).strip().casefold()
+    """NFC, collapsed whitespace, trimmed: what two queries that mean the same share.
+
+    Case and compatibility characters are kept: ``US`` and ``us``, or ``10²`` and ``102``, are
+    different questions, and a cache must not answer one with the other (audit phase 7, F8).
+    """
+    return _SPACES.sub(" ", unicodedata.normalize("NFC", text)).strip()
 
 
 def query_digest(text: str) -> str:

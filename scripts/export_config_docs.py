@@ -63,6 +63,7 @@ GROUPS: list[tuple[str, str, list[str]]] = [
             "RATE_LIMIT_GUEST_SIGNIN",
             "RATE_LIMIT_GUEST_QUERY",
             "MAX_INFLIGHT_ANSWERS",
+            "MAX_INFLIGHT_ANSWERS_PER_USER",
             "RATE_LIMIT_ON_ERROR",
         ],
     ),
@@ -110,6 +111,9 @@ GROUPS: list[tuple[str, str, list[str]]] = [
         "Answer generation",
         "Model choice, citation policy and refusal gating.",
         [
+            "LLM_BACKEND",
+            "LOCAL_LLM_PROVIDER",
+            "LOCAL_LLM_MODEL",
             "LLM_PROVIDER",
             "LLM_MODEL",
             "FAKE_LLM_MODE",
@@ -165,6 +169,17 @@ GROUPS: list[tuple[str, str, list[str]]] = [
             "OLLAMA_KEEP_ALIVE",
             "OLLAMA_TIMEOUT_SECONDS",
             "OLLAMA_MAX_TOKENS",
+        ],
+    ),
+    (
+        "OpenRouter",
+        "Settings for the hosted OpenRouter adapter (used when a provider is openrouter, D-169).",
+        [
+            "OPENROUTER_API_KEY",
+            "OPENROUTER_LLM_MODEL",
+            "OPENROUTER_BASE_URL",
+            "OPENROUTER_TIMEOUT_SECONDS",
+            "OPENROUTER_MAX_TOKENS",
         ],
     ),
     (
@@ -308,7 +323,7 @@ def render() -> str:
         " development.",
         "- Variables marked _required_ have no usable default; the app will not start"
         " without them.",
-        "- Tests never read `DATABASE_URL`; they use `TEST_DATABASE_URL` (see `CONTRIBUTING.md`).",
+        "- Tests never read `DATABASE_URL`; they use `TEST_DATABASE_URL`.",
         "",
     ]
     for title, blurb, names in GROUPS:

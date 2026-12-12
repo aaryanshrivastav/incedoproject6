@@ -186,13 +186,27 @@ async def test_each_sample_document_answers_with_citations_that_exist_in_the_dat
 
 
 @pytest.mark.integration
-async def test_the_planted_fact_is_in_the_cited_text(world: World) -> None:
+async def test_the_planted_fact_is_in_the_stored_text_of_a_cited_chunk(
+    world: World, db_session: AsyncSession
+) -> None:
     entry = MANIFEST["hr_benefits_guide.pdf"]
 
     body = (await world.ask("handbook", entry["question"])).json()
 
-    cited_text = " ".join(c["snippet"] for c in body["citations"])
-    assert entry["planted_fact"].rstrip(".") in cited_text or "dental" in cited_text.lower()
+    assert body["citations"], body
+    cited_ids = [UUID(c["chunk_id"]) for c in body["citations"]]
+    texts = (
+        (await db_session.execute(select(ChunkModel.text).where(ChunkModel.id.in_(cited_ids))))
+        .scalars()
+        .all()
+    )
+    # The snippet is cut short, so the fact is checked in the cited chunks' stored text. Exactly
+    # the planted fact: a looser word such as the topic name would pass for a wrong chunk
+    # (audit phase 7, F14).
+    assert any(entry["planted_fact"].rstrip(".") in text for text in texts), (
+        entry["planted_fact"],
+        texts,
+    )
 
 
 @pytest.mark.integration

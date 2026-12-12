@@ -384,7 +384,14 @@ async def test_overload_is_an_honest_503_with_retry_after_and_capacity_recovers(
     stack: Stack,
 ) -> None:
     llm = FaultyLLM(fake(), FaultPlan(script=["latency"], latency_seconds=0.6))
-    app = stack.build(make_settings(LLM_MAX_CONCURRENCY=1, LLM_QUEUE_MAX_DEPTH=0), llm=llm)
+    # One user sends both requests; the per-user answer cap (D-165) is lifted so this test
+    # exercises the model gate, not that cap.
+    app = stack.build(
+        make_settings(
+            LLM_MAX_CONCURRENCY=1, LLM_QUEUE_MAX_DEPTH=0, MAX_INFLIGHT_ANSWERS_PER_USER=2
+        ),
+        llm=llm,
+    )
     async with stack.client(app) as client:
         slow = asyncio.create_task(stack.ask(client))
         # Wait until the first answer holds the only model slot. A fixed sleep assumed retrieval
@@ -415,7 +422,12 @@ async def test_a_request_that_waits_in_the_queue_is_served_when_a_slot_frees(
 ) -> None:
     llm = FaultyLLM(fake(), FaultPlan(script=["latency"], latency_seconds=0.3))
     app = stack.build(
-        make_settings(LLM_MAX_CONCURRENCY=1, LLM_QUEUE_MAX_DEPTH=2, LLM_QUEUE_MAX_WAIT_SECONDS=10),
+        make_settings(
+            LLM_MAX_CONCURRENCY=1,
+            LLM_QUEUE_MAX_DEPTH=2,
+            LLM_QUEUE_MAX_WAIT_SECONDS=10,
+            MAX_INFLIGHT_ANSWERS_PER_USER=2,  # one user, two requests: test the queue, not D-165
+        ),
         llm=llm,
     )
     async with stack.client(app) as client:

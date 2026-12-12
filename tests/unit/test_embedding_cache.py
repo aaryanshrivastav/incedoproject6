@@ -68,14 +68,15 @@ async def test_the_second_identical_query_is_a_hit_and_skips_the_model() -> None
     assert (counter("miss"), counter("hit")) == (1.0, 1.0)
 
 
-async def test_equivalent_spellings_share_one_entry() -> None:
+async def test_whitespace_variants_share_one_entry_but_case_variants_do_not() -> None:
     inner = CountingEmbedder()
     wrapped = InstrumentedEmbedder(inner, cache=cache_for(FakeRedis()))
 
     await wrapped.embed_query("Vacation   Days ")
-    await wrapped.embed_query("vacation days")
-
+    await wrapped.embed_query("Vacation Days")
     assert inner.query_calls == 1
+    await wrapped.embed_query("vacation days")  # a different question (audit phase 7, F8)
+    assert inner.query_calls == 2
 
 
 async def test_a_different_embedding_model_misses() -> None:
@@ -95,7 +96,7 @@ async def test_a_different_dimension_or_query_prefix_is_a_different_model_id() -
 
 async def test_the_key_has_the_documented_shape() -> None:
     cache = cache_for(FakeRedis())
-    assert cache.key("Hello") == f"emb:{cache.model_id}:{query_digest('hello')}"
+    assert cache.key("Hello") == f"emb:{cache.model_id}:{query_digest('Hello')}"
     assert len(query_digest("x")) == 64
 
 

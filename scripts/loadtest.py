@@ -422,6 +422,7 @@ def server_env(providers: str, database_url: str, redis_url: str) -> dict[str, s
         "METRICS_TOKEN": METRICS_TOKEN,
         "RATE_LIMIT_DEFAULT": "100000", "RATE_LIMIT_QUERY": "100000", "RATE_LIMIT_IP": "100000",
         "RATE_LIMIT_UPLOAD": "100000", "MAX_CONCURRENT_STREAMS_PER_USER": "50",
+        "MAX_INFLIGHT_ANSWERS_PER_USER": "50",
         "QUOTA_MAX_QUERIES_PER_USER_PER_DAY": "0", "QUOTA_MAX_MESSAGES_PER_ORG": "0",
         "QUOTA_MAX_CONVERSATIONS_PER_ORG": "0", "QUOTA_MAX_DOCUMENTS_PER_ORG": "0",
         "ANSWER_CACHE_ENABLED": "false",

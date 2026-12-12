@@ -80,8 +80,9 @@ Each prompt-layer retry is a normal call through the client, so it gets its own 
 
 ## Backpressure
 
-Two gates, in this order:
+Three gates, in this order:
 
+0. **Per-user answer slot** (`MAX_INFLIGHT_ANSWERS_PER_USER`, default 1, Redis, JSON and SSE): one user may have this many answers running. Over it the user gets `429 rate_limited` with `Retry-After: 5`, before the global slot is touched, so one account cannot hold every global slot and turn others away with `503` (phase 7 audit F5, D-165). A guest signs in as a new user each time, so the per-IP guest limits (`RATE_LIMIT_GUEST_SIGNIN`, `RATE_LIMIT_GUEST_QUERY`) remain the bound for guests.
 1. **Redis answer slot** (existing, `MAX_INFLIGHT_ANSWERS`, per cluster): admission control for whole requests. Full means an immediate `503`.
 2. **In-process model gate** (new, `LLM_MAX_CONCURRENCY`, per process): bounds model calls actually running. Priority order: live **answer and rewrite**, then **guard**, then **judge**. Waiting calls queue up to `LLM_QUEUE_MAX_DEPTH`, each for at most `LLM_QUEUE_MAX_WAIT_SECONDS` (and never past the request deadline). Beyond that the call is refused with `ServiceBusyError`, which the API returns as `503` with `Retry-After`. Judge calls are exempt from the depth and wait limits (they wait for an idle moment as long as they must); the online evaluator also checks the gate and the Redis counter before it starts and while it runs, and abandons a judge call the moment live work appears (D-138). So the judge never delays live answers.
 

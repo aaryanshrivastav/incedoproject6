@@ -12,6 +12,7 @@ from kb.domain.protocols import (
 from kb.llm.bm25_reranker import BM25Reranker
 from kb.llm.fakes import FakeEmbedder, FakeLLM, FakeNLI, FakeReranker
 from kb.llm.ollama import OllamaLLM
+from kb.llm.openrouter import OpenRouterLLM
 
 logger = logging.getLogger(__name__)
 
@@ -92,11 +93,40 @@ def build_reranker(settings: Settings | None = None) -> RerankerProtocol:
     )
 
 
+def _openrouter(settings: Settings, model: str, setting_name: str) -> OpenRouterLLM:
+    """An OpenRouter client for ``model``, or ConfigError when it cannot work (D-169).
+
+    Both mistakes are caught at start-up instead of on the first request, which on the free
+    tier would also spend part of a small daily quota: a missing key, and a model name that is
+    not an OpenRouter id (those are ``vendor/name``, so a leftover Ollama tag such as
+    ``llama3.2:3b`` is refused). The key is never part of the message.
+    """
+    if not settings.OPENROUTER_API_KEY.strip():
+        raise ConfigError(
+            f"OPENROUTER_API_KEY is required when {setting_name} is 'openrouter'. "
+            "Set it in the environment or .env."
+        )
+    cleaned = model.strip()
+    if "/" not in cleaned:
+        raise ConfigError(
+            f"The model for {setting_name}='openrouter' must be an OpenRouter model id "
+            f"such as 'vendor/name:free', got '{cleaned}'."
+        )
+    return OpenRouterLLM(
+        settings.OPENROUTER_API_KEY,
+        cleaned,
+        base_url=settings.OPENROUTER_BASE_URL,
+        timeout_seconds=settings.OPENROUTER_TIMEOUT_SECONDS,
+        default_max_tokens=settings.OPENROUTER_MAX_TOKENS,
+    )
+
+
 def build_llm(settings: Settings | None = None) -> LLMProtocol:
     """Select and instantiate an LLMProtocol implementation from configuration.
 
     'fake' is always available for deterministic local testing.
     'ollama' connects to local Ollama daemon using configured model.
+    'openrouter' calls OpenRouter's hosted API with LLM_MODEL as the model id (D-169).
     """
     if settings is None:
         settings = get_settings()
@@ -105,7 +135,7 @@ def build_llm(settings: Settings | None = None) -> LLMProtocol:
     if not provider:
         raise ConfigError(
             "LLM_PROVIDER is unset. Set LLM_PROVIDER='fake' for testing "
-            "or 'ollama' for local inference."
+            "'ollama' for local inference or 'openrouter' for the hosted demo."
         )
 
     if provider == "fake":
@@ -124,8 +154,12 @@ def build_llm(settings: Settings | None = None) -> LLMProtocol:
             default_max_tokens=settings.OLLAMA_MAX_TOKENS,
         )
 
+    if provider == "openrouter":
+        return _openrouter(settings, settings.LLM_MODEL, "LLM_PROVIDER")
+
     raise ConfigError(
-        f"Unsupported LLM_PROVIDER '{provider}'. Supported providers: 'fake', 'ollama'."
+        f"Unsupported LLM_PROVIDER '{provider}'. Supported providers: 'fake', 'ollama', "
+        "'openrouter'."
     )
 
 
@@ -153,8 +187,11 @@ def build_fallback_llm(settings: Settings | None = None) -> LLMProtocol | None:
             timeout_seconds=settings.OLLAMA_TIMEOUT_SECONDS,
             default_max_tokens=settings.OLLAMA_MAX_TOKENS,
         )
+    if provider == "openrouter":
+        return _openrouter(settings, model, "LLM_FALLBACK_PROVIDER")
     raise ConfigError(
-        f"Unsupported LLM_FALLBACK_PROVIDER '{provider}'. Supported providers: 'fake', 'ollama'."
+        f"Unsupported LLM_FALLBACK_PROVIDER '{provider}'. Supported providers: 'fake', 'ollama', "
+        "'openrouter'."
     )
 
 
@@ -171,7 +208,7 @@ def build_judge(settings: Settings | None = None) -> LLMProtocol:
     if not provider:
         raise ConfigError(
             "JUDGE_PROVIDER is unset. Set JUDGE_PROVIDER='fake' for testing "
-            "or 'ollama' with JUDGE_MODEL for evaluation."
+            "'ollama' or 'openrouter' with JUDGE_MODEL for evaluation."
         )
 
     if provider == "fake":
@@ -190,8 +227,12 @@ def build_judge(settings: Settings | None = None) -> LLMProtocol:
             default_max_tokens=settings.OLLAMA_MAX_TOKENS,
         )
 
+    if provider == "openrouter":
+        return _openrouter(settings, settings.JUDGE_MODEL, "JUDGE_PROVIDER")
+
     raise ConfigError(
-        f"Unsupported JUDGE_PROVIDER '{provider}'. Supported providers: 'fake', 'ollama'."
+        f"Unsupported JUDGE_PROVIDER '{provider}'. Supported providers: 'fake', 'ollama', "
+        "'openrouter'."
     )
 
 
@@ -233,8 +274,11 @@ def build_guard_llm(settings: Settings | None = None) -> LLMProtocol:
             timeout_seconds=settings.OLLAMA_TIMEOUT_SECONDS,
             default_max_tokens=settings.OLLAMA_MAX_TOKENS,
         )
+    if provider == "openrouter":
+        return _openrouter(settings, model, "GUARD_LLM_PROVIDER")
     raise ConfigError(
-        f"Unsupported guard LLM provider '{provider}'. Supported providers: 'fake', 'ollama'."
+        f"Unsupported guard LLM provider '{provider}'. Supported providers: 'fake', 'ollama', "
+        "'openrouter'."
     )
 
 

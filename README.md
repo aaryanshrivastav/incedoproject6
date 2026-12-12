@@ -339,8 +339,6 @@ make eval-baseline  # re-run the golden eval and gate it against the current bas
 
 Tests never touch the database in `DATABASE_URL`. They run against a local `TEST_DATABASE_URL`, which defaults to the Compose container and must be a local host. A test run cannot truncate a shared database.
 
-For the workflow, conventions and pull-request checklist, see [CONTRIBUTING.md](CONTRIBUTING.md).
-
 ---
 
 ## Security
@@ -351,7 +349,7 @@ For the workflow, conventions and pull-request checklist, see [CONTRIBUTING.md](
 - Rate limits are enforced per user and per IP, and fail closed by default. Guest sign-ins, guest queries and concurrent answers have their own caps (`RATE_LIMIT_GUEST_SIGNIN`, `RATE_LIMIT_GUEST_QUERY`, `MAX_INFLIGHT_ANSWERS`).
 - Uploads are size-capped, PDFs are page-capped and OCR is bounded, so a single file cannot exhaust the machine.
 
-Please read [docs/SECURITY.md](docs/SECURITY.md) for the security model and its limits, and [SECURITY.md](SECURITY.md) for how to report a vulnerability. **Do not open a public issue for a security problem.**
+Please read [docs/SECURITY.md](docs/SECURITY.md) for the security model and its limits. **Do not open a public issue for a security problem.**
 
 ---
 
@@ -435,14 +433,11 @@ Known limitations (the maintained list is [docs/LIMITATIONS.md](docs/LIMITATIONS
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Recorded design decisions and their reasons |
 | [docs/RUNBOOK-observability.md](docs/RUNBOOK-observability.md) | What each alert means and what to check |
 | [docs/PHASES.md](docs/PHASES.md) | Build phases and exit criteria |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Development workflow, conventions and review checklist |
 | [docs/SECURITY.md](docs/SECURITY.md) | Technical security model: trust boundaries, guards, auth, CSP, dependencies |
-| [SECURITY.md](SECURITY.md) | How to report a vulnerability |
 | [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | Known limitations with impact, mitigation and owner |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations: backup, migrations, rotation, cache flush, models, alerts |
 | [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md) | Generated evaluation, red-team, latency and load-test summary |
 | [docs/verification/](docs/verification/) | Fresh-clone quickstart transcripts |
-| [CHANGELOG.md](CHANGELOG.md) | Notable changes by release |
 
 ---
 

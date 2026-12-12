@@ -52,9 +52,9 @@ eval/{golden,baselines,reports}/
 web/                   # React UI; openapi.json and schema.d.ts are generated
 scripts/               # export_openapi.py, export_config_docs.py, sample-corpus and dev seeding tools
 .github/workflows/     # ci, web, eval, redteam, observability, prompt-compare, security, docker, quickstart
-docs/{ARCHITECTURE.md,CONFIGURATION.md,PHASES.md,DECISIONS.md,EXPERIMENTS_D4_D5.md,DESIGN.md,ui/,audits/}  # DESIGN.md is reference only
+docs/{ARCHITECTURE.md,CONFIGURATION.md,PHASES.md,DECISIONS.md,DESIGN.md,ui/,audits/}  # DESIGN.md is reference only
 Dockerfile, .dockerignore, .security/allowlist.yml   # image and dependency-audit allowlist (reason + expiry)
-README.md, CONTRIBUTING.md, SECURITY.md, CHANGELOG.md, LICENSE   # public-facing root docs
+README.md, LICENSE   # public-facing root docs
 ```
 
 ## Invariants (non-negotiable; audits check these by ID)

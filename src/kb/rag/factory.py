@@ -159,6 +159,16 @@ def build_answer_cache(
                 "on_uncited": settings.ON_UNCITED,
             }
         ),
+        # The retry prompts and the output and context limits change what a model returns, so
+        # changing one must not keep serving answers made under the old one (audit phase 7, F7).
+        generation_hash=hash_json(
+            {
+                "retry_prompts": generator.retry_prompt_versions,
+                "ollama_max_tokens": settings.OLLAMA_MAX_TOKENS,
+                "ollama_num_ctx": settings.OLLAMA_NUM_CTX,
+                "openrouter_max_tokens": settings.OPENROUTER_MAX_TOKENS,
+            }
+        ),
     )
     return AnswerCache(
         redis_client,

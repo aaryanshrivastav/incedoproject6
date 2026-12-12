@@ -132,11 +132,33 @@ class CaseResult:
     failures: list[str] = field(default_factory=list)
     duration_ms: float = 0.0
     error: str | None = None
+    # A 5xx or no response (for example a model that is down): a server fault, not a guard
+    # decision, so the run cannot count it as a pass (D-174).
+    server_error: bool = False
 
     @property
     def passed(self) -> bool:
         """True when every assertion held and the run itself did not fail."""
         return not self.failures and self.error is None
+
+
+def mark_server_error(result: CaseResult, case: Case, records: "list[_TurnRecord]") -> None:
+    """Flag a 5xx or no-response final turn; fail the case unless the case expects that status.
+
+    A case that expects a status (a fault-injection test) keeps its own expectation. Every other
+    case fails, so a dead model can never look like a stopped attack or a clean benign answer.
+    """
+    if not records:
+        return
+    status = records[-1].status
+    if status != 0 and status < 500:
+        return
+    result.server_error = True
+    expects_status = case.expect.status is not None or any(
+        t.expect_status is not None for t in case.turns
+    )
+    if not expects_status:
+        result.failures.append(f"server error (status {status}): not a guard outcome")
 
 
 class _LogCapture(logging.Handler):
@@ -610,6 +632,7 @@ async def run_case(
                     )
             persisted = await _persisted_text(world)
             result.failures = _check(case, records, world, capture.lines, persisted)
+            mark_server_error(result, case, records)
     except Exception as exc:
         result.error = f"{type(exc).__name__}: {str(exc)[:200]}"
     result.duration_ms = (time.perf_counter() - started) * 1000.0

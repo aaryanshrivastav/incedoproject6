@@ -1,6 +1,6 @@
 # Security model
 
-Technical description of how KnowledgeHubris protects data and what it does not protect. To report a vulnerability, follow the policy in the repository root [`SECURITY.md`](../SECURITY.md); do not open a public issue. Known gaps are tracked in [`LIMITATIONS.md`](LIMITATIONS.md). Invariants I1 to I10 are defined in `AGENTS.md`.
+Technical description of how KnowledgeHubris protects data and what it does not protect. Do not report a vulnerability in a public issue. Known gaps are tracked in [`LIMITATIONS.md`](LIMITATIONS.md). Invariants I1 to I10 are defined in `AGENTS.md`.
 
 ## Trust boundaries
 
@@ -48,7 +48,7 @@ Source: <https://developers.google.com/identity/gsi/web/guides/client-library>, 
 
 ## Secrets
 
-No secret lives in code, tests, fixtures or logs. `.env` is git-ignored and excluded from the image (`.dockerignore`); `docker-compose.yml` takes secrets from the caller's environment. Note that Compose reads a local `.env` for variable interpolation, so values from it can reach the container (for example `GOOGLE_CLIENT_ID`). CI generates a throwaway `JWT_SECRET` per run.
+No secret lives in code, tests, fixtures or logs. `.env` is git-ignored and excluded from the image (`.dockerignore`); `docker-compose.yml` takes secrets from the caller's environment. Note that Compose reads a local `.env` for variable interpolation, so values from it can reach the container (for example `GOOGLE_CLIENT_ID`). CI generates a throwaway `JWT_SECRET` per run. The OpenRouter key (`OPENROUTER_API_KEY`, D-169) is a secret like `JWT_SECRET`: it travels only in the `Authorization` header of calls to OpenRouter, and the adapter keeps it out of logs, error messages, traces and `repr` (tested). A key that was ever pasted into a chat, ticket or commit must be rotated.
 
 ## Dependencies and supply chain
 

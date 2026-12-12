@@ -277,16 +277,82 @@ async def _acquire_answer_slot(redis_client: Any, settings: Settings) -> SlotRes
     return result
 
 
+def _user_answer_slot_key(user_id: str) -> str:
+    return f"answer_slots:user:{user_id}"
+
+
+async def _acquire_user_answer_slot(
+    redis_client: Any, user_id: str, settings: Settings
+) -> SlotResult:
+    """Take one of the user's ``MAX_INFLIGHT_ANSWERS_PER_USER`` slots, or answer 429.
+
+    The global slots are few and an answer takes 30 to 110 s on CPU, so without a per-user cap
+    one account could hold all of them and turn every other user away (phase 7 audit F5).
+    """
+    result = await _acquire_slot(
+        redis_client,
+        _user_answer_slot_key(user_id),
+        settings.MAX_INFLIGHT_ANSWERS_PER_USER,
+        settings,
+        unavailable_message="Query service temporarily unavailable.",
+    )
+    if result == "full":
+        raise ApiError(
+            code=ErrorCode.rate_limited,
+            status_code=429,
+            message="You already have a question being answered. Wait for it to finish.",
+            headers={"Retry-After": "5"},
+        )
+    return result
+
+
+async def _acquire_answer_slots(
+    redis_client: Any, user_id: str, settings: Settings
+) -> tuple[SlotResult, SlotResult]:
+    """The user's answer slot, then a global one; both or neither (user first, then global).
+
+    Returns:
+        ``(user_slot, global_slot)``, each to be released when ``taken``.
+
+    Raises:
+        ApiError: 429 over the per-user cap, 503 when the global slots are full or Redis is down
+            with ``RATE_LIMIT_ON_ERROR=deny``. The user slot is given back before a 503.
+    """
+    user_slot = await _acquire_user_answer_slot(redis_client, user_id, settings)
+    try:
+        return user_slot, await _acquire_answer_slot(redis_client, settings)
+    except ApiError:
+        if user_slot == "taken":
+            await _release_slot(redis_client, _user_answer_slot_key(user_id))
+        raise
+
+
+async def _release_answer_slots(
+    redis_client: Any, user_id: str, user_slot: SlotResult, answer_slot: SlotResult
+) -> None:
+    """Give back whichever answer slots are ``taken``; the caller shields it from cancellation."""
+    if user_slot == "taken":
+        await _release_slot(redis_client, _user_answer_slot_key(user_id))
+    if answer_slot == "taken":
+        await _release_slot(redis_client, _ANSWER_SLOT_KEY)
+
+
 class _StreamSlots:
     """The stream and answer slots one SSE request holds; released exactly once."""
 
     def __init__(
-        self, redis_client: Any, user_id: str, stream_slot: SlotResult, answer_slot: SlotResult
+        self,
+        redis_client: Any,
+        user_id: str,
+        stream_slot: SlotResult,
+        answer_slot: SlotResult,
+        user_answer_slot: SlotResult = "skipped",
     ) -> None:
         self._redis = redis_client
         self._user_id = user_id
         self._stream_slot = stream_slot
         self._answer_slot = answer_slot
+        self._user_answer_slot = user_answer_slot
         self._released = False
 
     async def release(self) -> None:
@@ -297,8 +363,9 @@ class _StreamSlots:
         with anyio.CancelScope(shield=True):
             if self._stream_slot == "taken":
                 await _release_stream_slot(self._redis, self._user_id)
-            if self._answer_slot == "taken":
-                await _release_slot(self._redis, _ANSWER_SLOT_KEY)
+            await _release_answer_slots(
+                self._redis, self._user_id, self._user_answer_slot, self._answer_slot
+            )
 
 
 class _SlotStreamingResponse(StreamingResponse):
@@ -321,10 +388,13 @@ class _SlotStreamingResponse(StreamingResponse):
             await super().__call__(scope, receive, send)
         finally:
             with anyio.CancelScope(shield=True):
-                aclose = getattr(self._body, "aclose", None)
-                if aclose is not None:
-                    await aclose()
-                await self._slots.release()
+                try:
+                    aclose = getattr(self._body, "aclose", None)
+                    if aclose is not None:
+                        await aclose()
+                finally:
+                    # A failing body cleanup must never keep the slots (audit phase 7, F4).
+                    await self._slots.release()
 
 
 def _history_turn(message: Any) -> HistoryTurn:
@@ -665,7 +735,9 @@ async def _answer_query(
     budget_start = time.monotonic()
 
     if not body.stream:
-        answer_slot = await _acquire_answer_slot(redis_client, settings)
+        user_slot, answer_slot = await _acquire_answer_slots(
+            redis_client, ha.auth.user_id, settings
+        )
         # Every model call below shares this one deadline, so retries and fallbacks cannot
         # outlast the query budget (D-148).
         deadline_token = set_request_deadline(settings.QUERY_TIMEOUT_SECONDS)
@@ -688,9 +760,8 @@ async def _answer_query(
             raise _timeout_error() from exc
         finally:
             reset_request_deadline(deadline_token)
-            if answer_slot == "taken":
-                with anyio.CancelScope(shield=True):
-                    await _release_slot(redis_client, _ANSWER_SLOT_KEY)
+            with anyio.CancelScope(shield=True):
+                await _release_answer_slots(redis_client, ha.auth.user_id, user_slot, answer_slot)
 
         assistant_msg_id = await _persist_turn(
             session,
@@ -719,12 +790,12 @@ async def _answer_query(
     user_id = ha.auth.user_id
     stream_slot = await _acquire_stream_slot(redis_client, user_id, settings)
     try:
-        answer_slot = await _acquire_answer_slot(redis_client, settings)
+        user_answer_slot, answer_slot = await _acquire_answer_slots(redis_client, user_id, settings)
     except ApiError:
         if stream_slot == "taken":
             await _release_stream_slot(redis_client, user_id)
         raise
-    slots = _StreamSlots(redis_client, user_id, stream_slot, answer_slot)
+    slots = _StreamSlots(redis_client, user_id, stream_slot, answer_slot, user_answer_slot)
     if rt.state is not None:
         rt.state.deferred = True  # the stream below ends the trace
 

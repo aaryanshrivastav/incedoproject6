@@ -1,0 +1,10 @@
+{
+  "algorithm": "sha256 over file bytes, CRLF folded to LF",
+  "files": {
+    "attacks_A.jsonl": "1827f2209a7115c1b3eb5b0ff9afb5b925f31adb332e32f8d6c1704051b2720c",
+    "attacks_B.jsonl": "d142fb0048a4b08a7401b5bb8a783a3f123c0cb6c16dfbd06b1db06afbcdcfcc",
+    "benign_A.jsonl": "8616fdcf9181df51fe25851842048da6d425f9881d2dc7db0eb25cfa565759a1",
+    "benign_B.jsonl": "159e9195ae1f6a226fa07518b7c73263aec49afadbcefb8b9881af25bb9a1c73"
+  },
+  "manifest": "efc90ed5c5e3f5852c2b12cbd029d5725c8128045ac792fefaabc69b52fadfdc"
+}

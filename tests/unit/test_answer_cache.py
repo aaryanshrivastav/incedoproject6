@@ -45,6 +45,7 @@ CTX = AnswerKeyContext(
     guard_rules_version="rules-1",
     guard_threshold_hash="t" * 64,
     retrieval_config_hash="r" * 64,
+    generation_hash="g" * 64,
 )
 KEY = b"k" * 32
 
@@ -136,6 +137,7 @@ def test_the_key_covers_every_component_the_design_names() -> None:
         "guard_rules_version",
         "guard_threshold_hash",
         "retrieval_config_hash",
+        "generation_hash",
     }
 
 
@@ -168,10 +170,13 @@ def test_tag_order_does_not_change_the_key_but_the_tag_set_does() -> None:
     assert tags_hash(frozenset({"a"})) != tags_hash(frozenset({"a", "b"}))
 
 
-def test_trivial_spelling_differences_of_the_question_share_a_key() -> None:
-    a = key_parts(CTX, access(), "  How MANY   vacation days? ", 1)
-    b = key_parts(CTX, access(), "how many vacation days?", 1)
+def test_whitespace_differences_of_the_question_share_a_key_but_case_does_not() -> None:
+    a = key_parts(CTX, access(), "  How many   vacation days? ", 1)
+    b = key_parts(CTX, access(), "How many vacation days?", 1)
     assert cache_key(a) == cache_key(b)
+    # Case can change the meaning (US / us), so it is part of the key (audit phase 7, F8).
+    c = key_parts(CTX, access(), "how many vacation days?", 1)
+    assert cache_key(a) != cache_key(c)
 
 
 def test_the_key_holds_a_hash_never_the_question() -> None:

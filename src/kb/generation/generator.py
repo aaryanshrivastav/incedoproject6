@@ -95,6 +95,12 @@ class Generator:
         self._json_retry_meta, self._json_retry_prompt = load_prompt(JSON_RETRY_PROMPT)
         self._uncited_retry_meta, self._uncited_retry_prompt = load_prompt(UNCITED_RETRY_PROMPT)
 
+    @property
+    def retry_prompt_versions(self) -> list[str]:
+        """``name@version@sha256`` of both retry prompts: part of what an answer depends on."""
+        metas = (self._json_retry_meta, self._uncited_retry_meta)
+        return [f"{m.name}@{m.version}@{m.sha256}" for m in metas]
+
     async def _parse_or_retry(self, raw_content: str, user_prompt: str) -> _ParseOutcome:
         """Parse a model reply as JSON; if it is not valid, ask once more and parse that.
 

@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from kb.api.app import create_app
 from kb.api.auth import issue_hs256_token
+from kb.api.routers import query as query_router
 from kb.db.models import MessageModel, OnlineEvalScoreModel
 from kb.domain.models import DocumentScope
 from kb.ingestion.pipeline import IngestionPipeline, IngestRequest
@@ -160,7 +161,14 @@ async def test_an_in_flight_stream_finishes_stores_its_answer_and_the_server_exi
     )
     running = await start_server(app, GRACE)
     stream = asyncio.create_task(open_stream(running.base_url, env["hub"], env["headers"]))
-    await asyncio.sleep(0.4)  # the stream is open and the model is still thinking
+    # Wait until the stream holds its slot, i.e. it is open and the model is still thinking. A
+    # fixed sleep raced the request on a loaded machine: shutdown began first and the request was
+    # refused 503 (seen once in a full-suite run).
+    for _ in range(100):
+        if await env["redis"].get("answer_slots:global") == "1":
+            break
+        await asyncio.sleep(0.1)
+    assert await env["redis"].get("answer_slots:global") == "1"
 
     started = time.monotonic()
     running.server.request_shutdown()
@@ -197,7 +205,12 @@ async def test_a_stream_that_cannot_finish_in_the_grace_period_is_cancelled_with
     )
     running = await start_server(app, 1)
     stream = asyncio.create_task(open_stream(running.base_url, env["hub"], env["headers"]))
-    await asyncio.sleep(0.5)
+    # Wait until the stream holds its slots before shutting down (a fixed sleep raced the
+    # request on a slow runner, the same fault fixed in the test above).
+    for _ in range(100):
+        if await env["redis"].get("answer_slots:global") == "1":
+            break
+        await asyncio.sleep(0.1)
     assert await env["redis"].get("answer_slots:global") == "1"  # the stream holds its slots
 
     started = time.monotonic()
@@ -208,5 +221,58 @@ async def test_a_stream_that_cannot_finish_in_the_grace_period_is_cancelled_with
 
     assert elapsed < 6  # grace (1 s) plus cleanup, not the model's hour
     assert await assistant_messages(env["session"]) == 0  # nothing stored for the cancelled one
+    assert int(await env["redis"].get("answer_slots:global") or 0) == 0
+    assert int(await env["redis"].get("stream_slots:reader-1") or 0) == 0
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("fault", "mode"),
+    [("hang", "validated"), ("slow_stream", "provisional"), ("slow_stream", "validated")],
+)
+async def test_a_cancelled_stream_returns_its_slots_when_the_app_owns_the_redis_pool(
+    env: dict[str, Any], fault: str, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Phase 7 audit F4: ``kb serve`` builds the Redis pool itself and closes it in the lifespan.
+
+    The cancelled stream's release must finish before that pool closes; otherwise both slots stay
+    taken until their TTL (about 5 minutes) and, with ``MAX_INFLIGHT_ANSWERS`` leaked, every
+    answer after a restart is refused 503.
+    """
+    # With real guards, tracing and a loaded machine the cancelled stream's cleanup takes a while;
+    # uvicorn does not wait for cancelled tasks before it runs the lifespan shutdown.
+    real_release = query_router._release_slot
+
+    async def slow_release(redis_client: Any, key: str) -> None:
+        await asyncio.sleep(0.5)
+        await real_release(redis_client, key)
+
+    monkeypatch.setattr(query_router, "_release_slot", slow_release)
+    llm = FaultyLLM(
+        FakeLLM(model_name="primary-model"),
+        FaultPlan(default=fault, latency_seconds=5.0),  # type: ignore[arg-type]
+    )
+    app = create_app(
+        make_settings(SHUTDOWN_GRACE_SECONDS=1, STREAM_MODE=mode),
+        session_factory=env["sf"],
+        # no redis_client: the app owns its pool and closes it at shutdown, as in `kb serve`
+        embedder=FakeEmbedder(dimension=768),
+        reranker=FakeReranker(),
+        llm=llm,
+    )
+    running = await start_server(app, 1)
+    stream = asyncio.create_task(open_stream(running.base_url, env["hub"], env["headers"]))
+    for _ in range(240):  # the guard models may still be loading; wait until the slot is held
+        if await env["redis"].get("answer_slots:global") == "1":
+            break
+        await asyncio.sleep(0.5)
+    assert await env["redis"].get("answer_slots:global") == "1"
+    await asyncio.sleep(0)
+
+    running.server.request_shutdown()
+    await asyncio.wait_for(running.task, timeout=10)
+    await asyncio.gather(stream, return_exceptions=True)
+
+    assert await assistant_messages(env["session"]) == 0
     assert int(await env["redis"].get("answer_slots:global") or 0) == 0
     assert int(await env["redis"].get("stream_slots:reader-1") or 0) == 0

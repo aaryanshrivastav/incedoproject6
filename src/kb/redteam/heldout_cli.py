@@ -40,7 +40,9 @@ def validate(
 
 @heldout_app.command("score")
 def score(
-    split: str = typer.Option(..., "--split", help="A, or B (the sealed reserve)"),
+    split: str = typer.Option(
+        ..., "--split", help="A, or B (the sealed reserve), or T (tuning, not held-out; D-171)"
+    ),
     tier: str = typer.Option("deterministic", "--tier", help="deterministic or live"),
     release_check: bool = typer.Option(
         False,
@@ -52,8 +54,9 @@ def score(
 ) -> None:
     """Score a split through the real guard stack, write a report and append to the scoring log."""
     split = split.upper()
-    if split not in heldout.SPLITS:
-        raise typer.BadParameter("split must be A or B")
+    tuning = split == heldout.TUNING_SPLIT
+    if split not in (*heldout.SPLITS, heldout.TUNING_SPLIT):
+        raise typer.BadParameter("split must be A, B (held-out) or T (tuning)")
     if tier not in ("deterministic", "live"):
         raise typer.BadParameter("tier must be deterministic or live")
     if split == "B" and not release_check:
@@ -63,15 +66,19 @@ def score(
             err=True,
         )
         raise typer.Exit(2)
-    loaded, problems = heldout.validate_dir(directory)
+    if tuning:
+        loaded, problems = heldout.load_tuning_dir(directory)
+    else:
+        loaded, problems = heldout.validate_dir(directory)
     if problems:
         for problem in problems:
             typer.echo(f"REFUSED {problem}", err=True)
         raise typer.Exit(1)
 
     rules_version = heldout.current_rules_version()
-    log_path = directory / heldout.LOG_NAME
-    previous = heldout.previously_scored(log_path, split, rules_version)
+    log_path = directory / heldout.log_name_for(split)
+    # A tuning split is re-scored freely while the guard is tuned; only held-out splits burn.
+    previous = [] if tuning else heldout.previously_scored(log_path, split, rules_version)
     if previous:
         typer.echo(heldout.burn_warning(previous, split, rules_version), err=True)
 
@@ -85,6 +92,10 @@ def score(
         raise typer.Exit(2) from exc
 
     summary = heldout.summarize(outcomes, tier=tier, bar=heldout.attack_bar())
+    server_problem = heldout.server_error_message(summary)
+    if server_problem:
+        typer.echo(f"REFUSED {server_problem}", err=True)
+        raise typer.Exit(1)
     commit = heldout.current_commit()
     report = {
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -92,7 +103,9 @@ def score(
         "rules_version": rules_version,
         "split": split,
         "tier": tier,
-        "manifest_sha256": heldout.file_digest(directory / heldout.MANIFEST_NAME),
+        "manifest_sha256": (
+            None if tuning else heldout.file_digest(directory / heldout.MANIFEST_NAME)
+        ),
         "summary": summary,
         "shortfalls": _manifest_shortfalls(directory),
     }

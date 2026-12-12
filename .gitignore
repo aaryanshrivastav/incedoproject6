@@ -69,3 +69,6 @@ docs/CAPACITY.md
 
 # CI/test run output (JUnit XML, versions, benchmark reports)
 /reports/
+
+# Archived working docs: kept locally, not in the repo
+docs/archive/

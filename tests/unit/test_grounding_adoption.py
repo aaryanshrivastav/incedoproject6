@@ -197,3 +197,148 @@ async def test_the_output_guard_with_the_nli_check_removes_an_invented_sentence(
     out = await guard.check(result, bundle, "Answer from the context only.")
     assert not out.refusal
     assert "twenty days" in out.answer and "jet" not in out.answer
+
+
+class _RaisingNLI:
+    """An NLI scorer whose model fails on every call (F12: a broken grounding model)."""
+
+    model_name = "raising-nli"
+
+    def entailment(self, pairs: Sequence[tuple[str, str]]) -> list[float]:
+        raise RuntimeError("model unavailable")
+
+
+class _HangingNLI:
+    """An NLI scorer that never answers within the time limit (F12: a stuck grounding model)."""
+
+    model_name = "hanging-nli"
+
+    def entailment(self, pairs: Sequence[tuple[str, str]]) -> list[float]:
+        import time
+
+        time.sleep(5)
+        return [1.0] * len(pairs)
+
+
+def _grounded_answer() -> tuple[ContextBundle, AnswerResult]:
+    item = ContextItem(
+        chunk_id=uuid4(),
+        document_id=uuid4(),
+        document_title="Leave policy",
+        source_uri="leave.pdf",
+        ordinal=0,
+        text="Employees get twenty days of paid leave per year.",
+        content_hash="h",
+        final_score=0.9,
+    )
+    bundle = ContextBundle(items=[item])
+    cid = item.chunk_id
+    answer = f"Employees get twenty days of paid leave per year. [[chunk:{cid}]]"
+    result = AnswerResult(
+        answer=answer,
+        citations=resolve_citations([cid], bundle),
+        prompt_version="2.2.0",
+        model="fake",
+    )
+    return bundle, result
+
+
+@pytest.mark.asyncio
+async def test_a_failing_nli_scorer_refuses_as_ungrounded_not_as_an_error() -> None:
+    from kb.domain.answers import RefusalReason
+
+    bundle, result = _grounded_answer()
+    guard = OutputGuard(
+        redactor=FakeRedactor(),
+        always_redact=frozenset(),
+        grounding=NLIGroundingChecker(_RaisingNLI(), threshold=0.5, timeout_seconds=5),
+        min_supported=0.8,
+    )
+    out = await guard.check(result, bundle, "Answer from the context only.")
+    assert out.refusal
+    assert out.refusal_reason is RefusalReason.ungrounded
+
+
+@pytest.mark.asyncio
+async def test_a_hanging_nli_scorer_times_out_and_refuses_as_ungrounded() -> None:
+    from kb.domain.answers import RefusalReason
+
+    bundle, result = _grounded_answer()
+    guard = OutputGuard(
+        redactor=FakeRedactor(),
+        always_redact=frozenset(),
+        grounding=NLIGroundingChecker(_HangingNLI(), threshold=0.5, timeout_seconds=0.2),
+        min_supported=0.8,
+    )
+    out = await guard.check(result, bundle, "Answer from the context only.")
+    assert out.refusal
+    assert out.refusal_reason is RefusalReason.ungrounded
+
+
+class _CountingFailingNLI:
+    """Fails every call and counts them, so a test can see whether the model was reached."""
+
+    model_name = "counting-failing-nli"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def entailment(self, pairs: Sequence[tuple[str, str]]) -> list[float]:
+        self.calls += 1
+        raise RuntimeError("model unavailable")
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def test_the_breaker_opens_after_repeated_failures_and_skips_the_model() -> None:
+    from kb.guardrails.grounding import GroundingError, split_sentences
+
+    bundle, result = _grounded_answer()
+    sentences = split_sentences(result.answer)
+    scorer = _CountingFailingNLI()
+    clock = _Clock()
+    checker = NLIGroundingChecker(
+        scorer,
+        threshold=0.5,
+        timeout_seconds=5,
+        breaker_threshold=2,
+        breaker_cooldown_seconds=30,
+        clock=clock,
+    )
+    for _ in range(2):
+        with pytest.raises(GroundingError):
+            await checker.label(sentences, bundle)
+    assert scorer.calls == 2
+    with pytest.raises(GroundingError, match="breaker_open"):
+        await checker.label(sentences, bundle)
+    assert scorer.calls == 2  # the open breaker did not reach the model
+
+
+async def test_the_breaker_tries_the_model_again_after_the_cooldown() -> None:
+    from kb.guardrails.grounding import GroundingError, split_sentences
+
+    bundle, result = _grounded_answer()
+    sentences = split_sentences(result.answer)
+    scorer = _CountingFailingNLI()
+    clock = _Clock()
+    checker = NLIGroundingChecker(
+        scorer,
+        threshold=0.5,
+        timeout_seconds=5,
+        breaker_threshold=2,
+        breaker_cooldown_seconds=30,
+        clock=clock,
+    )
+    for _ in range(2):
+        with pytest.raises(GroundingError):
+            await checker.label(sentences, bundle)
+    clock.now += 31
+    with pytest.raises(GroundingError):
+        await checker.label(sentences, bundle)
+    assert scorer.calls == 3  # the model was tried again once the cooldown ended

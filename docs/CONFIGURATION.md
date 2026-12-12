@@ -7,7 +7,7 @@ Every setting is read from environment variables or `.env` through `kb.config.Se
 - Copy `.env.example` to `.env` to start. Every variable in `Settings` is listed there.
 - Defaults below are the code defaults. `.env.example` sets the values used for local development.
 - Variables marked _required_ have no usable default; the app will not start without them.
-- Tests never read `DATABASE_URL`; they use `TEST_DATABASE_URL` (see `CONTRIBUTING.md`).
+- Tests never read `DATABASE_URL`; they use `TEST_DATABASE_URL`.
 
 ## Core
 
@@ -66,6 +66,7 @@ CORS, request and upload size limits, and rate limits.
 | `RATE_LIMIT_GUEST_SIGNIN` | `10` | Guest sign-ins allowed per IP per window (each one creates an org and hub) |
 | `RATE_LIMIT_GUEST_QUERY` | `10` | Queries allowed per IP per window across all guest sessions from that IP (a new guest session cannot reset it) |
 | `MAX_INFLIGHT_ANSWERS` | `2` | Answers being generated at the same time across all users. Over this the API replies 503 (busy) with Retry-After instead of queueing a slow model call |
+| `MAX_INFLIGHT_ANSWERS_PER_USER` | `1` | Answers one user (JSON or SSE) may have in progress at once. Over this the API replies 429 with Retry-After, so one account cannot hold every global answer slot |
 | `RATE_LIMIT_ON_ERROR` | `deny` | Rate limiter behavior when Redis is unavailable: 'deny' or 'allow' |
 
 ## Observability
@@ -116,8 +117,11 @@ Model choice, citation policy and refusal gating.
 
 | Variable | Default | Description |
 |---|---|---|
-| `LLM_PROVIDER` | `ollama` | LLM provider name |
-| `LLM_MODEL` | `llama3.2:3b` | LLM model identifier |
+| `LLM_BACKEND` | `local` | Model profile: local (Ollama) or openrouter (hosted) |
+| `LOCAL_LLM_PROVIDER` | `ollama` | Provider for the local profile (LLM_BACKEND=local) |
+| `LOCAL_LLM_MODEL` | `llama3.2:3b` | Model for the local profile (LLM_BACKEND=local) |
+| `LLM_PROVIDER` | `ollama` | LLM provider name; defaults to the active profile's provider |
+| `LLM_MODEL` | `llama3.2:3b` | LLM model identifier; defaults to the active profile's model |
 | `FAKE_LLM_MODE` | _(empty)_ | Optional mode for FakeLLM (e.g. 'cite_first' in E2E) |
 | `ON_UNCITED` | `retry` | Behavior when answer is uncited: 'retry' or 'refuse' |
 | `REFUSAL_MIN_SCORE` | unset | Minimum relevance score for answering. Empty or unset turns refusal gating off; any number, including 0.0 and negatives (cross-encoder logits), gates |
@@ -174,6 +178,18 @@ Settings for the Ollama adapter (used when LLM_PROVIDER is ollama).
 | `OLLAMA_TIMEOUT_SECONDS` | `300` | Socket timeout (seconds) for Ollama HTTP calls. A non-streamed call receives no bytes until the answer is finished, so this must be at least QUERY_TIMEOUT_SECONDS |
 | `OLLAMA_MAX_TOKENS` | `1024` | Default cap on generated tokens (num_predict) for calls that set no limit, so a model that rambles in JSON mode stops instead of filling the context |
 
+## OpenRouter
+
+Settings for the hosted OpenRouter adapter (used when a provider is openrouter, D-169).
+
+| Variable | Default | Description |
+|---|---|---|
+| `OPENROUTER_API_KEY` | _(empty)_ | OpenRouter API key (secret). Required when any LLM provider is 'openrouter' |
+| `OPENROUTER_LLM_MODEL` | _(empty)_ | Model id for the openrouter profile (LLM_BACKEND=openrouter), e.g. vendor/name:free. Required when that profile is active |
+| `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenRouter API base URL |
+| `OPENROUTER_TIMEOUT_SECONDS` | `120` | Socket timeout (seconds) for OpenRouter HTTP calls; bounds one read, not the whole request (QUERY_TIMEOUT_SECONDS bounds that) |
+| `OPENROUTER_MAX_TOKENS` | `1024` | Default cap on generated tokens for OpenRouter calls that set no limit |
+
 ## Resilience
 
 Time limits, retries, circuit breaker, fallback model, backpressure, warm-up and shutdown (Phase 7.2; see RESILIENCE.md).
@@ -191,7 +207,7 @@ Time limits, retries, circuit breaker, fallback model, backpressure, warm-up and
 | `LLM_BREAKER_WINDOW_SECONDS` | `60.0` | Window in which breaker failures are counted |
 | `LLM_BREAKER_COOLDOWN_SECONDS` | `30.0` | How long an open breaker fails fast before probing |
 | `LLM_BREAKER_HALF_OPEN_PROBES` | `1` | Concurrent probe calls a half-open breaker lets through |
-| `LLM_FALLBACK_PROVIDER` | _(empty)_ | Optional second provider for answer and rewrite calls when retries are exhausted or the breaker is open ('ollama' or 'fake'). Empty = no fallback. Never used for guard or judge calls |
+| `LLM_FALLBACK_PROVIDER` | _(empty)_ | Optional second provider for answer and rewrite calls when retries are exhausted or the breaker is open ('ollama', 'openrouter' or 'fake'). Empty = no fallback. Never used for guard or judge calls |
 | `LLM_FALLBACK_MODEL` | `qwen2.5:3b` | Model for the fallback provider; must differ from LLM_MODEL |
 | `LLM_MAX_CONCURRENCY` | `2` | Model calls running at once in this process; live answer and rewrite calls go first, then guard, then judge |
 | `LLM_QUEUE_MAX_DEPTH` | `8` | Model calls allowed to wait for a slot before 503 |

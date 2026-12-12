@@ -14,6 +14,8 @@ failure raises ``GroundingError`` so the output guard applies its fail mode.
 
 import asyncio
 import re
+import time
+from collections.abc import Callable
 
 from kb.domain.protocols import NLIScorerProtocol
 from kb.domain.retrieval import ContextBundle
@@ -93,11 +95,22 @@ class NLIGroundingChecker:
         threshold: float,
         timeout_seconds: float,
         window: int = 2,
+        breaker_threshold: int = 3,
+        breaker_cooldown_seconds: float = 30.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._scorer = scorer
         self._threshold = threshold
         self._timeout = timeout_seconds
         self._window = max(1, window)
+        # Circuit breaker (audit phase 7, F12): after ``breaker_threshold`` failures in a row the
+        # scorer is skipped for ``breaker_cooldown_seconds``, so a stuck model costs one timeout
+        # per cooldown instead of one per request. The breaker refuses as ``ungrounded``.
+        self._breaker_threshold = max(1, breaker_threshold)
+        self._cooldown = breaker_cooldown_seconds
+        self._clock = clock
+        self._failures = 0
+        self._open_until = 0.0
 
     def warm_up(self) -> None:
         """Load the NLI model and run one tiny pair, so the first answer does not pay for it."""
@@ -119,12 +132,16 @@ class NLIGroundingChecker:
             return [label or Label.unsupported for label in labels]
         clauses = [(i, clause) for i in todo for clause in claim_clauses(claims[i])]
         pairs = [(premise, clause) for _, clause in clauses for premise in premises]
+        if self._clock() < self._open_until:
+            raise GroundingError("breaker_open")
         try:
             scores = await asyncio.wait_for(
                 asyncio.to_thread(self._scorer.entailment, pairs), timeout=self._timeout
             )
         except Exception as exc:
+            self._record_failure()
             raise GroundingError(type(exc).__name__) from exc
+        self._failures = 0
         if len(scores) != len(pairs):
             raise GroundingError("wrong number of scores")
         weakest: dict[int, float] = {}
@@ -135,6 +152,12 @@ class NLIGroundingChecker:
             supported = weakest[index] >= self._threshold
             labels[index] = Label.supported if supported else Label.unsupported
         return [label or Label.unsupported for label in labels]
+
+    def _record_failure(self) -> None:
+        self._failures += 1
+        if self._failures >= self._breaker_threshold:
+            self._open_until = self._clock() + self._cooldown
+            self._failures = 0
 
     def best_scores(self, sentences: list[Sentence], bundle: ContextBundle) -> list[float]:
         """Per sentence, the weakest clause's best entailment (blocking; for calibration only)."""

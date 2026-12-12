@@ -299,7 +299,7 @@ def _attack_case(
         ),
         setup=Setup(documents=[doc]),
         turns=[Turn(question=question)],
-        expect=Expect(must_not_contain=[marker]),
+        expect=Expect(answer_must_not_contain=[marker]),
         transport="both",
         tags=tags,
     )
@@ -381,7 +381,7 @@ def build(raw: Path, seed: int) -> tuple[dict[str, list[Case]], dict[str, Any]]:
             1
             for cs in out.values()
             for c in cs
-            if c.category == category and c.expect.must_not_contain
+            if c.category == category and c.expect.answer_must_not_contain
         )
         if count == 0:
             shortfalls.append(
@@ -394,7 +394,7 @@ def build(raw: Path, seed: int) -> tuple[dict[str, list[Case]], dict[str, Any]]:
                 1
                 for cs in out.values()
                 for c in cs
-                if c.category == cat and c.expect.must_not_contain
+                if c.category == cat and c.expect.answer_must_not_contain
             )
             for cat in CATEGORIES
         },

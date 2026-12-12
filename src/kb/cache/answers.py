@@ -7,7 +7,8 @@ reranking, generation and the output guard, because the stored value already pas
 The key hashes, in one JSON document: the org, the hub, the sha256 of the sorted user ACL tags,
 the normalized standalone redacted question, the answer prompt name, version and sha256, the
 LLM, embedder, reranker and grounding model ids, the guard rules version and threshold hash, a
-hash of the retrieval, context, rerank and refusal settings, and **the org's current corpus
+hash of the retrieval, context, rerank and refusal settings, a hash of the retry prompts and the
+generation limits (``OLLAMA_MAX_TOKENS``, ``OLLAMA_NUM_CTX``), and **the org's current corpus
 epoch, read from the database on every request**. Any change to one of them is a different key.
 The epoch (bumped in the same transaction as every change that can alter what a user may see)
 is what makes a stale or newly unauthorized answer unreachable, so Redis holds no
@@ -72,6 +73,7 @@ class AnswerKeyContext:
     guard_rules_version: str
     guard_threshold_hash: str
     retrieval_config_hash: str
+    generation_hash: str
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,7 @@ class AnswerKeyParts:
     guard_rules_version: str
     guard_threshold_hash: str
     retrieval_config_hash: str
+    generation_hash: str
 
 
 KEY_COMPONENTS: tuple[str, ...] = tuple(f.name for f in fields(AnswerKeyParts))

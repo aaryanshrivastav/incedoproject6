@@ -134,6 +134,19 @@ jobs:
           assert (major, minor) >= (0, 8), f"pgvector {version} is older than 0.8"
           PY
 
+      - name: Create the Supabase client roles the row-level-security tests use
+        # Supabase gives every project `anon` and `authenticated`; plain Postgres has neither, so
+        # the two RLS negative tests (a client role cannot read or write application tables)
+        # were skipped in CI (audit phase 7, F11). Created before the migrations, as on Supabase.
+        run: |
+          uv run python - <<'PY'
+          import psycopg
+
+          with psycopg.connect("postgresql://kb:kb@localhost:5433/kb", autocommit=True) as conn:
+              for role in ("anon", "authenticated"):
+                  conn.execute(f"CREATE ROLE {role} NOLOGIN")
+          PY
+
       - name: Run database migrations
         run: uv run alembic upgrade head
 
@@ -168,6 +181,10 @@ jobs:
     # Absolute timings describe one machine, so a slow runner must not block a merge (7.1).
     continue-on-error: true
     env:
+      # Settings requires both URLs although the benchmark never connects to either: without
+      # them `kb guard bench` died at start-up with a validation error (audit phase 7, F15).
+      DATABASE_URL: postgresql+psycopg://kb:kb@localhost:5433/kb
+      REDIS_URL: redis://localhost:6379/0
       JWT_SECRET: ci-test-secret-key-minimum-32-chars
       EMBEDDING_DIM: 768
       EMBEDDING_PROVIDER: fake

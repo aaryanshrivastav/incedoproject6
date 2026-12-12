@@ -237,3 +237,85 @@ async def test_a_client_that_disconnects_mid_stream_releases_both_slots_at_once(
 
         assert not answer_slots
         assert not stream_slots
+
+
+async def test_one_user_cannot_hold_every_answer_slot_and_others_are_still_served(
+    db_session: AsyncSession,
+) -> None:
+    """Phase 7 audit F5: one account used to occupy both global slots and starve everyone."""
+    async with _client(db_session, MAX_INFLIGHT_ANSWERS=2, QUERY_TIMEOUT_SECONDS=30) as (
+        client,
+        llm,
+        hub,
+        token,
+        redis_client,
+    ):
+        url = f"/v1/hubs/{hub.id}/query"
+        body = {"question": "parental leave policy"}
+        llm.generate_delay = 1.5
+
+        running = asyncio.create_task(client.post(url, json=body, headers=token("attacker")))
+        await asyncio.sleep(0.4)
+        extra = [
+            await client.post(url, json=body, headers=token("attacker")),
+            await client.post(url, json={**body, "stream": True}, headers=token("attacker")),
+        ]
+        victim = asyncio.create_task(client.post(url, json=body, headers=token("victim")))
+        calls_during = llm.generate_calls
+        first, served = await running, await victim
+
+        for resp in extra:
+            assert resp.status_code == 429
+            assert resp.json()["error"]["code"] == "rate_limited"
+            assert resp.headers["Retry-After"] == "5"
+        assert served.status_code == 200, "the other user must still get a global slot"
+        assert first.status_code == 200
+        assert calls_during <= 2, "a request over the per-user cap must not reach the model"
+
+        # Everything is given back, and the attacker can ask again.
+        llm.generate_delay = 0.0
+        assert (await client.post(url, json=body, headers=token("attacker"))).status_code == 200
+        assert not await redis_client.get("answer_slots:global")
+        assert not await redis_client.get("answer_slots:user:attacker")
+        assert not await redis_client.get("stream_slots:attacker")
+
+
+async def test_the_per_user_answer_cap_is_configurable(db_session: AsyncSession) -> None:
+    async with _client(
+        db_session,
+        MAX_INFLIGHT_ANSWERS=2,
+        MAX_INFLIGHT_ANSWERS_PER_USER=2,
+        QUERY_TIMEOUT_SECONDS=30,
+    ) as (client, llm, hub, token, _redis):
+        url = f"/v1/hubs/{hub.id}/query"
+        body = {"question": "parental leave policy"}
+        llm.generate_delay = 1.0
+        both = await asyncio.gather(
+            client.post(url, json=body, headers=token("u1")),
+            client.post(url, json=body, headers=token("u1")),
+        )
+        assert [r.status_code for r in both] == [200, 200]
+
+
+async def test_a_full_global_pool_gives_back_the_users_own_slot(
+    db_session: AsyncSession,
+) -> None:
+    async with _client(db_session, MAX_INFLIGHT_ANSWERS=1, QUERY_TIMEOUT_SECONDS=30) as (
+        client,
+        llm,
+        hub,
+        token,
+        redis_client,
+    ):
+        url = f"/v1/hubs/{hub.id}/query"
+        body = {"question": "parental leave policy"}
+        llm.generate_delay = 1.0
+        running = asyncio.create_task(client.post(url, json=body, headers=token("u1")))
+        await asyncio.sleep(0.4)
+        busy = await client.post(url, json=body, headers=token("u2"))
+        assert busy.status_code == 503  # the pool is full: not the user's fault, so not 429
+        assert not await redis_client.get("answer_slots:user:u2")
+        await running
+
+        llm.generate_delay = 0.0
+        assert (await client.post(url, json=body, headers=token("u2"))).status_code == 200

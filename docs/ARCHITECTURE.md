@@ -31,7 +31,7 @@ CROSS-CUTTING: prompt registry, automated evaluation, observability
 | Context guard (Phase 5.2) | Drops or marks injection-like chunks before the model sees them; renders chunk text safely | `guardrails/context_guard.py`, `generation/context_prompt.py` |
 | Output guard (Phase 5.2) | Prompt-leak (canary), answers that only repeat a reply dictated by the context (D-122), images and unsupported URLs removed (D-102), output topic policy (D-104), PII policy, sentence grounding, moderation hook; rebuilds citations; masks always-redact PII in snippets (D-103) | `guardrails/output_guard.py`, `dictated.py`, `links.py`, `output_topic.py`, `grounding.py`, `grounding_nli.py`, `canary.py`, `moderation.py`; NLI model in `llm/nli.py` |
 | Ingestion | Parse, chunk, embed, upsert | `ingestion/` |
-| Caches (Phase 7.3) | Redis embedding cache and optional answer cache, both fail-open, invalidated by a per-org corpus epoch | `cache/`, `db/epoch.py` |
+| Caches (Phase 7.3) | Redis embedding cache (keyed by model id and query hash, no epoch: a query vector does not depend on the corpus) and optional answer cache (keyed by the per-org corpus epoch), both fail-open | `cache/`, `db/epoch.py` |
 | Resilience (Phase 7.1 to 7.2) | Timeouts, circuit breakers, warm-up, graceful shutdown (`kb serve`) | `docs/RESILIENCE.md` |
 | Evaluation | Golden set, retrieval and generation metrics, CI gate | `evaluation/` |
 | Observability (Phase 6.1) | One OpenTelemetry trace per request (stage spans, model-call spans, guard decisions, tokens and cost) exported over OTLP to Langfuse Cloud, Prometheus metrics at `/metrics`, cost from `config/pricing.json`; alert and dashboard definitions in `ops/` (D-130 to D-133) | `observability/`, `llm/instrumented.py`, `api/routers/metrics.py` |
@@ -186,13 +186,13 @@ off by default) holds a signed `AnswerResult` under a key that includes org, hub
 caller's ACL tags, the normalized redacted question, prompt, model and guard identities and the
 org's **corpus epoch**. Every repository write that changes what an org can retrieve bumps
 `corpus_epochs` in the same transaction (`db/epoch.py`; an AST test fails when a new mutator
-forgets), so a stale answer cannot be served after an ingest, delete, metadata or membership change.
+forgets; it is a static scan and is not a guarantee, see `docs/LIMITATIONS.md`), so a stale answer cannot be served after an ingest, delete, metadata or membership change.
 Refusals, degraded answers and unvalidated output are never cached (D-152). Per-org and per-user
 quotas live in `api/quotas.py` (D-153); capacity is measured with `scripts/loadtest.py` (D-154).
 
 ## Models
 
-Everything runs on local models by default ($0 budget, D-006 to D-009): Ollama serves the answer model (`llama3.2:3b`) and the judge (`qwen2.5:3b`); embeddings are `BAAI/bge-base-en-v1.5` (768 dimensions) through sentence-transformers; the default reranker is BM25 (D-053); grounding uses the `cross-encoder/nli-deberta-v3-base` model; PII detection uses Presidio with spaCy `en_core_web_sm`; OCR uses Tesseract. Vendor SDKs are imported only in `src/kb/llm/` (I6) and every model call goes through `LLMClient` (I7). `kb models download` prefetches the Hugging Face models into `HF_HOME`; the container image can bake them in (`BAKE_MODELS=true`). Ollama models are never baked in.
+Everything runs on local models by default ($0 budget, D-006 to D-009): Ollama serves the answer model (`llama3.2:3b`) and the judge (`qwen2.5:3b`); embeddings are `BAAI/bge-base-en-v1.5` (768 dimensions) through sentence-transformers; the default reranker is BM25 (D-053); grounding uses the `cross-encoder/nli-deberta-v3-base` model; PII detection uses Presidio with spaCy `en_core_web_sm`; OCR uses Tesseract. Vendor SDKs are imported only in `src/kb/llm/` (I6) and every model call goes through `LLMClient` (I7). `kb models download` prefetches the Hugging Face models into `HF_HOME`; the container image can bake them in (`BAKE_MODELS=true`). Ollama models are never baked in. The hosted demo profile (D-169) can use OpenRouter instead: set a provider to `openrouter` with an OpenRouter model id and `OPENROUTER_API_KEY`; the adapter is `src/kb/llm/openrouter.py`, behind the same `LLMClient`, retries, breaker and guards as Ollama.
 
 ## Deployment
 

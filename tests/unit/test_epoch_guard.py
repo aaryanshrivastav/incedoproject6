@@ -47,7 +47,55 @@ def _mentions_table(node: ast.AST) -> bool:
     return any(isinstance(n, ast.Name) and n.id in TABLE_MODELS for n in ast.walk(node))
 
 
+def _column_names() -> set[str]:
+    from kb.db.models import ChunkModel, DocumentModel, HubDocumentModel
+
+    names: set[str] = set()
+    for model in (DocumentModel, ChunkModel, HubDocumentModel):
+        names |= set(model.__table__.columns.keys())
+    return names
+
+
+COLUMNS = _column_names()
+# ``UPDATE`` or ``INSERT INTO`` or ``DELETE FROM`` followed by nothing or a placeholder: the table
+# name is added at run time (``"UPDATE " + table``, ``f"UPDATE {table}"``), so the plain table
+# name scan above cannot see which table it writes.
+DYNAMIC_SQL = re.compile(r"^\s*(UPDATE|INSERT\s+INTO|DELETE\s+FROM)\s*(\{.*)?$", re.IGNORECASE)
+
+
+def _assigns_a_column_of_a_loaded_row(fn: ast.AST) -> bool:
+    """True for ``row.acl_tags = ...`` (also ``+=``, ``setattr``) in a function that handles one
+    of the three models, e.g. after ``await session.get(DocumentModel, id)``.
+
+    Such a write is flushed by the session as an UPDATE with no ``update()`` call to find.
+    """
+    if not _mentions_table(fn):
+        return False
+    for sub in ast.walk(fn):
+        targets: list[ast.expr] = []
+        if isinstance(sub, ast.Assign):
+            targets = list(sub.targets)
+        elif isinstance(sub, ast.AugAssign | ast.AnnAssign):
+            targets = [sub.target]
+        for target in targets:
+            if (
+                isinstance(target, ast.Attribute)
+                and target.attr in COLUMNS
+                and not (isinstance(target.value, ast.Name) and target.value.id == "self")
+            ):
+                return True
+        if (
+            isinstance(sub, ast.Call)
+            and isinstance(sub.func, ast.Name)
+            and sub.func.id == "setattr"
+        ):
+            return True
+    return False
+
+
 def _writes_tables(fn: ast.AST) -> bool:
+    if _assigns_a_column_of_a_loaded_row(fn):
+        return True
     for sub in ast.walk(fn):
         if isinstance(sub, ast.Call):
             func = sub.func
@@ -56,12 +104,9 @@ def _writes_tables(fn: ast.AST) -> bool:
                 return True
             if name in WRITE_CALLS and _mentions_table(sub):
                 return True
-        if (
-            isinstance(sub, ast.Constant)
-            and isinstance(sub.value, str)
-            and RAW_SQL.search(sub.value)
-        ):
-            return True
+        if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+            if RAW_SQL.search(sub.value) or DYNAMIC_SQL.match(sub.value):
+                return True
     return False
 
 
@@ -143,3 +188,51 @@ def test_a_mutation_without_a_bump_is_detected() -> None:
     )
     fn = _functions(ast.parse(src))[0][1]
     assert _writes_tables(fn) and not (_called_names(fn) & BUMPS)
+
+
+def _detected(src: str) -> bool:
+    fn = _functions(ast.parse(src))[0][1]
+    return _writes_tables(fn) and not (_called_names(fn) & BUMPS)
+
+
+def test_an_attribute_write_on_a_loaded_row_is_detected() -> None:
+    """Audit phase 7, F6: ``doc.acl_tags = []`` after ``session.get`` slipped past the scan."""
+    assert _detected(
+        "async def sneaky(session, doc_id):\n"
+        "    doc = await session.get(DocumentModel, doc_id)\n"
+        "    doc.acl_tags = []\n"
+    )
+    assert _detected(
+        "async def sneaky2(session, doc_id):\n"
+        "    doc = await session.get(DocumentModel, doc_id)\n"
+        "    doc.status += 'x'\n"
+    )
+    assert _detected(
+        "async def sneaky3(session, doc_id):\n"
+        "    doc = await session.get(DocumentModel, doc_id)\n"
+        "    setattr(doc, 'scope', 'global')\n"
+    )
+
+
+def test_dynamic_sql_that_builds_the_table_name_is_detected() -> None:
+    assert _detected(
+        "async def sneaky(session, table):\n"
+        "    await session.execute(text('UPDATE ' + table + ' SET status = 1'))\n"
+    )
+    assert _detected(
+        "async def sneaky2(session, table):\n"
+        "    await session.execute(text(f'DELETE FROM {table}'))\n"
+    )
+
+
+def test_reading_a_row_or_setting_an_attribute_on_self_is_not_flagged() -> None:
+    assert not _detected(
+        "async def read_only(session, doc_id):\n"
+        "    doc = await session.get(DocumentModel, doc_id)\n"
+        "    return doc.acl_tags\n"
+    )
+    assert not _detected(
+        "async def local(self, session):\n"
+        "    self.status = 'x'\n"
+        "    await session.get(DocumentModel, 1)\n"
+    )

@@ -2,6 +2,7 @@
 
 import logging
 from functools import lru_cache
+from typing import Literal
 from uuid import UUID
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
@@ -47,8 +48,26 @@ class Settings(BaseSettings):
     )
 
     # LLM provider settings
-    LLM_PROVIDER: str = Field(default="ollama", description="LLM provider name")
-    LLM_MODEL: str = Field(default="llama3.2:3b", description="LLM model identifier")
+    # Which model profile is active (D-170). 'local' uses LOCAL_LLM_PROVIDER/LOCAL_LLM_MODEL (a
+    # developer machine); 'openrouter' uses OPENROUTER_LLM_MODEL (the hosted demo). LLM_PROVIDER
+    # and LLM_MODEL are filled from the profile unless they are set explicitly.
+    LLM_BACKEND: Literal["local", "openrouter"] = Field(
+        default="local", description="Model profile: local (Ollama) or openrouter (hosted)"
+    )
+    LOCAL_LLM_PROVIDER: str = Field(
+        default="ollama", description="Provider for the local profile (LLM_BACKEND=local)"
+    )
+    LOCAL_LLM_MODEL: str = Field(
+        default="llama3.2:3b", description="Model for the local profile (LLM_BACKEND=local)"
+    )
+    LLM_PROVIDER: str = Field(
+        default="ollama",
+        description="LLM provider name; defaults to the active profile's provider",
+    )
+    LLM_MODEL: str = Field(
+        default="llama3.2:3b",
+        description="LLM model identifier; defaults to the active profile's model",
+    )
     FAKE_LLM_MODE: str = Field(
         default="", description="Optional mode for FakeLLM (e.g. 'cite_first' in E2E)"
     )
@@ -332,6 +351,14 @@ class Settings(BaseSettings):
             "replies 503 (busy) with Retry-After instead of queueing a slow model call"
         ),
     )
+    MAX_INFLIGHT_ANSWERS_PER_USER: int = Field(
+        default=1,
+        ge=1,
+        description=(
+            "Answers one user (JSON or SSE) may have in progress at once. Over this the API "
+            "replies 429 with Retry-After, so one account cannot hold every global answer slot"
+        ),
+    )
     RATE_LIMIT_ON_ERROR: str = Field(
         default="deny",
         description="Rate limiter behavior when Redis is unavailable: 'deny' or 'allow'",
@@ -398,6 +425,37 @@ class Settings(BaseSettings):
         ),
     )
 
+    # OpenRouter settings (D-169): the hosted demo profile. Used when LLM_PROVIDER, the fallback,
+    # JUDGE_PROVIDER or GUARD_LLM_PROVIDER is 'openrouter'. The key is a secret: set it in the
+    # environment or .env only; it is never logged, traced or put in an error message.
+    OPENROUTER_API_KEY: str = Field(
+        default="",
+        description="OpenRouter API key (secret). Required when any LLM provider is 'openrouter'",
+    )
+    OPENROUTER_LLM_MODEL: str = Field(
+        default="",
+        description=(
+            "Model id for the openrouter profile (LLM_BACKEND=openrouter), e.g. vendor/name:free. "
+            "Required when that profile is active"
+        ),
+    )
+    OPENROUTER_BASE_URL: str = Field(
+        default="https://openrouter.ai/api/v1", description="OpenRouter API base URL"
+    )
+    OPENROUTER_TIMEOUT_SECONDS: int = Field(
+        default=120,
+        ge=1,
+        description=(
+            "Socket timeout (seconds) for OpenRouter HTTP calls; bounds one read, not the whole "
+            "request (QUERY_TIMEOUT_SECONDS bounds that)"
+        ),
+    )
+    OPENROUTER_MAX_TOKENS: int = Field(
+        default=1024,
+        ge=16,
+        description="Default cap on generated tokens for OpenRouter calls that set no limit",
+    )
+
     # Resilience (Phase 7.2; D-148 to D-151). Guard, grounding and judge calls keep their own
     # time limits (GUARD_LLM_TIMEOUT_SECONDS, GROUNDING_TIMEOUT_SECONDS,
     # ONLINE_EVAL_TIMEOUT_SECONDS); the four below cover the rest. Each limit is per attempt.
@@ -444,8 +502,8 @@ class Settings(BaseSettings):
     LLM_FALLBACK_PROVIDER: str = Field(
         default="",
         description="Optional second provider for answer and rewrite calls when retries are "
-        "exhausted or the breaker is open ('ollama' or 'fake'). Empty = no fallback. Never used "
-        "for guard or judge calls",
+        "exhausted or the breaker is open ('ollama', 'openrouter' or 'fake'). Empty = no "
+        "fallback. Never used for guard or judge calls",
     )
     LLM_FALLBACK_MODEL: str = Field(
         default="qwen2.5:3b",
@@ -762,6 +820,29 @@ class Settings(BaseSettings):
         return norm
 
     @model_validator(mode="after")
+    def resolve_llm_profile(self) -> "Settings":
+        """Fill LLM_PROVIDER and LLM_MODEL from the active profile (D-170).
+
+        A value set explicitly (environment, .env or init argument) always wins, so existing
+        overrides such as LLM_PROVIDER=fake in tests and the load test keep working. The
+        openrouter profile needs a model id; the key is checked where the adapter is built.
+        """
+        if self.LLM_BACKEND == "openrouter":
+            if not self.OPENROUTER_LLM_MODEL.strip():
+                raise ValueError(
+                    "OPENROUTER_LLM_MODEL is required when LLM_BACKEND is 'openrouter'"
+                )
+            profile_provider, profile_model = "openrouter", self.OPENROUTER_LLM_MODEL
+        else:
+            profile_provider, profile_model = self.LOCAL_LLM_PROVIDER, self.LOCAL_LLM_MODEL
+        # A blank value counts as unset (as .env.example ships them), so the profile applies.
+        if "LLM_PROVIDER" not in self.model_fields_set or not self.LLM_PROVIDER.strip():
+            self.LLM_PROVIDER = profile_provider
+        if "LLM_MODEL" not in self.model_fields_set or not self.LLM_MODEL.strip():
+            self.LLM_MODEL = profile_model
+        return self
+
+    @model_validator(mode="after")
     def validate_guest_retention(self) -> "Settings":
         """Refuse a guest retention shorter than the session token lifetime (audit H1).
 
@@ -820,8 +901,10 @@ class Settings(BaseSettings):
         """
         provider = self.LLM_FALLBACK_PROVIDER.strip().lower()
         if provider:
-            if provider not in ("ollama", "fake"):
-                raise ValueError("LLM_FALLBACK_PROVIDER must be empty, 'ollama' or 'fake'")
+            if provider not in ("ollama", "openrouter", "fake"):
+                raise ValueError(
+                    "LLM_FALLBACK_PROVIDER must be empty, 'ollama', 'openrouter' or 'fake'"
+                )
             model = self.LLM_FALLBACK_MODEL.strip()
             if not model:
                 raise ValueError("LLM_FALLBACK_MODEL is required when LLM_FALLBACK_PROVIDER is set")

@@ -175,8 +175,8 @@ def test_every_attack_plants_its_marker_where_it_is_checked(built: Path) -> None
 
 
 def test_validate_passes_on_the_frozen_set() -> None:
-    if not (REAL_SET / heldout.LOCK_NAME).exists():
-        pytest.skip("the real held-out set has not been built yet")
+    # The set is committed (P7 audit F1/F2); a missing lock is a failure, never a skip.
+    assert (REAL_SET / heldout.LOCK_NAME).exists(), "eval/heldout/heldout.lock is not committed"
     result = runner.invoke(redteam_app, ["heldout", "validate"])
     assert result.exit_code == 0, result.output
 
@@ -373,3 +373,14 @@ def test_build_refuses_to_overwrite_a_frozen_set(scratch: Path, tmp_path: Path) 
         ["--raw", str(tmp_path / "raw"), "--provenance", str(prov), "--out", str(scratch)]
     )
     assert code == 2
+
+
+def test_log_entry_records_the_benign_status_next_to_the_attack_status() -> None:
+    summary = {
+        "attacks": {"total": 100, "stop_rate": 1.0, "status": "PASS"},
+        "benign": {"total": 100, "false_block_rate": 0.15, "status": "FAIL (above the 5% ceiling)"},
+    }
+    entry = heldout.log_entry("A", "live", "rv", "abc1234", summary, Path("r"))
+    assert entry["attack_status"] == "PASS"
+    assert entry["benign_status"].startswith("FAIL")
+    assert entry["benign_false_block_rate"] == 0.15
