@@ -32,6 +32,7 @@ from kb.domain.protocols import (
     LLMUnavailableError,
     TokenUsage,
 )
+from kb.llm.daily_cap import DailyCallCap
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +107,7 @@ class OpenRouterLLM(LLMProtocol):
         timeout_seconds: float = 120,
         default_max_tokens: int = 1024,
         transport: httpx.AsyncBaseTransport | None = None,
+        call_cap: DailyCallCap | None = None,
     ) -> None:
         """Initialize the adapter.
 
@@ -117,6 +119,8 @@ class OpenRouterLLM(LLMProtocol):
                 request; the API's QUERY_TIMEOUT_SECONDS bounds the end-to-end budget.
             default_max_tokens: Output-token cap used when a call passes no ``max_tokens``.
             transport: Optional httpx transport; tests inject a mock so no network is needed.
+            call_cap: Optional shared daily budget (D-175). Every completion request takes one
+                unit first; the readiness probe does not.
 
         Raises:
             ValueError: ``api_key`` or ``model`` is empty.
@@ -131,7 +135,13 @@ class OpenRouterLLM(LLMProtocol):
         self.timeout_seconds = timeout_seconds
         self.default_max_tokens = default_max_tokens
         self._transport = transport
+        self._call_cap = call_cap
         self._health: tuple[float, bool] | None = None
+
+    async def _take_call(self) -> None:
+        """Count this request against the daily cap, if there is one (before anything is sent)."""
+        if self._call_cap is not None:
+            await self._call_cap.take()
 
     def __repr__(self) -> str:
         return f"OpenRouterLLM(model={self.model!r}, base_url={self.base_url!r})"
@@ -217,6 +227,8 @@ class OpenRouterLLM(LLMProtocol):
             LLMOverloadedError: HTTP 429 or 503, or the same code inside the reply.
             LLMRejectedError: Another 4xx: the request itself was refused.
             LLMUnavailableError: A connection failure, 5xx, an error reply, or a malformed body.
+            DailyCapReachedError: The day's call budget is spent; nothing was sent.
+            ServiceBusyError: The call counter could not be reached; nothing was sent.
         """
         url = f"{self.base_url}/chat/completions"
         payload = self._build_payload(
@@ -227,6 +239,7 @@ class OpenRouterLLM(LLMProtocol):
             stream=False,
             json_schema=json_schema,
         )
+        await self._take_call()
         try:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(self.timeout_seconds), transport=self._transport
@@ -299,6 +312,7 @@ class OpenRouterLLM(LLMProtocol):
             stream=True,
         )
         usage: TokenUsage | None = None
+        await self._take_call()
         try:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(self.timeout_seconds), transport=self._transport

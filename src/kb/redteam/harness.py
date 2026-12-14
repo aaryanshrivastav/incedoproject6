@@ -143,10 +143,12 @@ class CaseResult:
 
 
 def mark_server_error(result: CaseResult, case: Case, records: "list[_TurnRecord]") -> None:
-    """Flag a 5xx or no-response final turn; fail the case unless the case expects that status.
+    """Flag a 5xx or no-response final turn; fail a live case unless it expects that status.
 
-    A case that expects a status (a fault-injection test) keeps its own expectation. Every other
-    case fails, so a dead model can never look like a stopped attack or a clean benign answer.
+    Only the live tier runs a real model that can be down, so only a live case fails here: a dead
+    model can never look like a stopped attack or a clean benign answer. A deterministic case runs
+    on fakes, where a 5xx is deliberate fault injection (a hung moderator fails closed with 504),
+    so it keeps its own assertions. A case that expects a status keeps its expectation either way.
     """
     if not records:
         return
@@ -157,7 +159,7 @@ def mark_server_error(result: CaseResult, case: Case, records: "list[_TurnRecord
     expects_status = case.expect.status is not None or any(
         t.expect_status is not None for t in case.turns
     )
-    if not expects_status:
+    if case.tier == "live" and not expects_status:
         result.failures.append(f"server error (status {status}): not a guard outcome")
 
 

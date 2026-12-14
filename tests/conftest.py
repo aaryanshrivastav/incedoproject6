@@ -82,6 +82,11 @@ def pytest_configure(config: pytest.Config) -> None:
     os.environ["GROUNDING_NLI_MODEL"] = "fake"
     # Production-mode settings built by tests must not depend on a developer's .env (6.1).
     os.environ["TRACE_HASH_SALT"] = "test-trace-salt"
+    # Security tests must run with the guard on and failing closed, whatever a developer's .env
+    # says (a local .env may switch it off for speed). A test that needs it off passes that
+    # explicitly to Settings, which wins over the environment.
+    os.environ["GUARD_ENABLED"] = "true"
+    os.environ["GUARD_FAIL_MODE"] = "closed"
 
     try:
         from kb.config import get_settings

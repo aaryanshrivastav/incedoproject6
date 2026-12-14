@@ -42,6 +42,8 @@ GROUPS: list[tuple[str, str, list[str]]] = [
             "SHARED_ORG_ID",
             "ADMIN_EMAILS",
             "GUEST_AUTH_ENABLED",
+            "GUEST_CAN_UPLOAD",
+            "GUEST_SAMPLE_DIR",
             "GUEST_RETENTION_HOURS",
         ],
     ),
@@ -180,6 +182,7 @@ GROUPS: list[tuple[str, str, list[str]]] = [
             "OPENROUTER_BASE_URL",
             "OPENROUTER_TIMEOUT_SECONDS",
             "OPENROUTER_MAX_TOKENS",
+            "OPENROUTER_DAILY_CALL_CAP",
         ],
     ),
     (

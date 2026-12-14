@@ -2,7 +2,7 @@
 
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +10,7 @@ from kb.api.auth import issue_hs256_token
 from kb.api.deps import get_db_session
 from kb.api.errors import ApiError, ErrorCode
 from kb.api.google_auth import GoogleTokenVerifier
+from kb.api.guest_samples import seed_guest_workspace
 from kb.api.quotas import enforce_guest_signup_cap
 from kb.api.ratelimit import GUEST_USER_PREFIX, rate_limit
 from kb.config import Settings
@@ -26,8 +27,12 @@ def _guest_role(settings: Settings) -> str:
     """Guests may upload only in local/test; anywhere else they are read-only (audit M14).
 
     An anonymous caller must not be able to trigger parsing, OCR and embedding on a shared
-    deployment, so outside ``APP_ENV`` local/test a guest can query but not ingest.
+    deployment, so outside ``APP_ENV`` local/test a guest can query but not ingest, unless the
+    operator opts in with ``GUEST_CAN_UPLOAD`` for a short, private demo (D-176). Either way a
+    guest writes only into its own private org and hub.
     """
+    if settings.GUEST_CAN_UPLOAD:
+        return "editor"
     return "editor" if settings.APP_ENV.strip().lower() in ("local", "test") else "reader"
 
 
@@ -111,6 +116,7 @@ async def sign_in_with_google(
 )
 async def sign_in_as_guest(
     request: Request,
+    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db_session),  # noqa: B008
 ) -> AuthTokenResponse:
     """Provision a fresh isolated personal org & hub for a single guest session."""
@@ -133,6 +139,18 @@ async def sign_in_as_guest(
         f"{GUEST_USER_PREFIX}{guest_id}", org_id, is_guest=True
     )
     await session.commit()
+
+    if settings.GUEST_SAMPLE_DIR.strip():
+        # After the response, so sign-in stays fast; documents appear a few seconds later.
+        background_tasks.add_task(
+            seed_guest_workspace,
+            settings=settings,
+            org_id=org_id,
+            hub_id=hub.id,
+            hub_name=GUEST_HUB_NAME,
+            embedder=request.app.state.embedder,
+            session_factory=request.app.state.session_factory,
+        )
 
     token = issue_hs256_token(
         settings=settings,

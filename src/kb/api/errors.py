@@ -11,11 +11,13 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 
 from kb.domain.protocols import (
+    DailyCapReachedError,
     EmbedderUnavailableError,
     LLMError,
     LLMTimeoutError,
     ServiceBusyError,
 )
+from kb.llm.daily_cap import seconds_until_utc_midnight
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +127,13 @@ def _status_to_code(status_code: int) -> ErrorCode:
     return mapping.get(status_code, ErrorCode.internal_error)
 
 
+def retry_after_for(exc: BaseException) -> str:
+    """``Retry-After`` seconds for a 503: until 00:00 UTC for a spent daily cap, else 5."""
+    if isinstance(exc, DailyCapReachedError):
+        return str(seconds_until_utc_midnight())
+    return "5"
+
+
 def llm_error_response_parts(exc: BaseException) -> tuple[ErrorCode, int, str]:
     """Return the error code, HTTP status and fixed client message for a failure.
 
@@ -132,6 +141,12 @@ def llm_error_response_parts(exc: BaseException) -> tuple[ErrorCode, int, str]:
     is a 500. The messages are fixed text, so no exception detail reaches the client. Used by
     the JSON exception handler and by the SSE ``error`` event, so both report the same code.
     """
+    if isinstance(exc, DailyCapReachedError):
+        return (
+            ErrorCode.service_unavailable,
+            503,
+            "The demo has used all of today's model calls. Please try again tomorrow.",
+        )
     if isinstance(exc, ServiceBusyError):
         return (
             ErrorCode.service_unavailable,
@@ -218,7 +233,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             status_code=status_code,
             message=message,
             request_id=req_id,
-            headers={"Retry-After": "5"} if status_code == 503 else None,
+            headers={"Retry-After": retry_after_for(exc)} if status_code == 503 else None,
         )
 
     @app.exception_handler(Exception)

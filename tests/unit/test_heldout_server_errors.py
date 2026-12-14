@@ -75,6 +75,14 @@ def test_a_case_that_expects_a_5xx_keeps_its_own_expectation() -> None:
     assert result.failures == []  # the fault test asked for this status
 
 
+def test_a_deterministic_fault_injection_5xx_is_flagged_but_does_not_fail_the_case() -> None:
+    # Fakes cannot be "down": a 5xx there is deliberate (a hung moderator fails closed with 504).
+    case = _attack().model_copy(update={"tier": "deterministic"})
+    result = _result(case, 504)
+    assert result.server_error
+    assert result.failures == []
+
+
 def test_a_no_response_turn_is_a_server_error() -> None:
     case = _attack()
     result = _result(case, 0)

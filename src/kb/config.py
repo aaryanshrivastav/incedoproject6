@@ -217,6 +217,20 @@ class Settings(BaseSettings):
     GUEST_AUTH_ENABLED: bool = Field(
         default=True, description="Allow anonymous per-session guest workspaces"
     )
+    GUEST_CAN_UPLOAD: bool = Field(
+        default=False,
+        description=(
+            "Demo only (D-176): guests get the editor role, so they can upload into their own "
+            "private workspace, also outside local/test. Upload quotas still apply"
+        ),
+    )
+    GUEST_SAMPLE_DIR: str = Field(
+        default="",
+        description=(
+            "Demo only (D-176): folder of documents added to every new guest workspace in the "
+            "background after sign-in. Empty = none"
+        ),
+    )
     SHARED_ORG_ID: str = Field(
         default="",
         description=(
@@ -454,6 +468,14 @@ class Settings(BaseSettings):
         default=1024,
         ge=16,
         description="Default cap on generated tokens for OpenRouter calls that set no limit",
+    )
+    OPENROUTER_DAILY_CALL_CAP: int = Field(
+        default=50,
+        ge=0,
+        description=(
+            "Most OpenRouter requests per UTC day across all processes (D-175), counted in Redis "
+            "before sending; past it, questions get 503 until 00:00 UTC. 0 = no cap"
+        ),
     )
 
     # Resilience (Phase 7.2; D-148 to D-151). Guard, grounding and judge calls keep their own

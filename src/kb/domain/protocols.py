@@ -41,6 +41,14 @@ class ServiceBusyError(LLMError):
     """
 
 
+class DailyCapReachedError(ServiceBusyError):
+    """The day's budget of hosted model calls is spent (D-175). The API returns 503 until 00:00 UTC.
+
+    Raised before the request is sent, so it costs the provider nothing. Like any
+    ``ServiceBusyError`` it is never retried and never sent to a fallback model.
+    """
+
+
 class EmbedderUnavailableError(LLMUnavailableError):
     """The embedding model failed or timed out. The API returns 503 ``upstream_error``.
 

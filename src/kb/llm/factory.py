@@ -2,6 +2,8 @@
 
 import logging
 
+import redis.asyncio as aioredis
+
 from kb.config import Settings, get_settings
 from kb.domain.protocols import (
     EmbedderProtocol,
@@ -10,6 +12,7 @@ from kb.domain.protocols import (
     RerankerProtocol,
 )
 from kb.llm.bm25_reranker import BM25Reranker
+from kb.llm.daily_cap import DailyCallCap
 from kb.llm.fakes import FakeEmbedder, FakeLLM, FakeNLI, FakeReranker
 from kb.llm.ollama import OllamaLLM
 from kb.llm.openrouter import OpenRouterLLM
@@ -118,7 +121,29 @@ def _openrouter(settings: Settings, model: str, setting_name: str) -> OpenRouter
         base_url=settings.OPENROUTER_BASE_URL,
         timeout_seconds=settings.OPENROUTER_TIMEOUT_SECONDS,
         default_max_tokens=settings.OPENROUTER_MAX_TOKENS,
+        call_cap=_daily_call_cap(settings),
     )
+
+
+_CALL_CAPS: dict[tuple[str, int], DailyCallCap] = {}
+
+
+def _daily_call_cap(settings: Settings) -> DailyCallCap | None:
+    """The one daily budget every OpenRouter client of this process shares (D-175).
+
+    The answer, fallback, judge and guard clients all count against the same Redis key, as
+    the provider counts every request against the same account. None when the cap is 0 (off).
+    The Redis client connects on first use, so building it costs nothing at start-up.
+    """
+    limit = settings.OPENROUTER_DAILY_CALL_CAP
+    if limit <= 0:
+        return None
+    key = (settings.REDIS_URL, limit)
+    cap = _CALL_CAPS.get(key)
+    if cap is None:
+        cap = DailyCallCap(aioredis.from_url(settings.REDIS_URL), limit)
+        _CALL_CAPS[key] = cap
+    return cap
 
 
 def build_llm(settings: Settings | None = None) -> LLMProtocol:

@@ -44,6 +44,8 @@ JWT validation, Google sign-in and guest sessions.
 | `SHARED_ORG_ID` | _(empty)_ | Organization UUID that Google sign-in joins instead of a private personal org. Empty keeps one private org per user. Set it to DEFAULT_ORG_ID to expose CLI-ingested content to signed-in users |
 | `ADMIN_EMAILS` | _(empty)_ | Comma-separated verified Google emails that get the admin role in the shared org |
 | `GUEST_AUTH_ENABLED` | `true` | Allow anonymous per-session guest workspaces |
+| `GUEST_CAN_UPLOAD` | `false` | Demo only (D-176): guests get the editor role, so they can upload into their own private workspace, also outside local/test. Upload quotas still apply |
+| `GUEST_SAMPLE_DIR` | _(empty)_ | Demo only (D-176): folder of documents added to every new guest workspace in the background after sign-in. Empty = none |
 | `GUEST_RETENTION_HOURS` | `24` | Guest workspaces older than this are removed by `kb auth purge-guests` |
 
 ## API security and limits
@@ -189,6 +191,7 @@ Settings for the hosted OpenRouter adapter (used when a provider is openrouter, 
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenRouter API base URL |
 | `OPENROUTER_TIMEOUT_SECONDS` | `120` | Socket timeout (seconds) for OpenRouter HTTP calls; bounds one read, not the whole request (QUERY_TIMEOUT_SECONDS bounds that) |
 | `OPENROUTER_MAX_TOKENS` | `1024` | Default cap on generated tokens for OpenRouter calls that set no limit |
+| `OPENROUTER_DAILY_CALL_CAP` | `50` | Most OpenRouter requests per UTC day across all processes (D-175), counted in Redis before sending; past it, questions get 503 until 00:00 UTC. 0 = no cap |
 
 ## Resilience
 
