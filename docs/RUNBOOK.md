@@ -170,6 +170,6 @@ Prompts are immutable files (D-134). Full steps are in `docs/PROMPTS.md`; in sho
 
 ## A one-off demo on a GitHub runner
 
-For a short review by one person, not a deployment (D-176). Add, under Settings > Secrets and variables > Actions: the secrets `OPENROUTER_API_KEY`, `NGROK_AUTHTOKEN` and `NGROK_DOMAIN` (your free static ngrok domain), and the variable `OPENROUTER_LLM_MODEL` (a `:free` model id). Then run **Actions > Demo (one-off, on this runner) > Run workflow** with the minutes to stay up (at most 330).
+For a short review by one person, not a deployment (D-176). Add, under Settings > Secrets and variables > Actions: the secrets `OPENROUTER_API_KEY`, `NGROK_AUTHTOKEN` and `NGROK_DOMAIN` (your free static ngrok domain), and the variable `OPENROUTER_LLM_MODEL` (a `:free` model id). Then run **Actions > Demo (one-off, on this runner) > Run workflow** with the minutes to stay up (at most 150; the job itself is capped at 180).
 
 The app is ready about 10 to 15 minutes after the start (dependencies, web build, models). Open `https://<NGROK_DOMAIN>`, choose guest sign-in; the sample documents appear a few seconds later, and uploads are allowed. Questions stop at 50 model calls per UTC day (D-175). When the time is up, or the run is cancelled, the database and every upload are deleted. The repository is public: the address is never printed, but treat it as known to anyone you give it to.
