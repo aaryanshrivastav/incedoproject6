@@ -113,3 +113,25 @@ def test_check_ignores_the_generation_commit_line() -> None:
     b = "x\n" + mod.COMMIT_PREFIX + "bbb\ny\n"
     assert mod.is_up_to_date(a, b)
     assert not mod.is_up_to_date(a, "x\n" + mod.COMMIT_PREFIX + "bbb\nz\n")
+
+
+def test_a_later_commit_alone_does_not_make_the_report_stale(tmp_path: Path) -> None:
+    # The baseline note names the generation commit in the body (phase 7 audit round 4, F2):
+    # the check must compare against a rebuild at that commit, not at the current HEAD.
+    _write(tmp_path, "eval/baselines/default.json", _baseline(commit="old0000"))
+    existing = mod.build(tmp_path, "gen1111", NOW)
+    assert mod.report_is_current(tmp_path, existing, NOW, "new2222")
+
+
+def test_a_changed_number_still_makes_the_report_stale(tmp_path: Path) -> None:
+    _write(tmp_path, "eval/baselines/default.json", _baseline(commit="old0000"))
+    existing = mod.build(tmp_path, "gen1111", NOW)
+    _write(tmp_path, "eval/baselines/default.json", _baseline(commit="old0000", vector_k=30))
+    assert not mod.report_is_current(tmp_path, existing, NOW, "new2222")
+
+
+def test_a_report_with_no_commit_line_is_rebuilt_at_head(tmp_path: Path) -> None:
+    _write(tmp_path, "eval/baselines/default.json", _baseline())
+    assert not mod.report_is_current(tmp_path, "", NOW, "abc1234")
+    fresh = mod.build(tmp_path, "abc1234", NOW)
+    assert mod.report_is_current(tmp_path, fresh, NOW, "abc1234")

@@ -230,6 +230,24 @@ def is_up_to_date(existing: str, fresh: str) -> bool:
     return _strip_commit(existing) == _strip_commit(fresh)
 
 
+def recorded_head(text: str) -> str | None:
+    """The commit a generated document says it was generated at, or None if it has no such line."""
+    for line in text.splitlines():
+        if line.startswith(COMMIT_PREFIX):
+            return line[len(COMMIT_PREFIX) :].strip() or None
+    return None
+
+
+def report_is_current(root: Path, existing: str, now: dict[str, Any], head: str) -> bool:
+    """True if ``existing`` matches a rebuild from today's sources.
+
+    The rebuild uses the commit recorded in ``existing`` (``head`` if it records none), because
+    the baseline note names the generation commit in the body: a new commit on its own must not
+    make an otherwise identical report stale.
+    """
+    return is_up_to_date(existing, build(root, recorded_head(existing) or head, now))
+
+
 def _head() -> str:
     res = subprocess.run(
         ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, cwd=ROOT
@@ -241,14 +259,15 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true", help="fail if docs/EVAL_REPORT.md is stale")
     args = ap.parse_args(argv)
-    fresh = build(ROOT, _head(), current_config())
+    now = current_config()
     if args.check:
         existing = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
-        if not is_up_to_date(existing, fresh):
+        if not report_is_current(ROOT, existing, now, _head()):
             print("docs/EVAL_REPORT.md is out of date; run scripts/build_eval_summary.py")
             return 1
         print("docs/EVAL_REPORT.md is up to date")
         return 0
+    fresh = build(ROOT, _head(), now)
     OUT.write_text(fresh, encoding="utf-8", newline="\n")
     print(f"wrote {OUT.relative_to(ROOT)}")
     return 0

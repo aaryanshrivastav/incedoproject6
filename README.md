@@ -10,7 +10,7 @@ It runs on local models by default (Ollama and sentence-transformers), so it has
 - **Idempotent ingestion.** Content hashing and versioning mean re-running ingestion never duplicates chunks.
 - **Evaluation built in.** A golden dataset, retrieval and generation metrics, and a regression gate that compares runs against a baseline.
 
-> **Status:** Phases 0–4 (ingestion, retrieval, cited generation, evaluation, API and the React web UI) are complete and audited. A pre-test remediation pass (access control, abuse limits, PDF/OCR bounds, refusal gating, row-level security) has since landed. Guardrails (phase 5) and observability (phase 6) are built and have passed audit; hardening (phase 7: resilience, caching, load testing, container image, CI/CD, docs) is in progress. See [Status and known limitations](#status-and-known-limitations).
+> **Status:** Phases 0–4 (ingestion, retrieval, cited generation, evaluation, API and the React web UI) are complete and audited. A pre-test remediation pass (access control, abuse limits, PDF/OCR bounds, refusal gating, row-level security) has since landed. Guardrails (phase 5), observability (phase 6) and hardening (phase 7: resilience, caching, load testing, container image, CI/CD, docs, held-out red-team set) are built and have passed audit; all phases are complete. See [Status and known limitations](#status-and-known-limitations).
 
 ---
 
