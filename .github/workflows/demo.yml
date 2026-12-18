@@ -1,9 +1,14 @@
-name: Demo (one-off, on this runner)
+name: Demo (on this runner)
 
-# A short, private demo for a reviewer (D-176): the app runs on this GitHub runner for a chosen
-# time and is reachable through an ngrok tunnel at your free static ngrok domain. Started by hand
-# only. Everything lives in this job: a throwaway Postgres and Redis, models on the runner's CPU,
-# answers from OpenRouter (capped at OPENROUTER_DAILY_CALL_CAP calls a day, D-175).
+# A demo for a reviewer (D-176, D-177): the app runs on this GitHub runner for a set time and is
+# reachable through an ngrok tunnel at your free static ngrok domain. Everything lives in this job:
+# a throwaway Postgres and Redis, models on the runner's CPU, answers from OpenRouter.
+#
+# Two ways to start it:
+#   - by hand (Actions > Run workflow), for the minutes you choose;
+#   - every hour on a schedule, for SCHEDULED_MINUTES, but only while the repository variable
+#     DEMO_SCHEDULE_UNTIL (a UTC date, YYYY-MM-DD) is set and not past. Unset it to stop.
+# Between scheduled runs the address is offline for a few minutes while the next run sets up.
 #
 # Repository settings needed (Settings > Secrets and variables > Actions):
 #   secret   OPENROUTER_API_KEY    the OpenRouter key
@@ -11,9 +16,12 @@ name: Demo (one-off, on this runner)
 #   secret   NGROK_DOMAIN          your free static domain, e.g. name.ngrok-free.app (a secret so
 #                                  it is masked: this repository's logs are public)
 #   variable OPENROUTER_LLM_MODEL  e.g. vendor/name:free
+#   variable DEMO_SCHEDULE_UNTIL   optional: last UTC day of the hourly schedule
 #
 # Visitors sign in as guests. Each guest gets a private workspace with the sample documents and
-# may upload more (GUEST_CAN_UPLOAD). The database is deleted when the job ends.
+# may upload more (GUEST_CAN_UPLOAD). The database is deleted when the job ends, so nothing
+# survives from one run to the next. OPENROUTER_DAILY_CALL_CAP counts in this run's own Redis, so
+# it limits one run; across runs OpenRouter's own per-account daily limit is the bound (D-177).
 
 on:
   workflow_dispatch:
@@ -22,6 +30,9 @@ on:
         description: "How long to keep the demo up (minutes, at most 150)"
         required: true
         default: "120"
+  schedule:
+    # Minute 7, not 0: GitHub delays top-of-the-hour schedules the most.
+    - cron: "7 * * * *"
 
 permissions:
   contents: read
@@ -30,9 +41,42 @@ concurrency:
   group: demo
   cancel-in-progress: false
 
+env:
+  # A scheduled run serves this long, so it ends before the next hourly start.
+  SCHEDULED_MINUTES: "50"
+
 jobs:
+  gate:
+    name: Decide whether to serve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      serve: ${{ steps.decide.outputs.serve }}
+    steps:
+      - name: Check the schedule window
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          UNTIL: ${{ vars.DEMO_SCHEDULE_UNTIL }}
+        run: |
+          serve=false
+          if [ "$EVENT" != "schedule" ]; then
+            serve=true
+          elif [ -z "$UNTIL" ]; then
+            echo "DEMO_SCHEDULE_UNTIL is not set: the hourly schedule is off."
+          elif ! date -u -d "$UNTIL" +%F > /dev/null 2>&1; then
+            echo "::warning::DEMO_SCHEDULE_UNTIL must be a date (YYYY-MM-DD); skipping."
+          elif [ "$(date -u +%F)" \> "$(date -u -d "$UNTIL" +%F)" ]; then
+            echo "The schedule ended on $UNTIL (UTC); skipping."
+          else
+            serve=true
+          fi
+          echo "serve=$serve" >> "$GITHUB_OUTPUT"
+
   demo:
     name: Serve the demo
+    needs: gate
+    if: needs.gate.outputs.serve == 'true'
     runs-on: ubuntu-24.04
     # The repository caps every job at 180 minutes (tests/unit/test_workflows.py); setup takes up
     # to about 25 of them, so the demo itself runs at most 150.
@@ -89,7 +133,7 @@ jobs:
     steps:
       - name: Check the inputs and settings
         env:
-          MINUTES: ${{ inputs.minutes }}
+          MINUTES: ${{ inputs.minutes || env.SCHEDULED_MINUTES }}
           NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
           NGROK_DOMAIN: ${{ secrets.NGROK_DOMAIN }}
         run: |
@@ -199,7 +243,7 @@ jobs:
 
       - name: Serve for the chosen time
         env:
-          MINUTES: ${{ inputs.minutes }}
+          MINUTES: ${{ inputs.minutes || env.SCHEDULED_MINUTES }}
         run: |
           {
             echo "### Demo is up"

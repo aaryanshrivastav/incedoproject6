@@ -168,8 +168,17 @@ Prompts are immutable files (D-134). Full steps are in `docs/PROMPTS.md`; in sho
 `kb prompts rollback <name>`. Commit `prompts/registry.lock` with the new file. `kb cache flush` is not needed
 (the prompt hash is part of every answer-cache key).
 
-## A one-off demo on a GitHub runner
+## The demo on a GitHub runner
 
-For a short review by one person, not a deployment (D-176). Add, under Settings > Secrets and variables > Actions: the secrets `OPENROUTER_API_KEY`, `NGROK_AUTHTOKEN` and `NGROK_DOMAIN` (your free static ngrok domain), and the variable `OPENROUTER_LLM_MODEL` (a `:free` model id). Then run **Actions > Demo (one-off, on this runner) > Run workflow** with the minutes to stay up (at most 150; the job itself is capped at 180).
+For a review, not a production deployment (D-176, D-177). Add, under Settings > Secrets and variables > Actions: the secrets `OPENROUTER_API_KEY`, `NGROK_AUTHTOKEN` and `NGROK_DOMAIN` (your free static ngrok domain, without `https://`), and the variable `OPENROUTER_LLM_MODEL` (a `:free` model id).
 
-The app is ready about 10 to 15 minutes after the start (dependencies, web build, models). Open `https://<NGROK_DOMAIN>`, choose guest sign-in; the sample documents appear a few seconds later, and uploads are allowed. Questions stop at 50 model calls per UTC day (D-175). When the time is up, or the run is cancelled, the database and every upload are deleted. The repository is public: the address is never printed, but treat it as known to anyone you give it to.
+Two ways to start it:
+
+- **By hand:** **Actions > Demo (on this runner) > Run workflow**, with the minutes to stay up (at most 150; the job itself is capped at 180).
+- **Every hour:** set the repository variable `DEMO_SCHEDULE_UNTIL` to the last UTC day the demo should run (`YYYY-MM-DD`). From then on a run starts at about minute 7 of each hour and serves for 50 minutes. Delete the variable, or let the date pass, to stop it; scheduled runs then end in seconds without starting the app. GitHub may start a scheduled run some minutes late and turns schedules off in a public repository after 60 days without activity.
+
+The app is ready a few minutes after a run starts (about 3 with warm caches, up to 15 without). Between hourly runs the address shows ngrok's "endpoint offline" page for those few minutes. Open `https://<NGROK_DOMAIN>` and choose guest sign-in; the sample documents appear a few seconds later, and uploads are allowed. When a run ends, its database and every upload are deleted, so nothing carries over to the next run.
+
+The model-call cap (`OPENROUTER_DAILY_CALL_CAP`, D-175) is counted in the run's own Redis, so it limits each run, not the day. Across runs the bound is OpenRouter's own daily limit on the key's account; past it, OpenRouter answers 429, the app retries, and the question fails with 502 "The model service failed to answer." until the provider's day resets (D-177).
+
+If the tunnel does not open, the step prints ngrok's log: `ERR_NGROK_105` means the `NGROK_AUTHTOKEN` value is not an authtoken (copy it from the dashboard's Authtoken page, not an API key).

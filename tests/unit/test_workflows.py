@@ -73,3 +73,61 @@ def test_no_workflow_pushes_an_image() -> None:
 def test_the_pull_request_image_build_does_not_push() -> None:
     text = (WORKFLOWS / "docker.yml").read_text(encoding="utf-8")
     assert re.search(r"^\s*push:\s*false\s*$", text, re.M)
+
+
+# -- the demo's hourly schedule (D-177) --------------------------------------------------------
+
+
+def _demo() -> dict[str, Any]:
+    return _load(WORKFLOWS / "demo.yml")
+
+
+def _run_gate(event: str, until: str, tmp_path: Path) -> str:
+    import shutil
+    import subprocess
+
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash is not available")
+    script = tmp_path / "gate.sh"
+    script.write_text(_demo()["jobs"]["gate"]["steps"][0]["run"], encoding="utf-8")
+    out = tmp_path / "out.txt"
+    out.write_text("", encoding="utf-8")
+    # Relative paths: a Windows bash may not understand drive-letter paths.
+    subprocess.run(
+        [bash, "-c", f"EVENT='{event}' UNTIL='{until}' GITHUB_OUTPUT=out.txt bash gate.sh"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    return out.read_text(encoding="utf-8").strip()
+
+
+def test_the_demo_runs_every_hour_and_by_hand() -> None:
+    triggers = _demo()[True]  # PyYAML reads the key `on` as the boolean True
+    assert "workflow_dispatch" in triggers
+    assert [s["cron"] for s in triggers["schedule"]] == ["7 * * * *"]
+
+
+def test_a_scheduled_demo_serves_only_after_the_gate_says_so() -> None:
+    job = _demo()["jobs"]["demo"]
+    assert job["needs"] == "gate"
+    assert job["if"] == "needs.gate.outputs.serve == 'true'"
+
+
+def test_a_scheduled_run_ends_before_the_next_hour_starts() -> None:
+    assert int(_demo()["env"]["SCHEDULED_MINUTES"]) <= 55
+
+
+@pytest.mark.parametrize(
+    ("event", "until", "expected"),
+    [
+        ("workflow_dispatch", "", "serve=true"),
+        ("schedule", "", "serve=false"),  # no end date: the schedule is off
+        ("schedule", "2099-01-01", "serve=true"),
+        ("schedule", "2020-01-01", "serve=false"),  # past the end date
+        ("schedule", "not-a-date", "serve=false"),
+    ],
+)
+def test_the_schedule_gate(event: str, until: str, expected: str, tmp_path: Path) -> None:
+    assert _run_gate(event, until, tmp_path) == expected
