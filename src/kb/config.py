@@ -478,6 +478,33 @@ class Settings(BaseSettings):
         ),
     )
 
+    # Gemini embeddings (D-178): the hosted embedder for the Railway free profile
+    # (EMBEDDING_PROVIDER=gemini). The key is a secret: set it in the environment only; it is
+    # never logged or put in an error message.
+    GEMINI_API_KEY: str = Field(
+        default="",
+        description="Gemini API key (secret). Required when EMBEDDING_PROVIDER is 'gemini'",
+    )
+    GEMINI_BASE_URL: str = Field(
+        default="https://generativelanguage.googleapis.com/v1beta",
+        description="Gemini API base URL",
+    )
+    GEMINI_EMBED_BATCH_SIZE: int = Field(
+        default=50, ge=1, le=100, description="Most texts per Gemini batchEmbedContents request"
+    )
+    GEMINI_TIMEOUT_SECONDS: float = Field(
+        default=30.0, gt=0, description="Socket timeout (seconds) for one Gemini HTTP request"
+    )
+    GEMINI_MAX_RETRIES: int = Field(
+        default=4,
+        ge=0,
+        le=10,
+        description=(
+            "Retries per Gemini request while ingesting (429, 5xx, timeouts); query embeddings "
+            "use the resilience retries instead"
+        ),
+    )
+
     # Resilience (Phase 7.2; D-148 to D-151). Guard, grounding and judge calls keep their own
     # time limits (GUARD_LLM_TIMEOUT_SECONDS, GROUNDING_TIMEOUT_SECONDS,
     # ONLINE_EVAL_TIMEOUT_SECONDS); the four below cover the rest. Each limit is per attempt.
@@ -952,6 +979,21 @@ class Settings(BaseSettings):
             raise ValueError("LLM_BACKOFF_CAP_SECONDS must be at least LLM_BACKOFF_BASE_SECONDS")
         if self.FAULT_INJECTION.strip() and self.APP_ENV.strip().lower() != "test":
             raise ValueError("FAULT_INJECTION is only allowed when APP_ENV is 'test'")
+        return self
+
+    @model_validator(mode="after")
+    def validate_gemini_embeddings(self) -> "Settings":
+        """Refuse a query prefix with the Gemini embedder (D-178).
+
+        Gemini marks queries with a task type; a BGE-style instruction would be embedded as part
+        of every query and shift it away from the stored passages. The key is checked where the
+        adapter is built, as for OpenRouter.
+        """
+        if self.EMBEDDING_PROVIDER.strip().lower() == "gemini" and self.EMBEDDING_QUERY_PREFIX:
+            raise ValueError(
+                "EMBEDDING_QUERY_PREFIX must be empty when EMBEDDING_PROVIDER is 'gemini': "
+                "Gemini marks queries with a task type instead"
+            )
         return self
 
     def without_caches(self) -> "Settings":

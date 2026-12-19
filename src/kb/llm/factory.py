@@ -14,6 +14,7 @@ from kb.domain.protocols import (
 from kb.llm.bm25_reranker import BM25Reranker
 from kb.llm.daily_cap import DailyCallCap
 from kb.llm.fakes import FakeEmbedder, FakeLLM, FakeNLI, FakeReranker
+from kb.llm.gemini import GeminiEmbedder
 from kb.llm.ollama import OllamaLLM
 from kb.llm.openrouter import OpenRouterLLM
 
@@ -28,7 +29,7 @@ def build_embedder(settings: Settings | None = None) -> EmbedderProtocol:
     """Select and instantiate an EmbedderProtocol implementation from configuration.
 
     'fake' is always available for deterministic local testing.
-    'sentence-transformers' uses local models.
+    'sentence-transformers' uses local models; 'gemini' the hosted Gemini API (D-178).
     """
     if settings is None:
         settings = get_settings()
@@ -55,9 +56,24 @@ def build_embedder(settings: Settings | None = None) -> EmbedderProtocol:
             query_prefix=settings.EMBEDDING_QUERY_PREFIX,
         )
 
+    if provider == "gemini":
+        if not settings.GEMINI_API_KEY.strip():
+            raise ConfigError("GEMINI_API_KEY is required when EMBEDDING_PROVIDER is 'gemini'.")
+        if not settings.EMBEDDING_MODEL.strip():
+            raise ConfigError("EMBEDDING_MODEL is required when EMBEDDING_PROVIDER is 'gemini'.")
+        return GeminiEmbedder(
+            api_key=settings.GEMINI_API_KEY,
+            model_name=settings.EMBEDDING_MODEL,
+            dimension=settings.EMBEDDING_DIM,
+            base_url=settings.GEMINI_BASE_URL,
+            batch_size=settings.GEMINI_EMBED_BATCH_SIZE,
+            timeout_seconds=settings.GEMINI_TIMEOUT_SECONDS,
+            max_retries=settings.GEMINI_MAX_RETRIES,
+        )
+
     raise ConfigError(
         f"Unsupported EMBEDDING_PROVIDER '{provider}'. "
-        "Supported providers: 'fake', 'sentence-transformers'."
+        "Supported providers: 'fake', 'sentence-transformers', 'gemini'."
     )
 
 

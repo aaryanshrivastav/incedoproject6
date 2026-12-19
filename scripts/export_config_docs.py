@@ -186,6 +186,17 @@ GROUPS: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
+        "Gemini embeddings",
+        "Settings for the hosted Gemini embedder (used when EMBEDDING_PROVIDER is gemini, D-178).",
+        [
+            "GEMINI_API_KEY",
+            "GEMINI_BASE_URL",
+            "GEMINI_EMBED_BATCH_SIZE",
+            "GEMINI_TIMEOUT_SECONDS",
+            "GEMINI_MAX_RETRIES",
+        ],
+    ),
+    (
         "Resilience",
         "Time limits, retries, circuit breaker, fallback model, backpressure, warm-up and "
         "shutdown (Phase 7.2; see RESILIENCE.md).",

@@ -193,6 +193,18 @@ Settings for the hosted OpenRouter adapter (used when a provider is openrouter, 
 | `OPENROUTER_MAX_TOKENS` | `1024` | Default cap on generated tokens for OpenRouter calls that set no limit |
 | `OPENROUTER_DAILY_CALL_CAP` | `50` | Most OpenRouter requests per UTC day across all processes (D-175), counted in Redis before sending; past it, questions get 503 until 00:00 UTC. 0 = no cap |
 
+## Gemini embeddings
+
+Settings for the hosted Gemini embedder (used when EMBEDDING_PROVIDER is gemini, D-178).
+
+| Variable | Default | Description |
+|---|---|---|
+| `GEMINI_API_KEY` | _(empty)_ | Gemini API key (secret). Required when EMBEDDING_PROVIDER is 'gemini' |
+| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Gemini API base URL |
+| `GEMINI_EMBED_BATCH_SIZE` | `50` | Most texts per Gemini batchEmbedContents request |
+| `GEMINI_TIMEOUT_SECONDS` | `30.0` | Socket timeout (seconds) for one Gemini HTTP request |
+| `GEMINI_MAX_RETRIES` | `4` | Retries per Gemini request while ingesting (429, 5xx, timeouts); query embeddings use the resilience retries instead |
+
 ## Resilience
 
 Time limits, retries, circuit breaker, fallback model, backpressure, warm-up and shutdown (Phase 7.2; see RESILIENCE.md).
