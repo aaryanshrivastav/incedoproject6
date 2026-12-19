@@ -115,6 +115,36 @@ async def test_default_token_cap_applies_and_an_explicit_limit_wins() -> None:
     assert captured["payload"]["max_tokens"] == 40
 
 
+async def test_an_output_floor_raises_small_caps_and_leaves_larger_ones() -> None:
+    """A reasoning model spends hidden reasoning from max_tokens; a short cap can come back empty
+    (D-178). The floor lifts every smaller cap, explicit or default, and never lowers one."""
+    llm, captured = _capture(default_max_tokens=300, min_output_tokens=1024)
+
+    await llm.generate("hello", max_tokens=40)
+    assert captured["payload"]["max_tokens"] == 1024
+    await llm.generate("hello")
+    assert captured["payload"]["max_tokens"] == 1024
+    await llm.generate("hello", max_tokens=4000)
+    assert captured["payload"]["max_tokens"] == 4000
+
+    seen: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, content=_sse(b"[DONE]"))
+
+    streaming = _llm(handler, min_output_tokens=512)
+    _ = [x async for x in streaming.stream("hello", max_tokens=33)]
+    assert seen["max_tokens"] == 512
+
+
+async def test_no_floor_by_default() -> None:
+    llm, captured = _capture()
+
+    await llm.generate("hello", max_tokens=40)
+    assert captured["payload"]["max_tokens"] == 40
+
+
 async def test_generate_uses_the_configured_socket_timeout() -> None:
     seen: dict[str, Any] = {}
 
@@ -493,6 +523,8 @@ def test_build_llm_returns_an_openrouter_client_with_the_settings() -> None:
     assert llm.base_url == "https://openrouter.ai/api/v1"
     assert llm.timeout_seconds == 33
     assert llm.default_max_tokens == 222
+    assert llm.min_output_tokens == 0
+    assert build_llm(_settings(OPENROUTER_MIN_OUTPUT_TOKENS=1024)).min_output_tokens == 1024  # type: ignore[attr-defined]
 
 
 def test_a_missing_key_is_refused_at_start_up_without_naming_any_key() -> None:

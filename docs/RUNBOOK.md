@@ -182,6 +182,8 @@ models do not fit in, so this deployment uses hosted models:
   `EMBEDDING_MODEL=gemini-embedding-001`, `EMBEDDING_DIM=768`, `EMBEDDING_QUERY_PREFIX=` (empty),
   `RERANKER_PROVIDER=bm25`, `GROUNDING_CHECK=llm`, `GUARD_LLM_PROVIDER=openrouter` and
   `GUARD_LLM_MODEL` (a `:free` model id), `LLM_BACKEND=openrouter`, `OPENROUTER_LLM_MODEL`,
+  `OPENROUTER_MIN_OUTPUT_TOKENS=1024` (the free models reason before replying; without a floor the
+  short grounding call comes back empty and every answer is withheld as ungrounded),
   `DATABASE_URL`, `REDIS_URL` (with its `rediss://` scheme), `CORS_ALLOW_ORIGINS` (the Railway
   domain), `TRUSTED_PROXY_COUNT=1`, `GUEST_CAN_UPLOAD=true` and `ONLINE_EVAL_SAMPLE_RATE=0`.
 - **Secrets:** `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `JWT_SECRET` and `CACHE_HMAC_KEY` (each at

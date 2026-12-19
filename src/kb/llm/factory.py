@@ -161,6 +161,7 @@ def _openrouter(settings: Settings, model: str, setting_name: str) -> OpenRouter
         base_url=settings.OPENROUTER_BASE_URL,
         timeout_seconds=settings.OPENROUTER_TIMEOUT_SECONDS,
         default_max_tokens=settings.OPENROUTER_MAX_TOKENS,
+        min_output_tokens=settings.OPENROUTER_MIN_OUTPUT_TOKENS,
         call_cap=_daily_call_cap(settings),
     )
 

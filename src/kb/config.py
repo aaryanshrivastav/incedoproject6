@@ -469,6 +469,15 @@ class Settings(BaseSettings):
         ge=16,
         description="Default cap on generated tokens for OpenRouter calls that set no limit",
     )
+    OPENROUTER_MIN_OUTPUT_TOKENS: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Floor on the output-token cap of every OpenRouter request; 0 = none. Reasoning "
+            "models spend hidden reasoning from the same allowance, so short guard and grounding "
+            "calls can come back empty without it (D-178)"
+        ),
+    )
     OPENROUTER_DAILY_CALL_CAP: int = Field(
         default=50,
         ge=0,

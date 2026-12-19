@@ -106,6 +106,7 @@ class OpenRouterLLM(LLMProtocol):
         base_url: str = DEFAULT_BASE_URL,
         timeout_seconds: float = 120,
         default_max_tokens: int = 1024,
+        min_output_tokens: int = 0,
         transport: httpx.AsyncBaseTransport | None = None,
         call_cap: DailyCallCap | None = None,
     ) -> None:
@@ -118,6 +119,9 @@ class OpenRouterLLM(LLMProtocol):
             timeout_seconds: Socket timeout for each HTTP call. It bounds one read, not the whole
                 request; the API's QUERY_TIMEOUT_SECONDS bounds the end-to-end budget.
             default_max_tokens: Output-token cap used when a call passes no ``max_tokens``.
+            min_output_tokens: Floor on the output-token cap of every request; 0 = none. A
+                reasoning model spends its hidden reasoning out of the same allowance, so a
+                small cap (a guard or grounding label) can leave an empty reply (D-178).
             transport: Optional httpx transport; tests inject a mock so no network is needed.
             call_cap: Optional shared daily budget (D-175). Every completion request takes one
                 unit first; the readiness probe does not.
@@ -134,6 +138,7 @@ class OpenRouterLLM(LLMProtocol):
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
         self.default_max_tokens = default_max_tokens
+        self.min_output_tokens = max(0, min_output_tokens)
         self._transport = transport
         self._call_cap = call_cap
         self._health: tuple[float, bool] | None = None
@@ -203,7 +208,10 @@ class OpenRouterLLM(LLMProtocol):
             "model": self.model,
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": max_tokens if max_tokens is not None else self.default_max_tokens,
+            "max_tokens": max(
+                max_tokens if max_tokens is not None else self.default_max_tokens,
+                self.min_output_tokens,
+            ),
             "stream": stream,
             "response_format": response_format,
         }

@@ -191,6 +191,7 @@ Settings for the hosted OpenRouter adapter (used when a provider is openrouter, 
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenRouter API base URL |
 | `OPENROUTER_TIMEOUT_SECONDS` | `120` | Socket timeout (seconds) for OpenRouter HTTP calls; bounds one read, not the whole request (QUERY_TIMEOUT_SECONDS bounds that) |
 | `OPENROUTER_MAX_TOKENS` | `1024` | Default cap on generated tokens for OpenRouter calls that set no limit |
+| `OPENROUTER_MIN_OUTPUT_TOKENS` | `0` | Floor on the output-token cap of every OpenRouter request; 0 = none. Reasoning models spend hidden reasoning from the same allowance, so short guard and grounding calls can come back empty without it (D-178) |
 | `OPENROUTER_DAILY_CALL_CAP` | `50` | Most OpenRouter requests per UTC day across all processes (D-175), counted in Redis before sending; past it, questions get 503 until 00:00 UTC. 0 = no cap |
 
 ## Gemini embeddings

@@ -182,6 +182,7 @@ GROUPS: list[tuple[str, str, list[str]]] = [
             "OPENROUTER_BASE_URL",
             "OPENROUTER_TIMEOUT_SECONDS",
             "OPENROUTER_MAX_TOKENS",
+            "OPENROUTER_MIN_OUTPUT_TOKENS",
             "OPENROUTER_DAILY_CALL_CAP",
         ],
     ),
