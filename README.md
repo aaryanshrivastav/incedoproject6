@@ -1,8 +1,8 @@
 # KnowledgeHubris
 
-**[Open the live demo](https://incedoproject6-production.up.railway.app)**: sign in as a guest, then upload a document and ask questions about it.
+**[Open the live demo](https://incedoproject6-production.up.railway.app)**: sign in with Google or as a guest, then upload a document and ask questions about it.
 
-> **How the demo is hosted.** The app runs on Railway's free plan (0.5 GB of memory), so this deployment uses hosted models instead of the local ones: answers, the injection check and the grounding check come from a free OpenRouter model, and embeddings from Google's Gemini API free tier. **Upload demo documents only:** on that free tier Google may use the text it receives to improve its products. The service sleeps after a few idle minutes, so the first request after a pause is slow, and the free model has a small daily quota, so the demo may stop answering late in the day. Details: [docs/RUNBOOK.md](docs/RUNBOOK.md#railway-free-plan).
+> **How the demo is hosted.** The app runs on Railway's free plan (0.5 GB of memory), so this deployment uses hosted models instead of the local ones: answers and the grounding check come from a free OpenRouter model, and embeddings from Google's Gemini API free tier. **Upload demo documents only:** on that free tier Google may use the text it receives to improve its products. The service sleeps after a few idle minutes, so the first request after a pause is slow, and the free model has a small daily quota, so the demo may stop answering late in the day. Details: [docs/RUNBOOK.md](docs/RUNBOOK.md#railway-free-plan).
 
 A retrieval-augmented generation (RAG) assistant for internal documents. It ingests PDF, DOCX, HTML, CSV and XLSX files, stores them in PostgreSQL with pgvector, and answers questions with **verified citations**. When the documents don't support an answer, it refuses instead of guessing.
 
