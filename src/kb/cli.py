@@ -344,6 +344,44 @@ def delete_doc(
     asyncio.run(_delete())
 
 
+@docs_app.command(name="delete-all")
+def delete_all_docs(
+    org_id: UUID | None = typer.Option(
+        None, "--org-id", help="Only this organization (default: every organization)"
+    ),
+    apply: bool = typer.Option(
+        False, "--apply", help="Delete; without it, only report what would be deleted"
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt"),
+) -> None:
+    """Soft-delete every active or failed document (for an embedding-model change, D-178).
+
+    A dry run by default. Rows are kept (D-057): documents become superseded and their chunks
+    inactive, so nothing is retrieved from them any more.
+    """
+    from kb.db.repositories import soft_delete_all_documents
+
+    async def _run(*, dry: bool) -> dict[UUID, int]:
+        async with session_scope() as session:
+            return await soft_delete_all_documents(session, org_id=org_id, dry_run=dry)
+
+    counts = asyncio.run(_run(dry=True))
+    total = sum(counts.values())
+    scope = f"org {org_id}" if org_id is not None else f"{len(counts)} org(s)"
+    for org, count in counts.items():
+        typer.echo(f"  {org}: {count} document(s)")
+    if not apply:
+        typer.echo(f"Would delete {total} document(s) in {scope}. Re-run with --apply to delete.")
+        return
+    if total == 0:
+        typer.echo("Nothing to delete.")
+        return
+    if not yes:
+        typer.confirm(f"Soft-delete {total} document(s) in {scope}?", abort=True)
+    counts = asyncio.run(_run(dry=False))
+    typer.echo(f"Deleted {sum(counts.values())} document(s) in {len(counts)} org(s).")
+
+
 @app.command(name="ask")
 def ask(
     question: str = typer.Argument(

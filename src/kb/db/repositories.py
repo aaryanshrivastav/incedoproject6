@@ -177,6 +177,33 @@ async def backfill_guest_users(
     return len(rows)
 
 
+async def soft_delete_all_documents(
+    session: AsyncSession, *, org_id: UUID | None = None, dry_run: bool = False
+) -> dict[UUID, int]:
+    """Soft-delete every active or failed document, in one org or in all of them (D-178).
+
+    Used to clear a corpus before its embedding model changes: retrieval does not filter by
+    embedding model, so old and new vectors must never be searched together. Each document goes
+    through ``DocumentRepository.soft_delete`` (D-057): superseded, chunks inactive, the org's
+    corpus epoch bumped. Rows stay, so the change can be undone and stored conversations keep
+    their citations. Returns the number of documents (that would be) deleted per org.
+    """
+    stmt = select(DocumentModel.id, DocumentModel.org_id).where(
+        DocumentModel.status.in_(("active", "failed"))
+    )
+    if org_id is not None:
+        stmt = stmt.where(DocumentModel.org_id == org_id)
+    rows = (await session.execute(stmt.order_by(DocumentModel.org_id, DocumentModel.id))).all()
+    counts: dict[UUID, int] = {}
+    for _doc_id, doc_org in rows:
+        counts[doc_org] = counts.get(doc_org, 0) + 1
+    if not dry_run:
+        repo = DocumentRepository(session)
+        for doc_id, _doc_org in rows:
+            await repo.soft_delete(doc_id)
+    return counts
+
+
 class DocumentRepository:
     """Repository managing document entities, versions, and hub membership."""
 
