@@ -1,5 +1,6 @@
 """Factory for building embedder instances based on application settings."""
 
+import importlib.util
 import logging
 
 import redis.asyncio as aioredis
@@ -25,6 +26,27 @@ class ConfigError(Exception):
     """Exception raised when configuration is invalid or missing required provider."""
 
 
+def _require_local_models(setting: str) -> None:
+    """Fail at start-up when a setting needs sentence-transformers and the image lacks it.
+
+    An image built with ``LOCAL_MODELS=false`` (the Railway free profile, D-178) has no
+    PyTorch, transformers or sentence-transformers. Without this check the app would start and
+    fail on the first upload or question instead.
+    """
+    try:
+        installed = importlib.util.find_spec("sentence_transformers") is not None
+    except ValueError:
+        # Raised only for a module already in sys.modules without a spec (a test stub): loaded.
+        installed = True
+    if not installed:
+        raise ConfigError(
+            f"{setting} needs the local models (sentence-transformers), which this installation "
+            "does not have (an image built with LOCAL_MODELS=false). Use a hosted provider "
+            "(EMBEDDING_PROVIDER=gemini, RERANKER_PROVIDER=bm25, GROUNDING_CHECK=llm) or "
+            "rebuild with LOCAL_MODELS=true."
+        )
+
+
 def build_embedder(settings: Settings | None = None) -> EmbedderProtocol:
     """Select and instantiate an EmbedderProtocol implementation from configuration.
 
@@ -48,6 +70,7 @@ def build_embedder(settings: Settings | None = None) -> EmbedderProtocol:
         )
 
     if provider == "sentence-transformers":
+        _require_local_models("EMBEDDING_PROVIDER=sentence-transformers")
         from kb.llm.sentence_transformers import SentenceTransformersEmbedder
 
         return SentenceTransformersEmbedder(
@@ -100,6 +123,7 @@ def build_reranker(settings: Settings | None = None) -> RerankerProtocol:
         return BM25Reranker(model_name=settings.RERANKER_MODEL or "okapi-bm25")
 
     if provider == "sentence-transformers":
+        _require_local_models("RERANKER_PROVIDER=sentence-transformers")
         from kb.llm.sentence_transformers import SentenceTransformersReranker
 
         return SentenceTransformersReranker(
@@ -335,6 +359,7 @@ def build_nli_scorer(settings: Settings | None = None) -> NLIScorerProtocol:
         raise ConfigError("GROUNDING_NLI_MODEL is required when GROUNDING_CHECK=nli.")
     if model.lower() == "fake":
         return FakeNLI()
+    _require_local_models("GROUNDING_CHECK=nli")
     from kb.llm.nli import SentenceTransformersNLI
 
     return SentenceTransformersNLI(model)
