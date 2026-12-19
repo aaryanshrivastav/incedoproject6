@@ -197,9 +197,12 @@ models do not fit in, so this deployment uses hosted models:
 - **Switching an existing database to Gemini:** the old vectors cannot be searched with Gemini
   queries. Before the first deploy with Gemini, run `railway run uv run kb docs delete-all`
   (dry run), check the counts, then add `--apply`, and `railway run uv run kb cache flush`.
-- **Refusal threshold:** `REFUSAL_MIN_VECTOR_SIMILARITY` (D-083) was calibrated on bge cosine
-  scores, which sit on a different scale from Gemini's. Leave it empty (off) until it is
-  re-calibrated on Gemini scores; the model's own refusal and the grounding check still apply.
+- **Refusal threshold:** `REFUSAL_MIN_VECTOR_SIMILARITY=0.55` (D-178). With Gemini, clearly
+  off-topic questions score about 0.48 to 0.52 and short questions about an upload 0.57 and up;
+  0.64, tuned on the golden set alone, refused a real "what skills" question about a resume.
+  Near-topic questions the documents cannot answer are left to the model and the grounding check.
+- **Grounding time limit:** `GUARD_LLM_TIMEOUT_SECONDS=40` (default 8). The free reasoning model
+  can take longer than 8 s to check a multi-sentence answer; on a timeout the answer is withheld.
 - **Memory check:** Metrics in the Railway dashboard. Measured locally under a 512 MB limit
   (fake models, OCR included): about 200 MB when ready, 253 MB peak.
 
