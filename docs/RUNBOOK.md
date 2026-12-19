@@ -151,8 +151,10 @@ raising an error. Each chunk records `metadata.embedding_model`, which shows wha
 
 - **Same dimension:** set `EMBEDDING_MODEL`. There is **no re-embed command**: ingestion skips
   documents whose content is unchanged (I5). Today the way is to re-ingest the source files into a new
-  hub or database (or delete and re-upload each document, which creates a new version) and then
-  `kb cache flush`. **UNVERIFIED** at scale; plan to do it against a copy first.
+  hub or database, or clear the corpus and re-upload: `uv run kb docs delete-all` reports what it
+  would soft-delete per org, `--apply` does it (D-057, D-178; rows are kept, so it can be undone),
+  then `kb cache flush`. Vectors cached by content hash are reused only for the same model.
+  **UNVERIFIED** at scale; plan to do it against a copy first.
 - **Different dimension:** `chunks.embedding` is `VECTOR(EMBEDDING_DIM)` with an HNSW index. Changing
   the dimension needs a new Alembic migration that alters the column and rebuilds the index (the
   initial migration says so), plus the re-ingest above. Update `EMBEDDING_DIM` everywhere.
@@ -167,6 +169,37 @@ Prompts are immutable files (D-134). Full steps are in `docs/PROMPTS.md`; in sho
 `kb prompts promote <name> <version> --report <report folder>` and, if it regresses,
 `kb prompts rollback <name>`. Commit `prompts/registry.lock` with the new file. `kb cache flush` is not needed
 (the prompt hash is part of every answer-cache key).
+
+## Railway (free plan)
+
+The always-on demo (D-178). Railway's free plan gives a service 0.5 GB of memory, which the local
+models do not fit in, so this deployment uses hosted models:
+
+- **Build argument** `LOCAL_MODELS=false` (set it as a service variable; Railway passes variables
+  to the Dockerfile's `ARG`s). The image then has no PyTorch, transformers or sentence-transformers,
+  and refuses a local-model setting at start-up.
+- **Variables:** `APP_ENV=production`, `EMBEDDING_PROVIDER=gemini`,
+  `EMBEDDING_MODEL=gemini-embedding-001`, `EMBEDDING_DIM=768`, `EMBEDDING_QUERY_PREFIX=` (empty),
+  `RERANKER_PROVIDER=bm25`, `GROUNDING_CHECK=llm`, `GUARD_LLM_PROVIDER=openrouter` and
+  `GUARD_LLM_MODEL` (a `:free` model id), `LLM_BACKEND=openrouter`, `OPENROUTER_LLM_MODEL`,
+  `DATABASE_URL`, `REDIS_URL` (with its `rediss://` scheme), `CORS_ALLOW_ORIGINS` (the Railway
+  domain), `TRUSTED_PROXY_COUNT=1`, `GUEST_CAN_UPLOAD=true` and `ONLINE_EVAL_SAMPLE_RATE=0`.
+- **Secrets:** `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `JWT_SECRET` and `CACHE_HMAC_KEY` (each at
+  least 32 random characters).
+- **Data:** on Gemini's free tier Google may use the text sent to it (documents and questions) to
+  improve its products. Upload demo documents only.
+- **Limits:** each question makes several OpenRouter calls (answer, guard, grounding), counted by
+  `OPENROUTER_DAILY_CALL_CAP`. A free service sleeps after 5 to 10 minutes without outbound
+  traffic and wakes on the next request (the first one is slow), and the $5 monthly credit bounds
+  how long it runs; past it the service stops until the next billing cycle.
+- **Switching an existing database to Gemini:** the old vectors cannot be searched with Gemini
+  queries. Before the first deploy with Gemini, run `railway run uv run kb docs delete-all`
+  (dry run), check the counts, then add `--apply`, and `railway run uv run kb cache flush`.
+- **Refusal threshold:** `REFUSAL_MIN_VECTOR_SIMILARITY` (D-083) was calibrated on bge cosine
+  scores, which sit on a different scale from Gemini's. Leave it empty (off) until it is
+  re-calibrated on Gemini scores; the model's own refusal and the grounding check still apply.
+- **Memory check:** Metrics in the Railway dashboard. Measured locally under a 512 MB limit
+  (fake models, OCR included): about 200 MB when ready, 253 MB peak.
 
 ## The demo on a GitHub runner
 

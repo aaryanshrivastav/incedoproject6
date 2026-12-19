@@ -1,8 +1,8 @@
 # KnowledgeHubris
 
-**[Open the live demo](https://boney-opponent-limeade.ngrok-free.dev)**: sign in as a guest, then ask questions about the sample documents or upload your own.
+**[Open the live demo](https://incedoproject6-production.up.railway.app)**: sign in as a guest, then upload a document and ask questions about it.
 
-> **How the demo is hosted.** There is no server: the whole app (API, web UI, database and the embedding and grounding models) runs on a GitHub Actions runner and is reached through an ngrok tunnel. A run starts at about minute 7 of every hour and stays up for 50 minutes, so the link is offline for a few minutes between runs; if it shows ngrok's "endpoint offline" page, try again shortly. Each run starts empty, and everything (guest workspaces, uploads, conversations) is deleted when it ends. Answers come from a free OpenRouter model with a small daily quota, so the demo may stop answering late in the day. Details: [docs/RUNBOOK.md](docs/RUNBOOK.md#the-demo-on-a-github-runner).
+> **How the demo is hosted.** The app runs on Railway's free plan (0.5 GB of memory), so this deployment uses hosted models instead of the local ones: answers, the injection check and the grounding check come from a free OpenRouter model, and embeddings from Google's Gemini API free tier. **Upload demo documents only:** on that free tier Google may use the text it receives to improve its products. The service sleeps after a few idle minutes, so the first request after a pause is slow, and the free model has a small daily quota, so the demo may stop answering late in the day. Details: [docs/RUNBOOK.md](docs/RUNBOOK.md#railway-free-plan).
 
 A retrieval-augmented generation (RAG) assistant for internal documents. It ingests PDF, DOCX, HTML, CSV and XLSX files, stores them in PostgreSQL with pgvector, and answers questions with **verified citations**. When the documents don't support an answer, it refuses instead of guessing.
 
